@@ -13,6 +13,8 @@ const usesRead = (s: Json, reads: Set<string>): boolean => {
   if ("cmp" in s) return [s.cmp[1], s.cmp[2]].some((e) => typeof e === "string" && e.includes(".") && !e.startsWith("$") && reads.has(e.slice(0, e.indexOf("."))));
   return false;
 };
+/** Whether the guard reads the clock: a spec comparing `$now`, or a rule that declares it. */
+export const usesNowGuard = (g: Json): boolean => (g.rule ? g.rule.clock : usesNowSpec(g.spec));
 const usesNowSpec = (s: Json): boolean => {
   if ("not" in s) return usesNowSpec(s.not);
   if ("all" in s) return s.all.some(usesNowSpec);
@@ -33,7 +35,7 @@ export function notComparable(machine: Json): Map<string, string[]> {
       const why = new Set<string>();
       for (const alt of taken(st, event)) {
         const g = alt.guard ? machine.setup.guards[alt.guard] : undefined;
-        if (g && ((g.reads ?? []).length > 0 || usesRead(g.spec, reads))) why.add("reads");
+        if (g && ((g.reads ?? []).length > 0 || (g.spec && usesRead(g.spec, reads)))) why.add("reads");
         const steps = (alt.actions ?? []).flatMap((a: string) => machine.setup.actions[a] ?? []);
         if (steps.some((x: Json) => "spawn" in x)) why.add("spawn");
         if (steps.some((x: Json) => "send" in x)) why.add("send");
@@ -68,7 +70,7 @@ export function questions(program: Json, name: string, machine: Json, skipped: M
       if (skipped.has(`${state}\u0000${event}`)) continue;
       pairs.push([state, event]);
       for (const alt of taken(st, event)) {
-        if (alt.guard && usesNowSpec(machine.setup.guards[alt.guard].spec)) usesNow = true;
+        if (alt.guard && usesNowGuard(machine.setup.guards[alt.guard])) usesNow = true;
         for (const step of (alt.actions ?? []).flatMap((a: string) => machine.setup.actions[a] ?? [])) {
           if ("set" in step && Object.values(step.set).includes("$now")) usesNow = true;
           if ("effect" in step && Object.values(step.payload ?? {}).includes("$now")) usesNow = true;

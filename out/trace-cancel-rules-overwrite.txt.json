@@ -1,0 +1,29 @@
+{
+  "trace" : "flows/cancel/traces/overwrite.jsonl",
+  "program" : "cancel_rules",
+  "verdict" : "violation",
+  "exit" : 1,
+  "capped" : false,
+  "problemAtStep" : 2,
+  "property" : null,
+  "reason" : "order/7 left canceling, which the flow owns, for shipped, and no declared arrow of any tier moves canceling to shipped",
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 confirmed -> canceling" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send order/7 cancel {permanent=false, canceled_at=0}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 2
+  }, {
+    "step" : 2,
+    "line" : 3,
+    "rows" : [ "order/7 canceling -> shipped" ],
+    "verdict" : "VIOLATION",
+    "explainedBy" : [ ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 0
+  } ]
+}

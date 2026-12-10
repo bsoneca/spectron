@@ -64,7 +64,35 @@ package spectron
 	newest: bool | *true         // newest by key first
 })
 
+// A guard written as a rule: a function of the rules file the machine names (`rules`), run by pronto's runtime. `fields` are the context fields it reads,
+// `event` the payload fields it reads, `clock` whether it reads the step's time (`_time`, the program's hours). It reads nothing else: a rule is handed
+// exactly these, so what it cannot see is `undefined`, and the kernel asks it once per distinct (declared fields, declared payload, time).
+#Rule: close({
+	name:   #Ident
+	fields: [...#Name]
+	event:  [...#Name]
+	clock:  bool
+})
+
+// A guard is either data (`spec`, which the kernel evaluates itself) or a rule (`rule`, which pronto's runtime evaluates); never both, never neither.
+#SpecGuard: close({
+	reads: [...#Name] | *[]
+	spec:  #Spec
+	note:  string
+})
+#RuleGuard: close({
+	// a rule reads nothing of other instances
+	reads: [] | *[]
+	rule:  #Rule
+	note:  string
+})
+
 #Machine: {
+	// added: rules: the Jessie rules file (a pronto app's `rules`: a function body that returns the rules) holding the guards that are rules. Present exactly when some guard is a rule.
+	rules?: string & =~"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*\\.js$"
+	let ruled = [for _, g in setup.guards if g.rule != _|_ {g}]
+	if len(ruled) > 0 {rules: string}
+	if len(ruled) == 0 {rules?: _|_}
 	config: {
 		id:      #Name
 		initial: #Name
@@ -91,11 +119,7 @@ package spectron
 			}
 		}
 		reads: [#Name]: #Read
-		guards: [#Ident]: {
-			reads: [...#Name] | *[]
-			spec:  #Spec
-			note:  string
-		}
+		guards: [#Ident]: #SpecGuard | #RuleGuard
 		actions: [#Ident]: [...#Action]
 	}
 }

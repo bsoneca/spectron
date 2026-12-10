@@ -18,7 +18,7 @@ object Mutate {
 
     /** The program with at most `n` instances per machine (a copy: the bounds are all that changes). */
     fun withInstances(p: Program, n: Int): Program =
-        if (p.bounds.instances <= n) p else Program(p.name, p.rules, p.machines, p.properties, p.bounds.copy(instances = n), p.coverage, p.source)
+        if (p.bounds.instances <= n) p else Program(p.name, p.rules, p.machines, p.properties, p.bounds.copy(instances = n), p.coverage, p.source, p.answers)
 
     private class At(val machine: MachineDef, val state: StateDef, val event: String, val index: Int, val trans: Trans) {
         val label get() = "${machine.name}.${state.name}.$event#$index"
@@ -33,7 +33,7 @@ object Mutate {
     }
 
     private fun Program.with(machine: MachineDef) =
-        Program(name, rules, machines.mapValues { (n, m) -> if (n == machine.name) machine else m }, properties, bounds, coverage, source)
+        Program(name, rules, machines.mapValues { (n, m) -> if (n == machine.name) machine else m }, properties, bounds, coverage, source, answers)
 
     private fun Program.replacing(at: At, t: Trans, guards: Map<String, GuardDef>? = null): Program {
         val m = at.machine
@@ -61,6 +61,20 @@ object Mutate {
             else -> x
         }
         return go(s)
+    }
+
+    /**
+     * The mutations that do not apply, with why: a comparison cannot be flipped in a guard written as a rule (pronto's runtime evaluates it; the kernel cannot see
+     * inside), so each such guard that a flow-tier arrow uses is listed once. Not a survivor and not a kill: no mutant exists.
+     */
+    fun notApplicable(p: Program): List<String> {
+        val used = flowArrows(p).mapNotNull { a -> a.trans.guard?.let { a.machine to it } }.distinct()
+        return used.mapNotNull { (m, gn) ->
+            val g = m.guards[gn] ?: return@mapNotNull null
+            if (g.spec.ruleOf() == null) return@mapNotNull null
+            val name = if (p.machines.values.count { gn in it.guards } > 1) "${m.name}.$gn" else gn
+            "flip-cmp $name: not applicable: rules guard"
+        }
     }
 
     /** Every mutant of `p`, in a stable order: per flow-tier arrow drop-guard, retarget, drop-action, flip-guard; then flip-cmp per guard. */

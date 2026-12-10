@@ -11,7 +11,8 @@ You write the rules of a flow once, as data (state machines, guards, properties,
    and with outside calls failing, and shows the shortest difference from what the rules predict;
 3. checks a recorded trace (a log, or a table) against the rules;
 4. checks itself by mutation: if one rule or one choice of the code were wrong, would some row notice?
-5. runs a second, generated translation of the program inside pronto's released runtime and compares it with the kernel, for every arrow that moves one instance alone (the oracle; it catches the kernel's evaluator departing from spectron's own reading of the rules, not an error in that reading).
+5. runs a second, generated translation of the program inside pronto's released runtime and compares it with the kernel, for every arrow that moves one instance alone (the oracle; it catches the kernel's evaluator departing from spectron's own reading of the rules, not an error in that reading);
+6. when a flow's guards are written as pronto rules (a rules file, as a pronto app writes one), decides their truth by running the author's rule in pronto's released runtime through a Deno sidecar, and checks the code against that flow with every check above.
 
 **The examples are stand-in use cases written for this repository.** `kotlin/standin-signup/` (a signup whose contact must be
 proven by a one-time code) and `kotlin/standin-cancel/` (cancelling an order that other writers also move) carry planted
@@ -25,9 +26,9 @@ nothing about any real service. All ids and numbers are made up.
 ```
 
 Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `deno` 2.9.7 exactly (the version pronto pins; `run.sh` checks it, and `DENO=<binary>` names a copy that is not first on `PATH`), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). The first oracle row has Deno fetch pronto's and omnishell's released sources by tag from raw.githubusercontent.com (a few hundred KB, checked against the committed `deno/deno.lock`) and five npm packages (acorn, acorn-walk, @bufbuild/cel and its two dependencies; about 17 MB in all once unpacked in Deno's cache, `~/Library/Caches/deno` on macOS, `~/.cache/deno` on Linux, or `DENO_DIR`); later runs need no network. Gradle
-comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 48 rows
-hold with their key content (exit status, lines, regular expressions) and all 141 unit tests pass. Reports land in `out/`.
-Last run: exit 0, 198 s from the build to the last row (on a busy machine), all 141 tests included.
+comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 69 rows
+hold with their key content (exit status, lines, regular expressions) and all 153 unit tests pass. Reports land in `out/`.
+Last run: exit 0, 157 s from the build to the last row (on a busy machine), all 153 tests included.
 
 ## The four checks
 
@@ -61,9 +62,50 @@ versions the CUE pins resolve. The process runs with `--frozen`, `--allow-import
 the program, and write of the report file; nothing else. `run.sh` also feeds it planted tables (a changed target, a refused move made applied, a changed field: exit 1; a header only, a truncated table, a forged
 skip, another program's table, a bad reason: exit 2) and a machine whose rule names would collide if joined.
 
+### Guards written as pronto rules
+
+A guard is data (a `spec`, which the kernel evaluates itself) or a rule written the way a pronto app writes one: a function of a rules file that pronto's own runtime runs. `flows/cancel-rules/` is the cancel flow with `isPermanent` and `isLate` in `rules.js`; its chart, properties and bounds are `flows/cancel/shared.cue`, which both flows name in a `// with:` line, so the two differ only in how the guards are written.
+
+```js
+// flows/cancel-rules/rules.js: a function body that returns the rules
+const ABSENT = Number.MIN_SAFE_INTEGER;   // pronto has no absent value: an absent optional integer reads as this
+return {
+  isPermanent: ({event}) => event.permanent === true,
+  isLate: ({context, event}) => event.canceled_at !== ABSENT && context.shipped_at !== ABSENT && event.canceled_at >= context.shipped_at,
+};
+```
+
+```cue
+machines: order: {
+	rules: "flows/cancel-rules/rules.js"                     // the machine names its rules file
+	guards: {
+		isPermanent: {rule: "isPermanent", uses: event: ["permanent"], note: "..."}
+		isLate:      {rule: "isLate", uses: {fields: ["shipped_at"], event: ["canceled_at"]}, note: "..."}   // `clock: true` for the step's time
+	}
+}
+```
+
+A guard has a `spec` or a `rule`, never both, never neither (`schema/testdata/bad-rule-*.cue`, asserted by `run.sh`), and `uses` is everything the rule reads: the lowering derives the chart's contract from it (the payload fields, and `_time` for the clock) and the checks refuse a name that does not exist. A rule is handed those fields and nothing else.
+
+**What decides a guard's truth.**
+
+| Row | Who decides a rule guard |
+| --- | --- |
+| spec, seq, fault, inter, trace, gaps | The kernel asks a Deno sidecar (`deno/rules.ts`), which runs the author's rule in pronto's released runtime: the rules file is compiled by `compileMechaReducer` (Jessie's restrictions, the contract of what the rule reads, the fuel) into a one-arrow machine, `ask --event--> yes` guarded by the rule, and stepped by omnishell's `mechaExecutor` (SES, as PLV8 steps it). The event is accepted when the rule answered `true` and refused with the contract's reason when it answered `false`. Spectron's own code decides nothing of the verdict. |
+| oracle | Pronto's runtime, on the whole machine: the author's rule is called as it is from the translation's guard rule (`reducer.ts` generates only the call), with the whole state as its context. The kernel's table was made with the sidecar's answers, so both sides are pronto evaluating the author's rule; the row checks that the kernel takes the verdict into the same move, that the sidecar's encoding of a question (the absent value, the tier, only what is declared) agrees with the whole-machine one, and, since the translation hands the rule the whole context, that a rule that reads a field it did not declare disagrees with the kernel and is shown as a difference. |
+| gaps | `flip-guard` negates a rule's verdict. `flip-cmp` is reported "not applicable: rules guard": it is neither a kill nor a survivor, since a rule has no comparison the kernel can see; a rule guard's boundary is tested by the rows that name it (the trace `late-boundary`) and by the self-test below. |
+
+An error is never a verdict: the sidecar ending, a rule that throws, a rule that answers anything but a boolean, a rule missing from the file, a file that reaches for what Jessie forbids (`Date`), and a rule that reads a payload field it did not declare each stop the run with exit 2 and a message that names the guard. `run.sh` plants each one (`schema/testdata/rules/`) and a rule wrong at the boundary (`late-gt.js`, `>` for `>=`): the rows `trace-cancel-rules-late-boundary` and `seq-cancel-rules-fixed` then fail.
+
+**The sidecar** is one `deno run --frozen` process per kernel run, started on the first question, never for a program with no rule (the data flows run no Deno in a kernel row). It uses `deno/deno.json` and `deno/deno.lock`, the pins the oracle uses, `--allow-import=raw.githubusercontent.com`, `--allow-env=LOCKDOWN_*`, read of the rules files of the program, and nothing else (no write, no network but those imports, no run). It speaks JSON lines on stdin and stdout and ends when its stdin closes, which is when the kernel's JVM ends however it ends, a kill included (`RulesTest` kills a kernel and watches the sidecar go; `run.sh` checks that no sidecar is left after each failed run). The kernel finds `deno` through `DENO` (else `PATH`) and the sidecar's folder from the working directory (`SPECTRON_DENO_DIR` names another).
+
+**What a rule is handed.** The context fields and the payload fields it declares, and `_time` when it declares the clock; any other payload field refuses the read (pronto's contract: an error), and any other context field is `undefined`. Pronto's compiler asks every rules file for `project` and `invariant`; both are about a whole state and a rule is asked of a fragment, so the sidecar and the oracle supply neutral ones (a file written for an app, with its own, works unchanged: its rules are the ones that run). An absent optional integer is `Number.MIN_SAFE_INTEGER`.
+
+**Cost.** The explorer asks guards many times, so every answer is cached by (rule, event, the declared fields, the declared payload, the time when declared); a repeated question never reaches the sidecar. The spec row of `cancel-rules` asks 160 times and puts 10 questions to the sidecar (isLate: 2 shipments x 4 instants; isPermanent: 2 values; 93.75% of the answers come from the cache) and takes about the same wall time as the data row (both are a JVM start). A cancel flow whose domains are widened to 60 shipment hours by 60 instants explores 733 worlds and 61,000 commits, asks 74,420 times and puts 3,723 questions (95%) to the sidecar: 2.2 s against 0.6 s for the data flow, about 0.4 ms per distinct question and nothing measurable per cached one. A flow whose rule reads many wide fields has as many distinct questions as combinations of what it declares, and pays 0.4 ms for each; declare only what the rule reads.
+
 ## Results
 
-All 48 rows of the final run. Seconds are per row, one run; replay, gaps and oracle rows run three times and must print the same report.
+All 69 rows of the final run. Seconds are per row, one run; replay, gaps and oracle rows run three times and must print the same report.
 
 | Flow | Row | Verdict | Seconds |
 | --- | --- | --- | --- |
@@ -248,7 +290,8 @@ and the trace check read. Every flow is written this way (`cancel`: one machine;
   (types, `reads`, guards, actions). Events have a tier: `outside` (what the flow's own code receives, the commands you replay), `inside` (delivered only by another machine's `send`)
   and `env` (a move another writer makes);
 - **guards** as a small predicate language: `field`, `event`, `exists`, `not`, `all`, `anyOf`, and `{cmp: [op, a, b]}` with `< <= == != >= >`
-  over event fields, own fields, reads, `$now` or an int (no arithmetic; an absent `int?` operand makes it false);
+  over event fields, own fields, reads, `$now` or an int (no arithmetic; an absent `int?` operand makes it false), or, instead of a `spec`, a **rule** of the machine's rules file
+  (`{rule, uses}`: see "Guards written as pronto rules");
 - **actions**: `set`, `effect`, `spawn`, `send` (the only way one machine triggers another);
 - **properties**: `tracesTo`, `fresh`, `effect ... max`, `stays`;
 - **bounds**: instances, the clock, the default int domain (`contacts`), `values` per field, `depth`.
@@ -377,6 +420,13 @@ Done here: suspend ports (`Wrap`, `Blocking`), a one-call suite (`SpectronSuite`
 - The cost on a real database, and whether `snapshot`/`restore` can be made cheap.
 - Who owns a specification when the prose spec and the code disagree.
 - The tie finding: nondeterministic reads ("any newest") or a row sequence.
+20. **Guards written as rules** are pronto's to decide, with these limits.
+    - A rule sees only what it declares. A context field it reads and did not declare is `undefined`, so its answer does not depend on that field (the cache stays sound) and may be wrong; a payload field it did not declare is an error. The oracle row hands the translation the whole state, so a rule that needs a field it did not declare shows there as a difference, when the field's value changes the answer.
+    - A rule reads nothing of other instances.
+    - `flip-cmp` has nothing to flip in a rule: a wrong comparison inside one is told apart only by the rows that exercise its boundary (put the boundary in `bounds.values`, and a trace on it).
+    - A rules file's own `project` and `invariant` never run (a rule is asked of a fragment of a state).
+    - The truth is pronto's runtime's, which is only as right as the rule: nothing checks the rule against the business, only the code against the rule. The oracle row of a rules flow checks the kernel and the sidecar's encoding of a question against the whole-machine translation, and not the rule against an independent reading of it: both are pronto evaluating the same rule.
+    - The first question of a run pays the sidecar's start (about 0.4 s), and a machine's rules are compiled once, then. A rule that runs away is ended by pronto's fuel; a sidecar that does not answer is ended after 60 s and the run is an error.
 - What a team does with a surviving mutant that is not equivalent: the rule is to add the cheapest row, as `trace-signup-denied-v2` did once.
 
 ## Layout
@@ -386,14 +436,15 @@ README.md               this file
 HOWTO.md                adding a flow: specification, overlay, adapter, traces, running, gaps
 LICENSE, NOTICE         GPL-3.0
 run.sh                  every check; exits 0 only when every row holds
-schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/ (what the schema must refuse; run.sh asserts each refusal)
+schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/ (what the schema must refuse; run.sh asserts each refusal; rules/: rules files that are wrong, for run.sh's self-test)
 cue.mod/                the pinned pronto release
-deno/                   the oracle: deno.json (pronto's and omnishell's released sources, imported by tag), deno.lock, reducer.ts (a lowered machine as a pronto machine), questions.ts (the questions, derived from the program), oracle.ts, collision.ts (a self-test of the rule names)
+deno/                   deno.json (pronto's and omnishell's released sources, imported by tag), deno.lock; the oracle: reducer.ts (a lowered machine as a pronto machine), questions.ts (the questions, derived from the program), oracle.ts, collision.ts (a self-test of the rule names); rules.ts (the sidecar that runs a flow's rules in pronto's runtime)
 flows/README.md         exports, trace format, what each covers value may conclude
 flows/signup/           shared.cue (what both rule sets share), v1-keyed.cue, v2.cue (a `#Flow` each), v1.patch.cue (v1 = v1-keyed with its patch), v1-keyed.json, v1.json, v2.json (all generated), check*.cue, check.json, golden/, traces/
 flows/guards/           guards.cue (a `#Flow` for the oracle alone: every guard form), guards.json (generated), check.cue, check.json
-flows/cancel/           cancel.cue (a `#Flow`), cancel.json (generated), check*.cue, check.json, traces/
-kotlin/kernel/          Program, Kernel, Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate, Table (the oracle's table)
+flows/cancel/           shared.cue (what the data and the rules spelling share), cancel.cue (a `#Flow`, guards as data), cancel.json (generated), check*.cue, check.json, traces/
+flows/cancel-rules/     cancel-rules.cue (a `#Flow`, guards as rules, `// with: ../cancel/shared.cue`), rules.js, cancel-rules.json (generated), check*.cue (the data flow's rows under their own names), check.json
+kotlin/kernel/          Program, Kernel, Rules (the seam and the Deno sidecar's client), Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate, Table (the oracle's table)
 kotlin/spectron/        Adapter, Wrap, Blocking, Scheduler, Replay (check 2), Gaps, SpectronSuite, Cli, the two adapters
 kotlin/standin-signup/  stand-in use cases, v1 and corrected (flags in Rules)
 kotlin/standin-cancel/  stand-in use cases, v1, corrected, suspend

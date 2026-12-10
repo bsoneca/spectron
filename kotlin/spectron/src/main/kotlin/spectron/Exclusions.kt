@@ -25,6 +25,8 @@ object Exclusions {
                 is Spec.AllS -> s.specs.forEach { spec(machine, it, why) }
                 is Spec.AnyS -> s.specs.forEach { spec(machine, it, why) }
                 is Spec.CmpS -> { expr(machine, s.a, why); expr(machine, s.b, why) }
+                // a rule reads the fields it declares, and only those
+                is Spec.RuleS -> s.fields.forEach { name(machine, it, why) }
                 else -> {}
             }
         }

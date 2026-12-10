@@ -11,6 +11,9 @@
 //    the first `always` arrow whose guard holds, so the first alternative that holds wins, as in the kernel; when none holds the first arrow's guard
 //    refuses the event. pronto's runtime hands an `always` arrow the same event it hands the first arrow, so the rules read the payload.
 //
+//  - a guard that is a rule (`rule`, in the machine's rules file) is not translated: the author's rule is called, from a one-line rule of this machine's
+//    contract (the same payload fields and clock it declares). The file's own `project` and `invariant` are about whole states and are replaced by neutral ones.
+//
 // Time: `$now` is the event's `_time`, and a line's `now` is the step's time, in the program's own unit (hours).
 // Not translated: `exists` guards, reads, spawn and send. A (state, event) pair whose alternatives use one is left out of the machine;
 // the kernel names it in its table as skipped, and the oracle compares nothing there.
@@ -36,11 +39,23 @@ export type Built = {
 
 const ident = (s: string) => /^[A-Za-z_$][\w$]*$/.test(s);
 
-export function build(machine: Json, skipped: Set<string>): Built {
+/** `authored` is the text of the machine's rules file, when it has one: a function body that returns the rules. */
+export function build(machine: Json, skipped: Set<string>, authored?: string): Built {
   const types = machine.setup.types;
   const ctx: Record<string, Ty> = types.context;
   const events: Record<string, { tier: string; payload: Record<string, Ty> }> = types.events;
-  const guards: Record<string, { spec: Json }> = machine.setup.guards;
+  const guards: Record<string, { spec?: Json; rule?: { name: string; fields: string[]; event: string[]; clock: boolean } }> = machine.setup.guards;
+  if (Object.values(guards).some((g) => g.rule) && authored === undefined) throw new Error(`${machine.config.id}: a guard is a rule, and the rules file was not given`);
+  /** The guard's truth as an expression over `context` and `event`: a spec translated, or the author's rule called. */
+  const truth = (guard: string, event: string, uses: Set<string>): string => {
+    const g = guards[guard];
+    if (g.rule) {
+      for (const f of g.rule.event) uses.add(f);
+      if (g.rule.clock) uses.add("_time");
+      return `authored.${g.rule.name}({context, event}) === true`;
+    }
+    return spec(g.spec, event, uses);
+  };
   const actions: Record<string, Json[]> = machine.setup.actions;
   const shape = (t: Ty) => (t === "bool" ? BOOL : INT);
   if ("phase" in ctx) throw new Error(`${machine.config.id}: a context field named phase`);
@@ -105,7 +120,7 @@ export function build(machine: Json, skipped: Set<string>): Built {
     const [name, known] = nameOf(["g", event, guard]);
     if (!known) {
       const uses = new Set<string>();
-      const body = spec(guards[guard].spec, event, uses);
+      const body = truth(guard, event, uses);
       rules.set(name, `({context, event}) => ${body}`);
       contracts[name] = { reads: [...uses].sort(), reason: guard };
     }
@@ -168,7 +183,7 @@ export function build(machine: Json, skipped: Set<string>): Built {
           const [any] = nameOf(["any", event, name]);
           const uses = new Set<string>();
           if (!unguarded) {
-            rules.set(any, `({context, event}) => (${alts.map((t) => spec(guards[t.guard].spec, event, uses)).join(" || ")})`);
+            rules.set(any, `({context, event}) => (${alts.map((t) => truth(t.guard, event, uses)).join(" || ")})`);
             contracts[any] = { reads: [...uses].sort(), reason: "no_alternative" };
           }
           on[event] = { target: via, ...(unguarded ? {} : { guard: [any] }) };
@@ -198,6 +213,7 @@ export function build(machine: Json, skipped: Set<string>): Built {
   };
   for (const n of rules.keys()) if (!ident(n)) throw new Error(`${n} is not a rule name`);
   const body = [...rules].map(([n, f]) => `const ${n} = ${f};`).join("\n");
-  const source = `const project = () => ({});\nconst invariant = () => true;\n${body}\nreturn {project, invariant${[...rules.keys()].map((n) => `, ${n}`).join("")}};`;
+  const author = authored === undefined ? "" : `const authored = (() => {\n${authored}\n})();\n`;
+  const source = `${author}const project = () => ({});\nconst invariant = () => true;\n${body}\nreturn {project, invariant${[...rules.keys()].map((n) => `, ${n}`).join("")}};`;
   return { spec: specOut, source, transit, pairs };
 }

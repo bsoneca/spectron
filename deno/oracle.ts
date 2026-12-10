@@ -71,7 +71,8 @@ async function main(): Promise<number> {
     if (missing.length) throw new Error(`${name}: ${missing.length} questions are missing from the table, the first ${missing[0]}`);
     if (extra.length) throw new Error(`${name}: ${extra.length} lines are no question of the program, the first ${extra[0]}`);
     if (twice.length) throw new Error(`${name}: a question is answered twice, the first ${twice[0]}`);
-    const built = build(machine, new Set(mustSkip.keys()));
+    const authored = machine.rules === undefined ? undefined : await Deno.readTextFile(machine.rules);
+    const built = build(machine, new Set(mustSkip.keys()), authored);
     const compiled = await compileMechaReducer(built.spec, built.source, { instrument, ses: "" });
     const step = await mechaExecutor(compiled.source, built.spec.fuel);
     let ok = 0, applied = 0, refused = 0;

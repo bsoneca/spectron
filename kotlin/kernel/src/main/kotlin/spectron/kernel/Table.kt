@@ -115,6 +115,7 @@ object Table {
         is Spec.AllS -> s.specs.any(::usesNow)
         is Spec.AnyS -> s.specs.any(::usesNow)
         is Spec.CmpS -> s.a == Expr.Now || s.b == Expr.Now
+        is Spec.RuleS -> s.clock
         else -> false
     }
 

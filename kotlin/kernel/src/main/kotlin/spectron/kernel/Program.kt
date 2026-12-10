@@ -32,6 +32,13 @@ sealed interface Spec {
     data class AnyS(val specs: List<Spec>) : Spec
     /** Compares two values as ints (`<`, `<=`, `==`, `!=`, `>=`, `>`); an absent (null) or non-int operand makes it false for every operator. */
     data class CmpS(val op: String, val a: Expr, val b: Expr) : Spec
+    /**
+     * A guard written as a rule of the machine's rules file, run by pronto's runtime (see Rules.kt). It reads only what it declares: the instance's `fields`,
+     * the event's payload fields `event`, and the clock when `clock`. It has no comparison and no part of it the kernel can see inside.
+     */
+    data class RuleS(val machine: String, val rule: String, val fields: List<String>, val event: List<String>, val clock: Boolean) : Spec {
+        val id get() = "$machine.$rule"
+    }
 }
 
 val CMP_OPS = listOf("<", "<=", "==", "!=", ">=", ">")
@@ -55,6 +62,7 @@ data class Trans(val target: String, val guard: String?, val actions: List<Strin
 data class StateDef(val name: String, val final: Boolean, val on: Map<String, List<Trans>>, val ignore: Set<String>)
 data class Within(val field: String, val hours: Long)
 data class ReadDef(val name: String, val of: String, val states: List<String>, val match: Map<String, String>, val within: Within?, val orderBy: String?)
+/** A guard: its `spec` is data the kernel evaluates, or a `RuleS` (or its negation, in a mutant) pronto's runtime evaluates. */
 data class GuardDef(val name: String, val reads: List<String>, val spec: Spec, val note: String)
 data class EventDef(val name: String, val tier: Tier, val payload: Map<String, Ty>)
 
@@ -71,6 +79,8 @@ data class MachineDef(
     val reads: Map<String, ReadDef>,
     val guards: Map<String, GuardDef>,
     val actions: Map<String, List<Step>>,
+    /** The rules file (a path as the program names it), when some guard is a rule. */
+    val rules: String? = null,
 )
 
 data class Every(val machine: String, val state: String, val where: Spec?)
@@ -98,7 +108,11 @@ class Program(
     val bounds: Bounds,
     val coverage: Map<String, String>,
     val source: String = "",
+    rulesOf: Rules? = null,
 ) {
+    /** Who answers the rule guards: the sidecar when some machine has a rules file (started on the first question), else nobody. A mutant of the program shares its answers. */
+    val answers: Rules = rulesOf ?: if (machines.values.any { it.rules != null }) DenoRules { this } else NoRules
+
     fun machine(name: String) = machines[name] ?: error("no machine $name")
     val now0: Long get() = bounds.clock.firstOrNull() ?: 0L
     fun isComplete(machine: String) = (coverage[machine] ?: "complete") == "complete"
@@ -156,7 +170,11 @@ class Program(
             }
             val readNames = reads.keys
             val guards = LinkedHashMap<String, GuardDef>()
-            for ((gn, g) in setup["guards"].fieldList()) guards[gn] = GuardDef(gn, g["reads"]?.strings() ?: emptyList(), spec(g["spec"], readNames), g["note"]?.asText() ?: "")
+            for ((gn, g) in setup["guards"].fieldList()) guards[gn] = GuardDef(
+                gn, g["reads"]?.strings() ?: emptyList(),
+                if (g.has("rule")) g["rule"].let { r -> Spec.RuleS(name, r["name"].asText(), r["fields"].strings(), r["event"].strings(), r["clock"].asBoolean()) } else spec(g["spec"], readNames),
+                g["note"]?.asText() ?: "",
+            )
             val actions = LinkedHashMap<String, List<Step>>()
             for ((an, steps) in setup["actions"].fieldList()) actions[an] = steps.flatMap { step(it, readNames) }
             val events = LinkedHashMap<String, EventDef>()
@@ -164,7 +182,7 @@ class Program(
             return MachineDef(
                 name, types["key"].asText(), types["context"].fieldList().associate { (k, v) -> k to Ty.parse(v.asText()) },
                 Tier.parse(types["spawnedBy"].asText()), types["input"].strings(), events, cfg["initial"].asText(),
-                cfg["startIn"]?.strings(), states, reads, guards, actions,
+                cfg["startIn"]?.strings(), states, reads, guards, actions, m["rules"]?.asText(),
             )
         }
 
