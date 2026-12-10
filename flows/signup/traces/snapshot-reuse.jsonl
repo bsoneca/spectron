@@ -1,0 +1,5 @@
+{"spec": "../v1.json", "covers": {"signup": "snapshot", "contact_check": "snapshot"}}
+{"machine": "signup", "key": 1, "to": "confirmed", "at": 0, "fields": {"contact": 7, "trusted": false}}
+{"machine": "signup", "key": 2, "to": "confirmed", "at": 0, "fields": {"contact": 7, "trusted": false}}
+{"machine": "contact_check", "key": 1, "to": "completed", "at": 0, "fields": {"contact": 7, "created_at": 0, "reused_from": null}}
+{"machine": "contact_check", "key": 2, "to": "completed", "at": 0, "fields": {"contact": 7, "created_at": 20, "reused_from": 1}}

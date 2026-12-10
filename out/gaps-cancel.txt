@@ -1,0 +1,71 @@
+Gaps of cancel: the mutants of cancel (flows/cancel/cancel.json), run through the flow's rows
+bounds: 1 instances; replay depth as the rows, interleaved prefix as the rows + suffix as the rows
+rows, cheapest first: spec-cancel, trace-cancel-good, trace-cancel-bad, trace-cancel-late-boundary, trace-cancel-early, trace-cancel-overwrite, trace-cancel-env-declared, trace-cancel-own-overwrite, trace-cancel-own-stays, trace-cancel-unrecorded-write, trace-cancel-wrong-payload, trace-cancel-owned-move, trace-cancel-unowned, seq-cancel-v1, seq-cancel-fixed, inter-cancel-fixed-env-rw, inter-cancel-fixed-env-cas, inter-cancel-v1, inter-cancel-fixed; not used: seq-cancel-fixed-suspend, inter-cancel-fixed-suspend
+
+specification mutants: 54; killed without the code (checks 1 and 3): 19; killed: 54; surviving: 0
+
+  mutant                                                                      | first row that kills it
+  drop-guard order.pending.cancel#0 (isPermanent)                             | trace-cancel-unowned
+  retarget order.pending.cancel#0 canceled->canceling                         | seq-cancel-v1
+  retarget order.pending.cancel#0 canceled->canceled_after_shipment           | seq-cancel-v1
+  flip-guard order.pending.cancel#0 (isPermanent)                             | trace-cancel-unowned
+  retarget order.pending.cancel#1 canceling->canceled                         | trace-cancel-unowned
+  retarget order.pending.cancel#1 canceling->canceled_after_shipment          | trace-cancel-unowned
+  drop-guard order.awaiting_payment.cancel#0 (isPermanent)                    | seq-cancel-v1
+  retarget order.awaiting_payment.cancel#0 canceled->canceling                | seq-cancel-v1
+  retarget order.awaiting_payment.cancel#0 canceled->canceled_after_shipment  | seq-cancel-v1
+  flip-guard order.awaiting_payment.cancel#0 (isPermanent)                    | seq-cancel-v1
+  retarget order.awaiting_payment.cancel#1 canceling->canceled                | seq-cancel-v1
+  retarget order.awaiting_payment.cancel#1 canceling->canceled_after_shipment | seq-cancel-v1
+  drop-guard order.payment_started.cancel#0 (isPermanent)                     | seq-cancel-v1
+  retarget order.payment_started.cancel#0 canceled->canceling                 | seq-cancel-v1
+  retarget order.payment_started.cancel#0 canceled->canceled_after_shipment   | seq-cancel-v1
+  flip-guard order.payment_started.cancel#0 (isPermanent)                     | seq-cancel-v1
+  retarget order.payment_started.cancel#1 canceling->canceled                 | seq-cancel-v1
+  retarget order.payment_started.cancel#1 canceling->canceled_after_shipment  | seq-cancel-v1
+  drop-guard order.payment_received.cancel#0 (isPermanent)                    | seq-cancel-v1
+  retarget order.payment_received.cancel#0 canceled->canceling                | seq-cancel-v1
+  retarget order.payment_received.cancel#0 canceled->canceled_after_shipment  | seq-cancel-v1
+  flip-guard order.payment_received.cancel#0 (isPermanent)                    | seq-cancel-v1
+  retarget order.payment_received.cancel#1 canceling->canceled                | seq-cancel-v1
+  retarget order.payment_received.cancel#1 canceling->canceled_after_shipment | seq-cancel-v1
+  drop-guard order.payment_settled.cancel#0 (isPermanent)                     | seq-cancel-v1
+  retarget order.payment_settled.cancel#0 canceled->canceling                 | seq-cancel-v1
+  retarget order.payment_settled.cancel#0 canceled->canceled_after_shipment   | seq-cancel-v1
+  flip-guard order.payment_settled.cancel#0 (isPermanent)                     | seq-cancel-v1
+  retarget order.payment_settled.cancel#1 canceling->canceled                 | seq-cancel-v1
+  retarget order.payment_settled.cancel#1 canceling->canceled_after_shipment  | seq-cancel-v1
+  drop-guard order.confirmed.cancel#0 (isPermanent)                           | trace-cancel-good
+  retarget order.confirmed.cancel#0 canceled->canceling                       | trace-cancel-bad
+  retarget order.confirmed.cancel#0 canceled->canceled_after_shipment         | trace-cancel-bad
+  flip-guard order.confirmed.cancel#0 (isPermanent)                           | trace-cancel-good
+  retarget order.confirmed.cancel#1 canceling->canceled                       | trace-cancel-good
+  retarget order.confirmed.cancel#1 canceling->canceled_after_shipment        | trace-cancel-good
+  drop-guard order.canceling.cancel#0 (isPermanent)                           | seq-cancel-v1
+  retarget order.canceling.cancel#0 canceled->canceling                       | trace-cancel-good
+  retarget order.canceling.cancel#0 canceled->canceled_after_shipment         | trace-cancel-good
+  flip-guard order.canceling.cancel#0 (isPermanent)                           | trace-cancel-good
+  drop-guard order.error.cancel#0 (isPermanent)                               | seq-cancel-v1
+  retarget order.error.cancel#0 canceled->canceling                           | seq-cancel-v1
+  retarget order.error.cancel#0 canceled->canceled_after_shipment             | seq-cancel-v1
+  flip-guard order.error.cancel#0 (isPermanent)                               | seq-cancel-v1
+  drop-guard order.failed.cancel#0 (isPermanent)                              | seq-cancel-v1
+  retarget order.failed.cancel#0 canceled->canceling                          | seq-cancel-v1
+  retarget order.failed.cancel#0 canceled->canceled_after_shipment            | seq-cancel-v1
+  flip-guard order.failed.cancel#0 (isPermanent)                              | seq-cancel-v1
+  drop-guard order.shipped.cancel#0 (isLate)                                  | trace-cancel-early
+  retarget order.shipped.cancel#0 canceled_after_shipment->canceled           | trace-cancel-late-boundary
+  retarget order.shipped.cancel#0 canceled_after_shipment->canceling          | trace-cancel-late-boundary
+  flip-guard order.shipped.cancel#0 (isLate)                                  | trace-cancel-late-boundary
+  flip-cmp isLate >= -> >                                                     | trace-cancel-late-boundary
+  flip-cmp isLate >= -> <                                                     | trace-cancel-late-boundary
+
+surviving mutants (no row kills them): none
+
+code mutants of cancel-fixed-env-cas: 2; surviving: 0
+  cancel-fixed-env-cas~guardTransient | inter-cancel-fixed-env-cas
+  cancel-fixed-env-cas~conditionalWrite | inter-cancel-fixed-env-cas
+
+fingerprint of cancel-fixed: no divergence (360 pairs of states compared, d=2)
+
+Verdict: survivors as pinned (0 surviving, none new, none closed)

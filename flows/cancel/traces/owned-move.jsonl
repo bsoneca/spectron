@@ -1,0 +1,2 @@
+{"spec": "../cancel.json", "covers": {"order": "all"}}
+{"machine": "order", "key": 7, "from": "confirmed", "to": "canceled_after_shipment", "at": 0}

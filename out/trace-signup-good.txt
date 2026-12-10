@@ -1,0 +1,15 @@
+Trace check of flows/signup/traces/good.jsonl
+specification: flows/signup/v1.json (signup, rules v1)
+covers: signup=all, contact_check=all; coverage: signup=complete, contact_check=complete
+6 rows, 4 steps checked
+
+  1. t=0  signup/1 (new) -> opened
+       allowed: create signup/1 {contact=7, trusted=false}
+  2. t=0  signup/2 (new) -> opened
+       allowed: create signup/2 {contact=8, trusted=false}
+  3. t=0  signup/1 opened -> checking; contact_check/1 (new) -> code_sent
+       allowed: send signup/1 check_contact
+  4. t=1  contact_check/1 code_sent -> completed; signup/1 checking -> confirmed
+       allowed: send contact_check/1 verify {ok=true}
+
+Verdict: no violation (4 steps: 4 allowed, 0 outside flow, 0 not covered)

@@ -1,0 +1,33 @@
+Gaps of signup: the mutants of signup (flows/signup/v2.json), run through the flow's rows
+bounds: 2 instances (the program's 3); replay depth 6, interleaved prefix as the rows + suffix as the rows
+rows, cheapest first: spec-signup-v2, trace-signup-reuse-chain-v2, trace-signup-snapshot-reuse-v2, trace-signup-denied-v2, seq-signup-fixed2, seq-signup-v1-v2, seq-signup-fixed, fault-signup-fixed, fault-signup-fixed2, inter-signup-fixed2, inter-signup-fixed
+
+specification mutants: 13; killed without the code (checks 1 and 3): 12; killed: 12; surviving: 1
+
+  mutant                                                      | first row that kills it
+  drop-action signup.opened.check_contact#0 startCheck        | spec-signup-v2
+  retarget signup.checking.contact_ok#0 confirmed->refused    | spec-signup-v2
+  retarget signup.checking.contact_bad#0 refused->confirmed   | spec-signup-v2
+  drop-action contact_check.new.start#0 stamp                 | trace-signup-reuse-chain-v2
+  drop-action contact_check.new.start#0 sendCode              | spec-signup-v2
+  drop-guard contact_check.code_sent.verify#0 (approved)      | spec-signup-v2
+  retarget contact_check.code_sent.verify#0 completed->denied | spec-signup-v2
+  drop-action contact_check.code_sent.verify#0 tellConfirmed  | spec-signup-v2
+  flip-guard contact_check.code_sent.verify#0 (approved)      | spec-signup-v2
+  retarget contact_check.code_sent.verify#1 denied->completed | spec-signup-v2
+  drop-action contact_check.code_sent.verify#1 tellDenied     | spec-signup-v2
+  flip-guard contact_check.code_sent.verify#1 (rejected)      | trace-signup-denied-v2
+
+surviving mutants (no row kills them):
+  drop-guard contact_check.code_sent.verify#1 (rejected)
+
+code mutants of signup-fixed2: 5; surviving: 0
+  signup-fixed2~skipTrusted | seq-signup-fixed2
+  signup-fixed2~reuse | seq-signup-fixed2
+  signup-fixed2~claimBeforeSend | inter-signup-fixed2
+  signup-fixed2~verdictByReference | inter-signup-fixed2
+  signup-fixed2~compensateFailedSend | fault-signup-fixed2
+
+fingerprint of signup-fixed2: no divergence (200 pairs of states compared, d=2)
+
+Verdict: survivors as pinned (1 surviving, none new, none closed)

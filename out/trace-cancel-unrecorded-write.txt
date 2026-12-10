@@ -1,0 +1,31 @@
+Trace check of flows/cancel/traces/unrecorded-write.jsonl
+specification: flows/cancel/cancel.json (cancel, rules v1)
+covers: order=all; coverage: order=partial
+2 rows, 2 steps checked
+
+  1. t=0  order/7 confirmed -> canceled
+       allowed: send order/7 cancel {permanent=true, canceled_at=0}
+  2. t=1  order/7 confirmed -> canceling
+       VIOLATION
+
+Verdict: VIOLATION at step 2 (line 3): order/7 confirmed -> canceling
+  order/7: the trace says from confirmed, but the instance was canceled: a write the trace did not record
+  What the specification allows from the worlds before this step:
+    worlds before the step: 2
+    t=1  order/7 canceled
+    from order/7 canceled:
+      send order/7 cancel {permanent=false}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=0}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=1}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=2}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=0}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=1}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=2}: refused (canceled ignores cancel)
+      env order/7 to_awaiting_payment: refused (canceled ignores to_awaiting_payment)
+      env order/7 to_payment_started: refused (canceled ignores to_payment_started)
+      env order/7 to_payment_received: refused (canceled ignores to_payment_received)
+      env order/7 to_payment_settled: refused (canceled ignores to_payment_settled)
+      env order/7 to_confirmed: refused (canceled ignores to_confirmed)
+      env order/7 to_shipped: refused (canceled ignores to_shipped)
+      env order/7 to_error: refused (canceled ignores to_error)

@@ -1,0 +1,384 @@
+{
+    "flow": "signup",
+    "spec": "v1.json",
+    "replay": {
+        "depth": 99,
+        "interleave": {
+            "prefix": 3,
+            "suffix": 2
+        }
+    },
+    "faults": {
+        "VerificationPort.dispatchCode": {
+            "after": "retryable"
+        }
+    },
+    "reactions": [
+        {
+            "effect": "send_code",
+            "event": "verify"
+        }
+    ],
+    "gaps": {
+        "program": "flows/signup/v2.json",
+        "depth": 6,
+        "instances": 2,
+        "code": {
+            "base": "signup-fixed2"
+        },
+        "fingerprint": {
+            "adapter": "signup-fixed2",
+            "depth": 2,
+            "pairs": 200
+        },
+        "expect": [
+            "drop-guard contact_check.code_sent.verify#1 (rejected)"
+        ]
+    },
+    "expect": {
+        "gaps-signup": {
+            "check": "gaps",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "specification mutants: 13; killed without the code (checks 1 and 3): 12; killed: 12; surviving: 1",
+                "surviving mutants (no row kills them):\n  drop-guard contact_check.code_sent.verify#1 (rejected)\n",
+                "code mutants of signup-fixed2: 5; surviving: 0",
+                "fingerprint of signup-fixed2: no divergence (200 pairs of states compared, d=2)",
+                "Verdict: survivors as pinned (1 surviving, none new, none closed)"
+            ],
+            "matches": [
+                "flip-guard contact_check.code_sent.verify#1 \\(rejected\\) +\\| trace-signup-denied-v2\n",
+                "signup-fixed2~skipTrusted \\| seq-signup-fixed2\\n",
+                "signup-fixed2~reuse \\| seq-signup-fixed2\\n",
+                "signup-fixed2~claimBeforeSend \\| inter-signup-fixed2\\n",
+                "signup-fixed2~verdictByReference \\| inter-signup-fixed2\\n",
+                "signup-fixed2~compensateFailedSend \\| fault-signup-fixed2\\n"
+            ],
+            "note": "A change in `(N worlds searched)` does not count as a kill, so no snapshot row kills `flip-guard verify#1 (rejected)`; the sequential replay and `trace-signup-denied-v2` (a wrong code denies the check) do. 12 of the 13 mutants are killed by spec and trace rows with no code; one survives, equivalent: `approved` and `rejected` are complements tried in order, so the second needs no guard. All five flags of the code are killed, one per row kind: skipTrusted and reuse by the sequential row, claimBeforeSend and verdictByReference by the interleaved row, compensateFailedSend by the fault row."
+        },
+        "inter-signup-fixed2": {
+            "check": "inter",
+            "adapter": "signup-fixed2",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 187 in the prefix search + 23064 in suffixes; commands replayed: 74759; pairs run: 2824, as 10052 pair x point runs (none pruned); A steps with no outside call: 492; reaction pairs: 664, as 664 runs"
+            ],
+            "matches": [],
+            "note": "signup-fixed2 looks the check up by its request (the verdict between the send and the attach is kept) and takes back a claim whose send failed."
+        },
+        "seq-signup-fixed2": {
+            "check": "seq",
+            "adapter": "signup-fixed2",
+            "program": "flows/signup/v2.json",
+            "args": [
+                "--depth",
+                "8"
+            ],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 68295; commands replayed: 237039"
+            ],
+            "matches": [],
+            "note": "depth 8, not the fixpoint: the full run is as slow as seq-signup-fixed (16 s); the code differs from signup-fixed only in the verdict lookup and the compensation, which a shorter bound reaches as well as a longer one."
+        },
+        "fault-signup-v1-keytie": {
+            "check": "fault",
+            "adapter": "signup-v1-keytie",
+            "program": "flows/signup/v1.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 183; commands replayed: 413; faults injected: 162; retries: 162"
+            ],
+            "matches": [],
+            "note": "The v1 code sends before it saves, so a send that fails leaves nothing behind and the retry sends: safe under a failure, though it has other defects."
+        },
+        "fault-signup-fixed": {
+            "check": "fault",
+            "adapter": "signup-fixed",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) failed before it reached the outside (injected)",
+                "retry reply: refused (the request already has a check)",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 0 (and 1 more)"
+            ],
+            "matches": [],
+            "note": "the claim is saved before the send and nothing takes it back, so a failed send leaves a pending check with no code, and the retry finds it and sends nothing."
+        },
+        "fault-signup-fixed2": {
+            "check": "fault",
+            "adapter": "signup-fixed2",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 187; commands replayed: 583; faults injected: 332; retries: 332"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "spec-signup-v1": {
+            "check": "spec",
+            "program": "flows/signup/v1.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [],
+            "matches": [
+                "contact_proven: VIOLATED\\n[^\\n]*\\n +shortest ledger: 4 commands",
+                "proof_fresh: VIOLATED\\n[^\\n]*\\n +shortest ledger: 9 commands",
+                "one_code: HOLDS"
+            ],
+            "note": ""
+        },
+        "spec-signup-v2": {
+            "check": "spec",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "  contact_proven: HOLDS",
+                "  proof_fresh: HOLDS",
+                "  one_code: HOLDS"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "seq-signup-v1-keyed": {
+            "check": "seq",
+            "program": "flows/signup/v1-keyed.json",
+            "adapter": "signup-v1",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "shortest sequence: 6 commands",
+                "Difference: contact_check/2.reused_from: specification 3, code 1",
+                "  3. create signup/3 {contact=7, trusted=true}"
+            ],
+            "matches": [],
+            "note": "The difference is reused_from and 3 requests but the shortest sequence is a tie at one hour (code: the later saved, spec: the higher key), not a difference of read order; see seq-signup-v1."
+        },
+        "seq-signup-v1": {
+            "check": "seq",
+            "program": "flows/signup/v1.json",
+            "adapter": "signup-v1",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "shortest sequence: 6 commands",
+                "Difference: contact_check/2.reused_from: specification 3, code 1",
+                "contact=7, created_at=0, request=1, reused_from=3"
+            ],
+            "matches": [],
+            "note": "orderBy created_at settles ties by key descending; the stand-in settles them by the later save. Two checks of one contact completed at the same logical hour (the skipped one, then a reuse of it) make the third request reuse a different check. The order among equal creation times is the database's, so the adapter signup-v1-keytie (same code, equal times ordered by key) is checked by seq-signup-v1-keytie: it conforms."
+        },
+        "seq-signup-v1-keytie-keyed": {
+            "check": "seq",
+            "program": "flows/signup/v1-keyed.json",
+            "adapter": "signup-v1-keytie",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "shortest sequence: 7 commands",
+                "Difference: contact_check/2.reused_from: specification 3, code 1",
+                "  5. advance the clock to 20"
+            ],
+            "matches": [],
+            "note": "The same code on a database that orders equal created_at by request key: the keyed program's read (highest key, not newest) differs by read order at 7 commands."
+        },
+        "seq-signup-v1-keytie": {
+            "check": "seq",
+            "program": "flows/signup/v1.json",
+            "adapter": "signup-v1-keytie",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 61685; commands replayed: 542515"
+            ],
+            "matches": [],
+            "note": "The tie among equal creation times is the database's (unspecified in SQL): with it ordered by request key, as the program's orderBy says, the v1 code conforms at full bounds."
+        },
+        "inter-signup-v1": {
+            "check": "inter",
+            "program": "flows/signup/v1.json",
+            "adapter": "signup-v1",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2",
+                "outbox contact_check/1 send_code {contact=7, request=1} x2",
+                "A was parked before its 3rd outside call (ContactCheckRepository.findLatestByContactAndStatusSince)",
+                "code replies: A aborted (DuplicateKeyException"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "seq-signup-v1-v2": {
+            "check": "seq",
+            "program": "flows/signup/v2.json",
+            "adapter": "signup-v1",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "shortest sequence: 2 commands",
+                "  1. create signup/1 {contact=7, trusted=true}",
+                "Difference: contact_check/1.state: specification code_sent, code completed"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "seq-signup-fixed": {
+            "check": "seq",
+            "program": "flows/signup/v2.json",
+            "adapter": "signup-fixed",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 197319; commands replayed: 1777647"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "inter-signup-fixed": {
+            "check": "inter",
+            "program": "flows/signup/v2.json",
+            "adapter": "signup-fixed",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (interleaved)",
+                "B: send contact_check/1 verify {ok=false}",
+                "B answers A's effect send_code",
+                "A was parked before its 5th outside call (ContactCheckRepository.linkCodeReference)",
+                "serial order A;B predicts: A applied, B applied",
+                "Difference: B: specification applied, code refused (no pending verification) (and 2 more)"
+            ],
+            "matches": [
+                "! contact_check/1 denied [^\\n]*\\| contact_check/1 code_sent"
+            ],
+            "note": "the corrected stand-in saves the claim, sends the code, then attaches the verification id. A verdict that arrives between the send and the attach finds no check (it is looked up by verification id), so the check stays pending for ever. The regular pairs cannot show it (the verify is not enabled before the check exists); the reaction pair does (flows/signup/check.replay.cue declares that verify answers send_code). signup-fixed2 conforms."
+        },
+        "trace-signup-good": {
+            "check": "trace",
+            "program": "flows/signup/v1.json",
+            "args": [],
+            "trace": "flows/signup/traces/good.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: no violation (4 steps: 4 allowed"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-signup-reuse-chain": {
+            "check": "trace",
+            "program": "flows/signup/v1.json",
+            "args": [],
+            "trace": "flows/signup/traces/reuse-chain.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: PROPERTY BROKEN at step 7 (proof_fresh)",
+                "40h old, limit 24h"
+            ],
+            "matches": [],
+            "note": "Every step is allowed by the v1 rules, but the last one (request 3 confirmed at hour 40 on a code typed at hour 0, through the reuse chain) breaks proof_fresh in every consistent world."
+        },
+        "trace-signup-reuse-chain-v2": {
+            "check": "trace",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "trace": "flows/signup/traces/reuse-chain.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 6 "
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-signup-snapshot-reuse": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/signup/v1.json",
+            "trace": "flows/signup/traces/snapshot-reuse.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: reachable: a world the specification reaches shows these rows (witness: 6 commands)"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-signup-snapshot-reuse-v2": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/signup/v2.json",
+            "trace": "flows/signup/traces/snapshot-reuse.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION: no world the specification reaches within the bounds shows these rows",
+                "no reached world shows: contact_check/2 completed"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-signup-snapshot-stale": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/signup/v1.json",
+            "trace": "flows/signup/traces/snapshot-stale.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION: no world the specification reaches within the bounds shows these rows",
+                "every row is shown by some reached world, but no reached world shows them all together"
+            ],
+            "matches": [],
+            "note": "contact_check/2 completed with created_at 40 and reused_from 1 over a check created at 0: the 40-hour reuse is outside what the specification reaches. The second line is the reason: each row is shown by some reached world, so the violation is not a row the search never reached (not a pruning artefact of one row)."
+        },
+        "trace-signup-denied-v2": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/signup/v2.json",
+            "trace": "flows/signup/traces/denied.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: no violation (3 steps: 3 allowed"
+            ],
+            "matches": [],
+            "note": "A wrong code (verify ok=false) denies the check and refuses the request. It closes a gap that `gaps` otherwise reports: no row without the code told `flip-guard contact_check.code_sent.verify#1 (rejected)` from the program, only the sequential replay did."
+        }
+    }
+}

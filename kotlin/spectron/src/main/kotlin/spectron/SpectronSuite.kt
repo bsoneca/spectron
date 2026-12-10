@@ -1,0 +1,136 @@
+package spectron
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import spectron.kernel.Checks
+import spectron.kernel.Program
+import java.nio.file.Files
+import java.nio.file.Path
+
+// One entry point to run a flow's rows from a service's own test suite (JUnit): the same rows run.sh asserts, without a shell.
+// A service's build has no `cue`, so the rows are read from the committed flows/<flow>/check.json, which run.sh keeps equal to
+// `cue export schema/program.cue schema/check.cue flows/<flow>/check*.cue -e check --out json`.
+
+/** One row of the verdict table: `check` is spec, trace, seq, inter, fault or gaps; paths are relative to `root`. */
+data class Row(
+    val name: String, val check: String, val program: String, val adapter: String?, val trace: String?,
+    val all: Boolean, val exit: Int, val contains: List<String>, val matches: List<String>, val args: List<String>,
+)
+
+data class RowResult(val row: Row, val exit: Int, val report: String, val problems: List<String>) { val ok get() = problems.isEmpty() }
+
+data class SuiteResult(val ran: List<RowResult>, val skipped: List<String>) {
+    val failures get() = ran.filterNot { it.ok }
+}
+
+/** The `gaps` block of a check.json: see schema/check.cue. `null` bounds mean the flow's replay bounds. */
+data class GapsSpec(
+    val program: String, val depth: Int?, val prefix: Int?, val suffix: Int?, val instances: Int?, val skip: Set<String>,
+    val codeBase: String?, val fingerprintAdapter: String?, val fingerprintDepth: Int, val fingerprintPairs: Int, val expect: List<String>,
+)
+
+/** A flow's check.json: what to compare, the replay bounds, the faults and reactions, and the rows in the order the overlay files give them. */
+class FlowCheck(
+    val flow: String, val spec: String, val replay: ReplayBounds, val exclude: Map<String, Set<String>>,
+    val faults: Map<String, FaultRule>, val reactions: List<Reaction>, val rows: List<Row>, val gaps: GapsSpec? = null,
+    /** Env events whose writer may give up on a lost race (check.cue `aborts`). */
+    val aborts: Set<String> = emptySet(),
+) {
+    companion object {
+        private val mapper = ObjectMapper()
+
+        fun load(flowDir: Path): FlowCheck {
+            val file = flowDir.resolve("check.json")
+            if (!Files.isRegularFile(file)) throw ReplayError("$file: no check.json (run.sh checks it against `cue export`; see HOWTO.md, \"Adding a flow\")")
+            return parse(Files.readString(file), file.toString())
+        }
+
+        fun parse(json: String, source: String = "check.json"): FlowCheck {
+            val n = try { mapper.readTree(json) } catch (e: Exception) { throw ReplayError("$source: not JSON: ${e.message}") }
+            fun strings(x: JsonNode?) = x?.map { it.asText() } ?: emptyList()
+            val replay = n["replay"] ?: throw ReplayError("$source: no replay bounds")
+            val bounds = ReplayBounds(replay["depth"].asInt(), replay["interleave"]?.get("prefix")?.asInt() ?: 3, replay["interleave"]?.get("suffix")?.asInt() ?: 2)
+            val exclude = n["observe"]?.fields()?.asSequence()?.associate { (m, v) -> m to strings(v["exclude"]).toSet() } ?: emptyMap()
+            val faults = n["faults"]?.fields()?.asSequence()?.associate { (label, v) ->
+                label to FaultRule(when (val after = v["after"]?.asText() ?: "unchanged") {
+                    "unchanged" -> FaultRule.After.UNCHANGED
+                    "retryable" -> FaultRule.After.RETRYABLE
+                    else -> throw ReplayError("$source: faults.$label.after: $after is neither unchanged nor retryable")
+                })
+            } ?: emptyMap()
+            val reactions = n["reactions"]?.map { Reaction(it["effect"].asText(), it["event"].asText()) } ?: emptyList()
+            val rows = (n["expect"] ?: throw ReplayError("$source: no expect")).fields().asSequence().map { (name, r) ->
+                Row(
+                    name, r["check"].asText(), r["program"].asText(), r["adapter"]?.asText(), r["trace"]?.asText(), r["all"]?.asBoolean() ?: false,
+                    r["exit"].asInt(), strings(r["contains"]), strings(r["matches"]), strings(r["args"]),
+                )
+            }.toList()
+            val gaps = n["gaps"]?.let { g ->
+                fun int(name: String) = g[name]?.asInt()
+                GapsSpec(
+                    g["program"].asText(), int("depth"), int("prefix"), int("suffix"), int("instances"), strings(g["skip"]).toSet(),
+                    g["code"]?.get("base")?.asText(), g["fingerprint"]?.get("adapter")?.asText(), g["fingerprint"]?.get("depth")?.asInt() ?: 2,
+                    g["fingerprint"]?.get("pairs")?.asInt() ?: 2000, strings(g["expect"]),
+                )
+            }
+            return FlowCheck(n["flow"].asText(), n["spec"].asText(), bounds, exclude, faults, reactions, rows, gaps, strings(n["aborts"]).toSet())
+        }
+    }
+}
+
+object SpectronSuite {
+    /**
+     * Runs the flow's rows once each. `adapterFactory` makes a fresh adapter for a name, or null when this service does not know it:
+     * such a row is skipped (named in `skipped`), and so is every `gaps` row and every row `only` turns down. `root` is where the rows' paths start
+     * (the repository root).
+     */
+    fun run(flowDir: Path, adapterFactory: (String) -> Adapter?, only: (Row) -> Boolean = { true }, root: Path = Path.of("")): SuiteResult {
+        val check = FlowCheck.load(flowDir)
+        val ran = ArrayList<RowResult>(); val skipped = ArrayList<String>()
+        for (row in check.rows) {
+            if (!only(row) || row.check == "gaps" || (row.adapter != null && adapterFactory(row.adapter) == null)) { skipped += row.name; continue }
+            ran += runRow(check, row, adapterFactory, root)
+        }
+        return SuiteResult(ran, skipped)
+    }
+
+    /**
+     * One row, judged as run.sh judges it: the exit status, every `contains` line, every `matches` regular expression (the whole report, `.` matches
+     * a line break). `programOverride` and `boundsOverride` run the row against another program or other bounds (a mutant).
+     */
+    fun runRow(
+        check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path = Path.of(""),
+        programOverride: Program? = null, boundsOverride: ((ReplayBounds) -> ReplayBounds)? = null,
+    ): RowResult {
+        val (exit, report) = try { execute(check, row, adapterFactory, root, programOverride, boundsOverride) } catch (e: Throwable) {
+            // an error is never a verdict, as in the CLI: exit 2 and the message (an Error too, never a crash of the caller's JUnit)
+            2 to "error: ${e.message ?: e.javaClass.name}\n"
+        }
+        val problems = ArrayList<String>()
+        if (exit != row.exit) problems += "exit $exit, wanted ${row.exit}"
+        for (s in row.contains) if (s !in report) problems += "report lacks: $s"
+        for (re in row.matches) if (!Regex(re, RegexOption.DOT_MATCHES_ALL).containsMatchIn(report)) problems += "report does not match: $re"
+        return RowResult(row, exit, report, problems)
+    }
+
+    private fun execute(
+        check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path,
+        programOverride: Program?, boundsOverride: ((ReplayBounds) -> ReplayBounds)?,
+    ): Pair<Int, String> {
+        val program = programOverride ?: Program.load(root.resolve(row.program))
+        when (row.check) {
+            "spec" -> return Checks.spec(program).let { it.exit to it.text }
+            "trace" -> return Checks.trace(root.resolve(row.trace ?: throw ReplayError("row ${row.name}: a trace row names its trace")), program, row.program).let { it.exit to it.text }
+            "seq", "inter", "fault" -> {
+                val adapter = adapterFactory(row.adapter ?: throw ReplayError("row ${row.name}: a replay row names its adapter")) ?: throw ReplayError("row ${row.name}: unknown adapter ${row.adapter}")
+                fun option(name: String): Int? = row.args.indexOf(name).takeIf { it >= 0 }?.let { row.args.getOrNull(it + 1)?.toInt() ?: throw ReplayError("row ${row.name}: $name needs a number") }
+                var bounds = ReplayBounds(option("--depth") ?: check.replay.depth, option("--prefix") ?: check.replay.prefix, option("--suffix") ?: check.replay.suffix)
+                boundsOverride?.let { bounds = it(bounds) }
+                val r = Replay(program, adapter, check.exclude, bounds, all = row.all, faultRules = check.faults, reactions = if (row.check == "inter") check.reactions else emptyList(), aborts = check.aborts)
+                val failure = when (row.check) { "seq" -> r.sequential(); "fault" -> r.faults(); else -> r.interleaved() }
+                return (if (failure == null) 0 else 1) to ReplayReport.text(r, row.check, row.program, failure)
+            }
+            else -> throw ReplayError("row ${row.name}: ${row.check} is not a check SpectronSuite runs")
+        }
+    }
+}

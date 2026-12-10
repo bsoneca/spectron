@@ -1,0 +1,56 @@
+Whole-app evaluation of signup, rules v1
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], to a fixpoint
+explored 108393 worlds, 185661 commits
+
+Chart checks
+  ok   1 reachable states, targets exist
+  ok   2 final states have no moves
+  ok   3 every (state, event) is a move or an ignore, never both
+  ok   4 names, reads and read references resolve
+  ok   5 inside events have senders, inside spawns a spawner
+  ok   6 reads are used, properties name what exists
+
+Guards: 225024 evaluations (each guard is its spec: one source)
+Unreached states: none
+
+Properties
+  contact_proven: VIOLATED
+    A signup from a channel that is not trusted is confirmed only on a code typed and accepted for that contact.
+    shortest ledger: 4 commands, 2 creates
+    violation: signup/1 entered confirmed with no contact_check.verify.approved evidence for contact=7
+    1. create signup/1 {contact=7, trusted=false}
+         t=0  signup/1 opened {contact=7, trusted=false}
+    2. create signup/2 {contact=7, trusted=true}
+         t=0  signup/1 opened {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=true}
+    3. send signup/2 check_contact
+         t=0  contact_check/2 completed {contact=7, trusted=true, created_at=0}  signup/1 opened {contact=7, trusted=false}  signup/2 confirmed {contact=7, trusted=true}
+    4. send signup/1 check_contact
+         t=0  contact_check/1 completed {contact=7, trusted=false, created_at=0, reused_from=2}  contact_check/2 completed {contact=7, trusted=true, created_at=0}  signup/1 confirmed {contact=7, trusted=false}  signup/2 confirmed {contact=7, trusted=true}
+
+  proof_fresh: VIOLATED
+    That code was typed less than 24 hours before the request was confirmed.
+    shortest ledger: 9 commands, 3 creates
+    violation: signup/3 entered confirmed at 40 on a proof from contact_check/1 at 0: 40h old, limit 24h
+    1. create signup/1 {contact=7, trusted=false}
+         t=0  signup/1 opened {contact=7, trusted=false}
+    2. create signup/2 {contact=7, trusted=false}
+         t=0  signup/1 opened {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=false}
+    3. create signup/3 {contact=7, trusted=false}
+         t=0  signup/1 opened {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}
+    4. send signup/1 check_contact
+         t=0  contact_check/1 code_sent {contact=7, trusted=false, created_at=0}  signup/1 checking {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+    5. send contact_check/1 verify {ok=true}
+         t=0  contact_check/1 completed {contact=7, trusted=false, created_at=0}  signup/1 confirmed {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+    6. advance the clock to 20
+         t=20  contact_check/1 completed {contact=7, trusted=false, created_at=0}  signup/1 confirmed {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+    7. send signup/2 check_contact
+         t=20  contact_check/1 completed {contact=7, trusted=false, created_at=0}  contact_check/2 completed {contact=7, trusted=false, created_at=20, reused_from=1}  signup/1 confirmed {contact=7, trusted=false}  signup/2 confirmed {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+    8. advance the clock to 40
+         t=40  contact_check/1 completed {contact=7, trusted=false, created_at=0}  contact_check/2 completed {contact=7, trusted=false, created_at=20, reused_from=1}  signup/1 confirmed {contact=7, trusted=false}  signup/2 confirmed {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+    9. send signup/3 check_contact
+         t=40  contact_check/1 completed {contact=7, trusted=false, created_at=0}  contact_check/2 completed {contact=7, trusted=false, created_at=20, reused_from=1}  contact_check/3 completed {contact=7, trusted=false, created_at=40, reused_from=2}  signup/1 confirmed {contact=7, trusted=false}  signup/2 confirmed {contact=7, trusted=false}  signup/3 confirmed {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+
+  one_code: HOLDS
+    One request sends at most one code.
+  no_dropped_triggers: HOLDS
+    No inside delivery is ignored.

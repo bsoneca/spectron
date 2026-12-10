@@ -1,0 +1,16 @@
+Snapshot check of flows/signup/traces/snapshot-reuse.jsonl
+specification: flows/signup/v1.json (signup, rules v1)
+covers: signup=snapshot, contact_check=snapshot
+4 rows, one world wanted that shows every one of them
+  signup/1 confirmed {contact=7, trusted=false}
+  signup/2 confirmed {contact=7, trusted=false}
+  contact_check/1 completed {contact=7, created_at=0, reused_from=null}
+  contact_check/2 completed {contact=7, created_at=20, reused_from=1}
+
+Verdict: reachable: a world the specification reaches shows these rows (witness: 6 commands)
+  1. create signup/1 {contact=7, trusted=false}
+  2. create signup/2 {contact=7, trusted=false}
+  3. send signup/1 check_contact
+  4. send contact_check/1 verify {ok=true}
+  5. advance the clock to 20
+  6. send signup/2 check_contact

@@ -1,0 +1,11 @@
+{
+  "trace" : "flows/signup/traces/snapshot-reuse.jsonl",
+  "program" : "signup",
+  "kind" : "snapshot",
+  "verdict" : "reachable",
+  "exit" : 0,
+  "worlds" : 2981,
+  "witness" : [ "create signup/1 {contact=7, trusted=false}", "create signup/2 {contact=7, trusted=false}", "send signup/1 check_contact", "send contact_check/1 verify {ok=true}", "advance the clock to 20", "send signup/2 check_contact" ],
+  "unmatched" : [ ],
+  "outOfBounds" : null
+}

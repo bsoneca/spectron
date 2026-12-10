@@ -1,0 +1,29 @@
+Trace check of flows/cancel/traces/early.jsonl
+specification: flows/cancel/cancel.json (cancel, rules v1)
+covers: order=all; coverage: order=partial
+1 rows, 1 steps checked
+
+  1. t=0  order/7 shipped -> canceled_after_shipment
+       VIOLATION
+
+Verdict: VIOLATION at step 1 (line 2): order/7 shipped -> canceled_after_shipment
+  order/7: cancel {permanent=false, canceled_at=0} from shipped: the rules give a refusal (shipped ignores cancel), the trace says canceled_after_shipment
+  What the specification allows from the worlds before this step:
+    worlds before the step: 1
+    t=0  order/7 shipped {shipped_at=1}
+    from order/7 shipped:
+      send order/7 cancel {permanent=false}: refused (shipped ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=0}: refused (shipped ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=1}: -> canceled_after_shipment
+      send order/7 cancel {permanent=false, canceled_at=2}: -> canceled_after_shipment
+      send order/7 cancel {permanent=true}: refused (shipped ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=0}: refused (shipped ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=1}: -> canceled_after_shipment
+      send order/7 cancel {permanent=true, canceled_at=2}: -> canceled_after_shipment
+      env order/7 to_awaiting_payment: refused (shipped ignores to_awaiting_payment)
+      env order/7 to_payment_started: refused (shipped ignores to_payment_started)
+      env order/7 to_payment_received: refused (shipped ignores to_payment_received)
+      env order/7 to_payment_settled: refused (shipped ignores to_payment_settled)
+      env order/7 to_confirmed: refused (shipped ignores to_confirmed)
+      env order/7 to_shipped: refused (shipped ignores to_shipped)
+      env order/7 to_error: -> error

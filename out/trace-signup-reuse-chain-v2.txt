@@ -1,0 +1,26 @@
+Trace check of flows/signup/traces/reuse-chain.jsonl
+specification: flows/signup/v2.json (signup, rules v2)
+covers: signup=all, contact_check=all; coverage: signup=complete, contact_check=complete
+11 rows, 6 steps checked
+
+  1. t=0  signup/1 (new) -> opened
+       allowed: create signup/1 {contact=7, trusted=false}
+  2. t=0  signup/2 (new) -> opened
+       allowed: create signup/2 {contact=7, trusted=false}
+  3. t=0  signup/3 (new) -> opened
+       allowed: create signup/3 {contact=7, trusted=false}
+  4. t=0  signup/1 opened -> checking; contact_check/1 (new) -> code_sent
+       allowed: send signup/1 check_contact
+  5. t=0  contact_check/1 code_sent -> completed; signup/1 checking -> confirmed
+       allowed: send contact_check/1 verify {ok=true}
+  6. t=20  signup/2 opened -> confirmed; contact_check/2 (new) -> completed
+       VIOLATION
+
+Verdict: VIOLATION at step 6 (line 9): signup/2 opened -> confirmed; contact_check/2 (new) -> completed
+  signup/2: check_contact from opened: the rules give checking, the trace says confirmed
+  What the specification allows from the worlds before this step:
+    worlds before the step: 1
+    t=20  contact_check/1 completed {contact=7, trusted=false, created_at=0}  signup/1 confirmed {contact=7, trusted=false}  signup/2 opened {contact=7, trusted=false}  signup/3 opened {contact=7, trusted=false}  [outbox contact_check/1 send_code]
+    from signup/2 opened:
+      send signup/2 check_contact: -> checking
+    contact_check/2 does not exist

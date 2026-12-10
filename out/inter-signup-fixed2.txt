@@ -1,0 +1,5 @@
+Replay of signup-fixed2 against signup, rules v2 (flows/signup/v2.json), interleaved (one preemption)
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 3 prefix + 2 suffix
+product states visited: 187 in the prefix search + 23064 in suffixes; commands replayed: 74759; pairs run: 2824, as 10052 pair x point runs (none pruned); A steps with no outside call: 492; reaction pairs: 664, as 664 runs
+
+Verdict: CONFORMS (no difference within the bounds)

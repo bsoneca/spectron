@@ -1,0 +1,11 @@
+{
+  "trace" : "flows/signup/traces/snapshot-reuse.jsonl",
+  "program" : "signup",
+  "kind" : "snapshot",
+  "verdict" : "violation",
+  "exit" : 1,
+  "worlds" : 16467,
+  "witness" : null,
+  "unmatched" : [ "contact_check/2 completed {contact=7, created_at=20, reused_from=1}" ],
+  "outOfBounds" : null
+}

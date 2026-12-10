@@ -1,0 +1,12 @@
+{"spec": "../v1.json", "covers": {"signup": "all", "contact_check": "all"}}
+{"machine": "signup", "key": 1, "from": null, "to": "opened", "at": 0, "fields": {"contact": 7, "trusted": false}}
+{"machine": "signup", "key": 2, "from": null, "to": "opened", "at": 0, "fields": {"contact": 7, "trusted": false}}
+{"machine": "signup", "key": 3, "from": null, "to": "opened", "at": 0, "fields": {"contact": 7, "trusted": false}}
+{"machine": "signup", "key": 1, "from": "opened", "to": "checking", "at": 0, "event": "check_contact", "tx": "r1-start"}
+{"machine": "contact_check", "key": 1, "from": null, "to": "code_sent", "at": 0, "tx": "r1-start", "fields": {"contact": 7, "created_at": 0}}
+{"machine": "contact_check", "key": 1, "from": "code_sent", "to": "completed", "at": 0, "event": "verify", "payload": {"ok": true}, "tx": "r1-verify"}
+{"machine": "signup", "key": 1, "from": "checking", "to": "confirmed", "at": 0, "tx": "r1-verify"}
+{"machine": "signup", "key": 2, "from": "opened", "to": "confirmed", "at": 20, "event": "check_contact", "tx": "r2"}
+{"machine": "contact_check", "key": 2, "from": null, "to": "completed", "at": 20, "tx": "r2", "fields": {"contact": 7, "created_at": 20, "reused_from": 1}}
+{"machine": "signup", "key": 3, "from": "opened", "to": "confirmed", "at": 40, "event": "check_contact", "tx": "r3"}
+{"machine": "contact_check", "key": 3, "from": null, "to": "completed", "at": 40, "tx": "r3", "fields": {"contact": 7, "created_at": 40, "reused_from": 2}}

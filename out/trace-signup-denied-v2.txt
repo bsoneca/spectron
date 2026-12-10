@@ -1,0 +1,13 @@
+Trace check of flows/signup/traces/denied.jsonl
+specification: flows/signup/v2.json (signup, rules v2)
+covers: signup=all, contact_check=all; coverage: signup=complete, contact_check=complete
+5 rows, 3 steps checked
+
+  1. t=0  signup/1 (new) -> opened
+       allowed: create signup/1 {contact=7, trusted=false}
+  2. t=0  signup/1 opened -> checking; contact_check/1 (new) -> code_sent
+       allowed: send signup/1 check_contact
+  3. t=0  contact_check/1 code_sent -> denied; signup/1 checking -> refused
+       allowed: send contact_check/1 verify {ok=false}
+
+Verdict: no violation (3 steps: 3 allowed, 0 outside flow, 0 not covered)

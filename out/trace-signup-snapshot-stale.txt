@@ -1,0 +1,11 @@
+Snapshot check of flows/signup/traces/snapshot-stale.jsonl
+specification: flows/signup/v1.json (signup, rules v1)
+covers: signup=snapshot, contact_check=snapshot
+4 rows, one world wanted that shows every one of them
+  signup/1 confirmed {contact=7, trusted=false}
+  signup/2 confirmed {contact=7, trusted=false}
+  contact_check/1 completed {contact=7, created_at=0, reused_from=null}
+  contact_check/2 completed {contact=7, created_at=40, reused_from=1}
+
+Verdict: VIOLATION: no world the specification reaches within the bounds shows these rows (9175 worlds searched)
+  every row is shown by some reached world, but no reached world shows them all together

@@ -1,0 +1,202 @@
+package spectron
+
+import spectron.adapters.CancelAdapter
+import spectron.adapters.EnvWriter
+import spectron.adapters.SignupAdapter
+import spectron.kernel.Cmd
+import spectron.kernel.Program
+import standin.signup.Rules
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+// One end-to-end test per cheap row of the verdict table. The working directory is the repository root.
+class ReplayTest {
+    private val bounds = ReplayBounds(depth = 99, prefix = 3, suffix = 2)
+    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList()) =
+        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, faultRules = faults, reactions = reactions)
+
+    private val v2 = "flows/signup/v2.json"
+    private val startFails = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE))
+    private val verifyAnswersSend = listOf(Reaction("send_code", "verify"))
+
+    private fun text(r: Replay, mode: String, f: Failure?) = ReplayReport.text(r, mode, "spec", f)
+
+    @Test fun cancelV1ConformsSequentially() = assertNull(replay(CancelAdapter("cancel-v1", false), "flows/cancel/cancel.json").sequential())
+
+    @Test fun cancelFixedConformsSequentiallyAndInterleaved() {
+        assertNull(replay(CancelAdapter("cancel-fixed", true), "flows/cancel/cancel.json").sequential())
+        assertNull(replay(CancelAdapter("cancel-fixed", true), "flows/cancel/cancel.json").interleaved())
+    }
+
+    @Test fun cancelV1LosesACanceledOrderToCancelingWhenInterleaved() {
+        val r = replay(CancelAdapter("cancel-v1", false), "flows/cancel/cancel.json", all = true)
+        val f = assertIs<InterFailure>(r.interleaved())
+        val t = text(r, "inter", f)
+        assertEquals(PairKind.NO_SERIAL_ORDER, f.kind)
+        assertTrue("order/1.state: specification canceled, code canceling" in t, t)
+        assertTrue("A was parked before its 2nd outside call (OrderRepository.update)" in t, t)
+        assertTrue("env order/1 to_shipped: specification refused, code applied" in t, t)
+    }
+
+    @Test fun signupV1AgainstV2FailsAtTwoCommands() {
+        val r = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v2.json")
+        val f = assertIs<SeqFailure>(r.sequential())
+        assertEquals(2, f.path.size)
+        assertTrue("contact_check/1.state: specification code_sent, code completed" in text(r, "seq", f))
+    }
+
+    @Test fun signupV1InterleavedSendsTwoCodesForOneRequest() {
+        val r = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json")
+        val f = assertIs<InterFailure>(r.interleaved())
+        val t = text(r, "inter", f)
+        assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 2" in t, t)
+        assertTrue("code replies: A aborted (DuplicateKeyException" in t, t)
+    }
+
+    @Test fun signupFixedConformsInterleaved() = assertNull(replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), "flows/signup/v2.json").interleaved())
+
+    @Test fun theCorrectedRulesWithoutTheClaimBeforeTheSendStillSendTwoCodes() {
+        val mutant = SignupAdapter("no-claim", Rules(skipTrusted = false, reuse = false, claimBeforeSend = false))
+        val r = replay(mutant, "flows/signup/v2.json")
+        assertNull(r.sequential())
+        assertNotNull(r.interleaved())
+    }
+
+    @Test fun anExclusionTheProgramNamesIsRefused() {
+        val p = "flows/signup/v1.json"
+        val e1 = assertFailsWith<ReplayError> { replay(SignupAdapter("x", Rules.V1), p, mapOf("contact_check" to setOf("created_at"))) }
+        assertTrue("named by read recent_completed" in e1.message!!, e1.message)
+        val e2 = assertFailsWith<ReplayError> { replay(SignupAdapter("x", Rules.V1), p, mapOf("contact_check" to setOf("contact"))) }
+        assertTrue("named by action startCheck" in e2.message!!, e2.message)
+        val e3 = assertFailsWith<ReplayError> { replay(SignupAdapter("x", Rules.V1), p, mapOf("contact_check" to setOf("reused_from"))) }
+        assertTrue("action noteReuse" in e3.message!!, e3.message)
+        assertFailsWith<ReplayError> { replay(SignupAdapter("x", Rules.V1), p, mapOf("contact_check" to setOf("nope"))) }
+        assertFailsWith<ReplayError> { replay(SignupAdapter("x", Rules.V1), p, mapOf("nothing" to setOf("id"))) }
+    }
+
+    @Test fun anExclusionNoPartOfTheProgramNamesIsHonoured() {
+        // the order's `id` is its key: no read, guard, action or property names it, so it may be left out of the comparison
+        assertNull(replay(CancelAdapter("cancel-v1", false), "flows/cancel/cancel.json", mapOf("order" to setOf("id"))).sequential())
+    }
+
+    @Test fun anExceptionTheAdapterDoesNotDeclareIsACrashNotALegalAbort() {
+        val cancel = CancelAdapter("cancel-v1", false)
+        // no order 5 exists: the use case throws OrderNotFoundException, which is not Outcome.LOST_RACE
+        assertIs<Reply.Crashed>(cancel.apply(Cmd.Send("order", 5, "cancel", mapOf("permanent" to true)), 0, "before", Points.NONE))
+        val signup = SignupAdapter("signup-v1", Rules.V1)
+        assertIs<Reply.Crashed>(signup.apply(Cmd.Send("signup", 5, "check_contact"), 0, "", Points.NONE))
+        // the unique key refusing a second check is the declared give-up
+        signup.apply(Cmd.Create("signup", 1, mapOf("contact" to 7L, "trusted" to false)), 0, "", Points.NONE)
+        assertIs<Reply.Applied>(signup.apply(Cmd.Send("signup", 1, "check_contact"), 0, "", Points.NONE))
+    }
+
+    /** Delegates to the cancel adapter; its sends crash (when `crash`) or make a different number of outside calls each time. */
+    private class Odd(private val crash: Boolean) : Adapter by CancelAdapter("odd", true) {
+        private val inner = CancelAdapter("odd", true)
+        private var sends = 0
+        override fun reset() = inner.reset()
+        override fun snapshot() = inner.snapshot()
+        override fun restore(s: Any) = inner.restore(s)
+        override fun observe() = inner.observe()
+        override fun fingerprint() = inner.fingerprint()
+        override fun variants(cmd: Cmd) = inner.variants(cmd)
+        override fun apply(cmd: Cmd, now: Int, variant: String, points: Points): Reply {
+            if (cmd is Cmd.Send) {
+                if (crash) return Reply.Crashed("boom")
+                if (sends++ == 0) points.point("Odd.call") // only the first send (the dry run) makes the call
+            }
+            return inner.apply(cmd, now, variant, points)
+        }
+    }
+
+    @Test fun aCrashIsADifferenceSequentiallyAndInterleaved() {
+        val seq = replay(Odd(crash = true), "flows/cancel/cancel.json")
+        val sf = assertIs<SeqFailure>(seq.sequential())
+        assertTrue("code crashed (boom)" in text(seq, "seq", sf), text(seq, "seq", sf))
+        val inter = replay(Odd(crash = true), "flows/cancel/cancel.json")
+        assertNotNull(inter.interleaved())
+    }
+
+    @Test fun aCommandThatMakesFewerCallsThanItsDryRunIsAToolError() {
+        val e = assertFailsWith<ReplayError> { replay(Odd(crash = false), "flows/cancel/cancel.json").interleaved() }
+        assertTrue("fewer outside calls than in its dry run" in e.message!!, e.message)
+    }
+
+    @Test fun aVerdictBetweenTheSendAndTheAttachIsFoundByTheReactionPairOnly() {
+        // without the reaction the corrected stand-in conforms (the verify is not enabled before the check exists)
+        assertNull(replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), v2).interleaved())
+        val r = replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), v2, reactions = verifyAnswersSend)
+        val f = assertIs<InterFailure>(r.interleaved())
+        val t = text(r, "inter", f)
+        assertEquals("send_code", f.reaction)
+        assertEquals(5, f.k)
+        assertEquals("ContactCheckRepository.linkCodeReference", f.parkedAt)
+        assertTrue("B answers A's effect send_code, so only the order A;B is serial" in t, t)
+        assertTrue("serial order A;B predicts" in t && "serial order B;A predicts" !in t, t)
+        assertTrue("serial order A;B predicts: A applied, B applied" in t && "! contact_check/1 denied" in t && "contact_check/1 code_sent" in t, t)
+        assertTrue("Difference: B: specification applied, code refused (no pending verification)" in t, t)
+        assertTrue(r.stats.reactionRuns > 0)
+    }
+
+    @Test fun reactionPairsRunOnlyAtThePointsAfterTheEffect() {
+        val r = replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, reactions = verifyAnswersSend)
+        assertNull(r.interleaved())
+        // A = check_contact makes 5 calls and has sent the code before the 5th only: one run per reaction pair
+        assertTrue(r.stats.reactionPairs > 0)
+        assertEquals(r.stats.reactionPairs, r.stats.reactionRuns)
+        assertTrue("; reaction pairs: ${r.stats.reactionPairs}, as ${r.stats.reactionRuns} runs" in text(r, "inter", null))
+    }
+
+    @Test fun theCorrectedSignupStandInConformsInterleavedAndUnderFaults() {
+        val fixed2 = { SignupAdapter("signup-fixed2", Rules.V2_FIXED2) }
+        assertNull(replay(fixed2(), v2, reactions = verifyAnswersSend).interleaved())
+        assertNull(replay(fixed2(), v2, faults = startFails).faults())
+        assertNull(replay(fixed2(), v2).sequential())
+    }
+
+    @Test fun aFailedSendLeavesAPendingCheckWithNoCodeInTheFirstCorrectedStandIn() {
+        val r = replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), v2, faults = startFails)
+        val f = assertIs<FaultFailure>(r.faults())
+        val t = text(r, "fault", f)
+        assertTrue("(VerificationPort.dispatchCode) failed before it reached the outside (injected)" in t, t)
+        assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 0" in t, t)
+        assertEquals(0, f.observed.outbox.values.sum())
+        assertEquals(1, f.expected.outbox.values.sum())
+    }
+
+    @Test fun theV1CodeSurvivesAFailedSend() {
+        assertNull(replay(SignupAdapter("signup-v1-keytie", Rules.V1, keyTie = true), "flows/signup/v1.json", faults = startFails).faults())
+    }
+
+    @Test fun anUnchangedRuleFlagsAWorldTheFailureLeftBehind() {
+        val unchanged = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.UNCHANGED))
+        assertIs<FaultFailure>(replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), v2, faults = unchanged).faults())
+        assertNull(replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, faults = unchanged).faults())
+    }
+
+    @Test fun anEnvWriterThatReadsThenWritesBreaksCancelFinalAtTheMidpoint() {
+        val r = replay(CancelAdapter("cancel-fixed-env-rw", true, EnvWriter.READ_THEN_WRITE), "flows/cancel/cancel.json", all = true)
+        assertNotNull(r.interleaved())
+        assertTrue("cancel_final: order/1 left canceled for shipped" in r.distinct.keys, r.distinct.toString())
+        assertTrue(r.distinct.keys.any { it.startsWith("order/1.state: specification canceled_after_shipment, code shipped") }, r.distinct.toString())
+    }
+
+    @Test fun anEnvWriterThatWritesConditionallyConforms() {
+        // the writer's lost race is a declared give-up (check.cue aborts); undeclared it is a difference (EdgeCasesTest)
+        val declared = setOf("to_awaiting_payment", "to_payment_started", "to_payment_received", "to_payment_settled", "to_confirmed", "to_shipped", "to_error")
+        assertNull(Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed-env-cas", true, EnvWriter.CONDITIONAL), emptyMap(), bounds, aborts = declared).interleaved())
+    }
+
+    @Test fun theCancelRowsKeepTheirCountLineWhenNoReactionsAreDeclared() {
+        val r = replay(CancelAdapter("cancel-fixed", true), "flows/cancel/cancel.json")
+        assertNull(r.interleaved())
+        val t = text(r, "inter", null)
+        assertTrue("product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192\n" in t, t)
+    }
+}

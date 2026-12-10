@@ -1,0 +1,5 @@
+Replay of cancel-v1 against cancel, rules v1 (flows/cancel/cancel.json), sequential
+bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, replay depth 99
+product states visited: 25; commands replayed: 384
+
+Verdict: CONFORMS (no difference within the bounds)

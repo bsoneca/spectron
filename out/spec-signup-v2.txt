@@ -1,0 +1,24 @@
+Whole-app evaluation of signup, rules v2
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], to a fixpoint
+explored 382275 worlds, 656063 commits
+
+Chart checks
+  ok   1 reachable states, targets exist
+  ok   2 final states have no moves
+  ok   3 every (state, event) is a move or an ignore, never both
+  ok   4 names, reads and read references resolve
+  ok   5 inside events have senders, inside spawns a spawner
+  ok   6 reads are used, properties name what exists
+
+Guards: 627144 evaluations (each guard is its spec: one source)
+Unreached states: none
+
+Properties
+  contact_proven: HOLDS
+    A signup from a channel that is not trusted is confirmed only on a code typed and accepted for that contact.
+  proof_fresh: HOLDS
+    That code was typed less than 24 hours before the request was confirmed.
+  one_code: HOLDS
+    One request sends at most one code.
+  no_dropped_triggers: HOLDS
+    No inside delivery is ignored.

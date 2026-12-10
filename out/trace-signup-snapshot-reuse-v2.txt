@@ -1,0 +1,11 @@
+Snapshot check of flows/signup/traces/snapshot-reuse.jsonl
+specification: flows/signup/v2.json (signup, rules v2)
+covers: signup=snapshot, contact_check=snapshot
+4 rows, one world wanted that shows every one of them
+  signup/1 confirmed {contact=7, trusted=false}
+  signup/2 confirmed {contact=7, trusted=false}
+  contact_check/1 completed {contact=7, created_at=0, reused_from=null}
+  contact_check/2 completed {contact=7, created_at=20, reused_from=1}
+
+Verdict: VIOLATION: no world the specification reaches within the bounds shows these rows (16467 worlds searched)
+  no reached world shows: contact_check/2 completed {contact=7, created_at=20, reused_from=1}

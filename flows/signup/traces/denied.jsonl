@@ -1,0 +1,6 @@
+{"spec": "../v2.json", "covers": {"signup": "all", "contact_check": "all"}}
+{"machine": "signup", "key": 1, "from": null, "to": "opened", "at": 0, "fields": {"contact": 7, "trusted": false}}
+{"machine": "signup", "key": 1, "from": "opened", "to": "checking", "at": 0, "event": "check_contact", "tx": "r1-start"}
+{"machine": "contact_check", "key": 1, "from": null, "to": "code_sent", "at": 0, "tx": "r1-start", "fields": {"contact": 7, "created_at": 0}}
+{"machine": "contact_check", "key": 1, "from": "code_sent", "to": "denied", "at": 0, "event": "verify", "payload": {"ok": false}, "tx": "r1-verify"}
+{"machine": "signup", "key": 1, "from": "checking", "to": "refused", "at": 0, "tx": "r1-verify"}

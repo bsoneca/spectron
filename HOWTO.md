@@ -1,0 +1,173 @@
+# HOWTO
+
+## Adding a flow
+
+A flow is one slice of an app: a specification (CUE), what to compare with the code, an adapter that runs the real use case, optionally some
+traces, and the rows that say what should hold. Use `flows/cancel/` as the worked example (an order cancellation: one machine, other writers,
+a suspend variant) and `flows/signup/` for a flow with two machines.
+
+Paths below are relative to the repository root; run everything from there.
+
+### 1. The specification
+
+Write the flow as a `#Program` (`schema/program.cue`) in `flows/<flow>/<flow>.cue`: embed `#Program`, then give its machines.
+
+- **A machine** is an XState-shaped chart: `config.states` with `on: <event>: [{target, guard?, actions?}]` (guarded moves are tried in order),
+  `setup.types` (key, context fields typed `int`, `bool` or `int?`, input, events), `setup.guards`, `setup.actions`.
+- **Events have a tier.** `outside`: what the flow's own code receives (the commands you replay). `inside`: only another machine's `send` delivers it.
+  `env`: a move another writer makes (the rest of the row's life); it is a declared arrow, so "someone else moved it" has a meaning, and
+  properties and traces can tell it from a forbidden move.
+- **Guards** are data, not code: `{field: f}`, `{event: f}`, `{exists: read}`, `not`, `all`, `anyOf`, and `{cmp: [op, a, b]}` with op one of
+  `< <= == != >= >` over `"$event.<f>"`, `"<own field>"`, `"<read>.<f>"`, `"$now"` or an int. `cmp` compares ints (an instant is an hour);
+  an absent (`int?` not set) operand makes it false for every operator. No arithmetic.
+- **Bounds** (`bounds`): instances per machine, the clock values, and `values: {<field>: [ints]}` for each int input or payload field the replay
+  enumerates. Put the boundary of a comparison in the values (cancel: `shipped_at: [1]`, `canceled_at: [0, 1, 2]`: before, at and after it),
+  or a wrong `>=` for `>` cannot be told apart. An `int?` input or payload field is enumerated absent first, then with each value.
+- **Properties** say what must always hold (`stays`, `effect ... max`, `tracesTo`, `fresh`). Check 1 explores every world within the bounds.
+- **Coverage**: `coverage: <machine>: "partial"` when the flow only ever sees a slice of a row's life (a state it does not own is "not covered", not
+  a violation).
+
+Export and vet (the commands are in `flows/README.md`):
+
+```sh
+cue export schema/program.cue flows/<flow>/<flow>.cue --out json -f -o flows/<flow>/<flow>.json
+cue vet -c -d '#Program' schema/program.cue flows/<flow>/<flow>.json
+./run.sh        # step 1 fails when the committed JSON differs from its export
+```
+
+### 2. The overlay: what to compare, and the rows
+
+`flows/<flow>/check.cue` (more files may be added as `check.<slice>.cue`; `run.sh` loads `check*.cue` together):
+
+```cue
+package spectron
+check: #Check & {
+	flow: "<flow>"
+	spec: "<flow>.json"
+	// observe: every context field of every machine is compared. Leave one out only if no read, guard, action, cmp or property names it.
+	replay: {depth: 99, interleave: {prefix: 3, suffix: 2}}
+	// optional: faults: "<Iface>.<method>": after: "unchanged" | "retryable"   (outside calls that may fail before they reach the outside)
+	// optional: reactions: [{effect: "send_code", event: "verify"}]            (an event the outside world sends only in answer to an effect)
+	// optional: aborts: ["to_shipped"]                                      (env events whose writer may give up on a lost race; any other abort of an env event is a difference)
+	expect: {
+		"spec-<flow>": {check: "spec", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["  <property>: HOLDS"]}
+		"seq-<flow>":  {check: "seq", adapter: "<flow>-fixed", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["Verdict: CONFORMS"]}
+		"inter-<flow>": {check: "inter", adapter: "<flow>-fixed", program: "...", exit: 0, contains: ["Verdict: CONFORMS"]}
+	}
+}
+```
+
+A row is one command and what its report must show: `check` is `spec` (check 1), `seq` / `inter` / `fault` (check 2: sequential, one preemption,
+injected failures), `trace` (check 3) or `gaps`; `exit` is 0 conforms, 1 differs or violates; `contains` are lines the report must hold verbatim,
+`matches` are regular expressions over the whole report (`.` matches a line break); `args` are passed on (`["--depth", "8"]`); `all: true`
+lists every distinct difference of an interleaved run. Write a row's expected text from the first green run, not from a guess, and say in `note`
+why it is what it is.
+
+Then export the rows to JSON, which is what a service's test suite reads (it has no `cue`), and commit it. `run.sh` fails when it differs:
+
+```sh
+cue export schema/program.cue schema/check.cue flows/<flow>/check*.cue -e check --out json -f -o flows/<flow>/check.json
+```
+
+### 3. The adapter
+
+An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case. Put it in the service's test sources, not here; the ones in
+`spectron/adapters/` are the examples', over stand-ins.
+
+- `apply(cmd, now, variant, points)`: build the use case with its ports wrapped, call it, and map what it did to a `Reply`:
+  `Applied`, `Refused` (the code did nothing because the specification refuses), `Aborted` (a give-up the adapter declares legal, such as a
+  unique-key conflict or a lost compare-and-set; it must have changed nothing observable), `Crashed` (anything else: always a difference).
+- **`Wrap.port(Iface::class.java, real, points, done?)`** wraps a port: every call first tells `points` `Iface.method`, which is where the scheduler
+  parks a command, and where a fault is injected (an `InjectedFault` thrown before the real call). The use case sees the real result or the real
+  exception. Only interfaces can be proxied.
+- **Suspend ports** work the same: `Wrap.port` recognizes a `suspend` method (its last parameter is a `Continuation`), fires the point on the
+  calling thread before the call and lets a real suspension through. Run the use case with `Blocking.run { ... }` (standard library only; the
+  calling thread waits for whichever thread finishes the coroutine). `done`, if given, fires when the port resumes. See `CancelAdapter`
+  (`suspend = true`) and `SuspendCancel.kt`.
+- `observe()` is the abstraction function: the rows (and outbox) the code holds, in the specification's vocabulary: states by name, the fields the
+  specification names. It is trusted: if it hides state (a column it does not read), the replay cannot see a difference there. `fingerprint()` is
+  the code's concrete state including what `observe()` hides; the replay deduplicates on (specification world, fingerprint), so a hidden bit that
+  changes behaviour must be in the fingerprint or a path can be skipped. Prefer reading the real tables for `observe()`.
+- `snapshot()` / `restore()` return the code's state to a point; an in-memory database or a transaction rollback does it.
+- **Faults and reactions.** `faults` names the outside calls that may fail before they reach the outside (`unchanged`: the world is as before;
+  `retryable`: the same command run again then gives the specification's answer). `reactions` says an outside event arrives only in answer to an
+  effect (so the interleaved run delivers it only after the code made the effect, and only the order A;B is serial).
+- A row that declares `faults` must inject at least one, and a conforming interleaved row that declares `reactions` must run at least one reaction pair, or it is an error (exit 2), not a pass. A suspend port that does not resume within `Blocking.run`'s timeout (10 s) is a `SchedulerHang`, and its continuation resumes once.
+- Other writers (`env` events) are the adapter's too: write them atomically, or as read-then-write through a wrapped repository so they can be
+  parked and preempt (see `EnvWriter`).
+
+### 4. Traces (optional)
+
+A trace is a JSONL file of what the code did, from a log or an exported table (`flows/<flow>/traces/*.jsonl`). First line, the header:
+`{"spec": "../<flow>.json", "covers": {"<machine>": "all" | "own" | "creation" | "snapshot"}}`. Then one row per write:
+`{"machine", "key", "from", "to", "at", "event"?, "payload"?, "fields"?, "tx"?}`; rows sharing a `tx` are one transaction. `covers` says what the
+trace holds, and so what it may conclude: `all` every write by anyone, `own` only the flow's own writes (other writers' gaps are bridged by
+declared env arrows or judged), `creation` only that rows exist, `snapshot` each row once with no history (is some reachable world showing
+these rows?). The table is in `flows/README.md`. Choose the weakest value your exporter can honestly give. A trace row that names an `event` is
+judged against the rules with that payload; a payload field it does not name ranges over its domain.
+
+### 5. Running
+
+- Everything, as CI would: `./run.sh` (checks the exports, runs every module's unit tests, runs every row three times for replay rows to prove
+  the reports are identical, writes `out/<row>.txt`, and prints the table).
+- From a service's own JUnit suite: `SpectronSuite.run(flowDir, adapterFactory)`. The flow's rows come from the committed `check.json`;
+  the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped).
+
+```kotlin
+class OrderCancelSpectronTest {
+    @Test fun everyRowOfTheFlowHolds() {
+        val result = SpectronSuite.run(
+            flowDir = Path.of("flows/cancel"),
+            adapterFactory = { name -> if (name == "cancel-fixed") MyServiceCancelAdapter(testDatabase()) else null },
+            root = Path.of("."),               // where the rows' paths start (the repository root)
+        )
+        assertEquals(emptyList(), result.failures.map { "${it.row.name}: ${it.problems}\n${it.report}" })
+    }
+}
+```
+
+`only = { it.check == "inter" }` runs a subset; `result.skipped` names what was not run. A service runs the rows with the same exit codes and
+expected text: a row that fails prints its whole report (`RowResult.report`), which shows the shortest command sequence, what the specification
+predicts, and what the code did.
+
+### 6. Gaps: is every rule held by a row?
+
+The rows only prove what they look at. `gaps` asks the opposite question of the specification: if one rule were wrong, would any row notice? It breaks the
+program's flow-tier arrows one at a time, on purpose, and runs the flow's rows against each broken copy (a mutant).
+
+- **Mutants** (`kernel/Mutate.kt`; env arrows and properties are never mutated): `drop-guard` (an arrow loses its guard), `retarget` (to each other target
+  the machine's arrows of that tier lead to), `drop-action` (each action name), `flip-guard` (`not` around an arrow's guard), `flip-cmp` (each comparison
+  operator of a guard to its neighbours: `>=` to `>` and `<`). Ids are stable text: `retarget order.confirmed.cancel#1 canceling->canceled`.
+- **Kill.** Every `spec` and `trace` row of the flow that names the program is run first (these need no code: "killed without the code"), then the replay
+  rows, cheapest kind first (`seq`, `fault`, `inter`). A mutant is killed by the first row whose exit status or verdict lines (`Verdict`, `Difference`,
+  `: HOLDS` / `: VIOLATED`, the unmatched rows of a snapshot; counts in parentheses such as `(N worlds searched)` and `(and N more)` do not count) differ from the same row on the program itself, both under the gap bounds. A row that exits 2 on a mutant has not decided: it never kills, and the mutant is listed as `not decided <id>`, which fails the gaps row unless pinned in `expect`. `run.sh` runs a gaps row three times and requires the same report. A mutant nobody kills
+  SURVIVES. "Survives" holds within the gap bounds only.
+- **The code is mutated too.** Each flag of `code.base` is flipped (`base~flag`, a name `adapterByName` accepts; `flagsOf(base)` lists them) and the adapter's
+  rows run on it; a flag no row notices is a survivor too (`code <base>~<flag>`).
+- **The fingerprint probe.** The sequential replay skips a state it has seen, by (specification world, `fingerprint()`). If the code holds a bit that
+  changes behaviour and `fingerprint()` leaves it out, a path is skipped and the replay conforms. The probe runs the same search, keeps the first snapshot of
+  each product state and, whenever another path reaches it, runs every enabled sequence of up to `depth` commands from both: any difference in a reply or in
+  `observe()` is a divergence (exit 1). It compares at most `pairs` pairs. It cannot prove the fingerprint complete, only search within the bounds.
+
+```cue
+check: gaps: {
+	program: "flows/<flow>/<flow>.json"       // the rows that name it are used
+	instances: 2, depth: 6                     // gap bounds (also prefix, suffix); a row's own --depth loses to them
+	skip: ["seq-<flow>-fixed-suspend"]         // rows not used: slow, or the same code behind another door
+	code: base: "<flow>-fixed"                 // the adapter whose flags are flipped
+	fingerprint: {adapter: "<flow>-fixed", depth: 2, pairs: 200}
+	expect: ["drop-guard m.s.e#1 (g)"]         // the surviving ids, pinned
+}
+check: expect: "gaps-<flow>": {check: "gaps", program: "...", exit: 0, contains: [...]}
+```
+
+Run it: `java -cp <classpath> spectron.CliKt gaps --check flows/<flow>/check.json [--out <file>]` (`./run.sh` does). Exit 0 when the survivors are exactly
+`expect` and the probe finds nothing; 1 prints `new gap: <id>` and `gap closed: <id>` and the divergence; 2 is an error. Keep each row to about 10 seconds by
+the bounds, never by a clock: the report must be the same text every run.
+
+**What to do with a survivor** (pin it only with a sentence saying which):
+- *equivalent*: the mutant means the same (signup: `rejected` is the complement of `approved`, tried second, so dropping its guard changes nothing). Pin it,
+  and write why next to the pin.
+- *a gap*: a rule no row holds. Add the cheapest row or trace that tells it apart (a trace at the boundary value is usually one file), then take the id
+  out of `expect`; the row fails with `gap closed:` until you do.
+Never loosen the kill rule or skip the rows that kill a mutant to make a survivor go away.

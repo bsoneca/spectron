@@ -1,0 +1,74 @@
+{
+  "trace" : "flows/signup/traces/reuse-chain.jsonl",
+  "program" : "signup",
+  "verdict" : "property broken",
+  "exit" : 1,
+  "capped" : false,
+  "problemAtStep" : 7,
+  "property" : "proof_fresh",
+  "reason" : "signup/3 entered confirmed at 40 on a proof from contact_check/1 at 0: 40h old, limit 24h",
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "signup/1 (new) -> opened" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "create signup/1 {contact=7, trusted=false}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 2,
+    "line" : 3,
+    "rows" : [ "signup/2 (new) -> opened" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "create signup/2 {contact=7, trusted=false}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 3,
+    "line" : 4,
+    "rows" : [ "signup/3 (new) -> opened" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "create signup/3 {contact=7, trusted=false}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 4,
+    "line" : 5,
+    "rows" : [ "signup/1 opened -> checking", "contact_check/1 (new) -> code_sent" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send signup/1 check_contact" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 5,
+    "line" : 7,
+    "rows" : [ "contact_check/1 code_sent -> completed", "signup/1 checking -> confirmed" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send contact_check/1 verify {ok=true}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 6,
+    "line" : 9,
+    "rows" : [ "signup/2 opened -> confirmed", "contact_check/2 (new) -> completed" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send signup/2 check_contact" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 7,
+    "line" : 11,
+    "rows" : [ "signup/3 opened -> confirmed", "contact_check/3 (new) -> completed" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send signup/3 check_contact" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  } ]
+}

@@ -1,0 +1,390 @@
+package spectron
+
+import spectron.kernel.Cmd
+import spectron.kernel.describe
+import spectron.kernel.Expr
+import spectron.kernel.Kernel
+import spectron.kernel.Outcome
+import spectron.kernel.Program
+import spectron.kernel.Projection
+import spectron.kernel.Ref
+import spectron.kernel.Spec
+import spectron.kernel.World
+import spectron.kernel.PropDef
+import java.security.MessageDigest
+
+/** One command and the real input (variant) it was run with. */
+data class Act(val cmd: Cmd, val variant: String = "")
+
+data class ReplayBounds(val depth: Int, val prefix: Int, val suffix: Int)
+
+class ReplayError(message: String) : RuntimeException(message)
+
+sealed interface Failure
+/** The first difference of a sequential replay: `path` is a shortest sequence. */
+data class SeqFailure(val path: List<Act>) : Failure
+
+/**
+ * NO_SERIAL_ORDER: the observed world is no serial order's; REPLIES_ONLY: it is, but a reply is not; HANG; SUFFIX: the pair conforms,
+ * a sequential continuation does not; STAYS: the pair conforms (or differs in replies only), but while A was parked a row sat in a
+ * `stays` state that A's write then took it out of.
+ */
+enum class PairKind { NO_SERIAL_ORDER, REPLIES_ONLY, HANG, SUFFIX, STAYS }
+
+/** What an outside call that may fail must leave behind: nothing (`unchanged`), or a state the same command can be run again from (`retryable`). */
+data class FaultRule(val after: After) { enum class After { UNCHANGED, RETRYABLE } }
+
+/** An event the outside world sends only in answer to an effect, to the instance that emitted it. */
+data class Reaction(val effect: String, val event: String)
+
+/** An interleaved difference: the prefix, then A parked before its k-th call while B ran. */
+data class InterFailure(
+    val kind: PairKind, val prefix: List<Act>, val a: Act, val b: Act, val k: Int, val parkedAt: String,
+    val detail: String = "", val suffix: List<Act> = emptyList(),
+    /** The effect of A that B answers (B is a reaction): only the order A;B is serial. */
+    val reaction: String? = null,
+) : Failure
+
+/** The first command that, with its k-th outside call failing before it reached the outside, left what `rule` forbids. */
+data class FaultFailure(
+    val prefix: List<Act>, val act: Act, val k: Int, val label: String, val rule: FaultRule,
+    val reply: Reply, val retry: Reply?, val expected: Projection, val observed: Projection,
+    /** The difference is in the first reply: the code said applied where the specification does not apply, or the world it left is not the specification's after an applied reply. */
+    val afterReply: Boolean = false,
+) : Failure
+
+class Stats {
+    var states = 0L          // product states (specification world x code fingerprint) visited by the sequential/prefix search
+    var suffixStates = 0L    // the same, for the sequential suffixes after conforming pairs
+    var commands = 0L        // commands replayed (each apply of a command, dry runs not counted)
+    var pairs = 0L           // (A, B) pairs interleaved
+    var runs = 0L            // pairs x points: scheduler runs
+    var noCall = 0L          // A steps that make no outside call, so there is nothing to park at
+    var faults = 0L          // fault mode: outside calls made to fail
+    var retries = 0L         // fault mode: commands run again after a failure
+    var reactionPairs = 0L   // (A, B) pairs where B answers an effect of A
+    var reactionRuns = 0L    // reaction pairs x points (only those where A's effect was already made)
+}
+
+/** The replay of check 2: sequential and interleaved (one preemption). */
+class Replay(
+    private val program: Program,
+    private val adapter: Adapter,
+    private val exclude: Map<String, Set<String>>,
+    private val bounds: ReplayBounds,
+    /** Interleaved only: do not stop at the first world difference; count every differing pair x point by its first difference. */
+    private val all: Boolean = false,
+    private val scheduler: Scheduler = Scheduler(),
+    /** Fault mode: the outside calls (by label `Iface.method`) that may fail before they reach the outside, and what must hold after. */
+    private val faultRules: Map<String, FaultRule> = emptyMap(),
+    /** Interleaved: events answered to an effect of A, run only after A has made that effect. */
+    val reactions: List<Reaction> = emptyList(),
+    /** Env events whose writer may give up (abort) on a lost race, declared in check.cue (`aborts`): an abort of any other env event is a difference. */
+    val aborts: Set<String> = emptySet(),
+) {
+    val kernel = Kernel(program)
+    val stats = Stats()
+
+    init { Exclusions.refuse(program, exclude) }
+
+    private class Entry(val idx: Int, val world: World, val snap: Any, val remaining: Int)
+
+    private fun digest(world: World, fingerprint: String): Pair<Long, Long> {
+        val d = MessageDigest.getInstance("MD5").digest((world.key() + "\u0001" + fingerprint).toByteArray())
+        var a = 0L; var b = 0L
+        for (i in 0 until 8) { a = (a shl 8) or (d[i].toLong() and 0xff); b = (b shl 8) or (d[8 + i].toLong() and 0xff) }
+        return a to b
+    }
+
+    private fun matches(reply: Reply, out: Outcome) = when (reply) {
+        is Reply.Applied -> out.applied
+        is Reply.Refused -> !out.applied
+        is Reply.Aborted -> false
+        is Reply.Crashed -> false
+    }
+
+    /** Breadth-first over (specification world, fingerprint); `seen` maps a product state to the depth still to go from it. */
+    private fun bfs(
+        world0: World, snap0: Any, fp0: String, depth: Int, base: List<Act>, seen: HashMap<Pair<Long, Long>, Int>, suffix: Boolean,
+        onNew: ((World, Any, List<Act>) -> Failure?)? = null,
+    ): Failure? {
+        val parent = ArrayList<Int>()
+        val steps = ArrayList<Act?>()
+        fun pathOf(i: Int): List<Act> {
+            val out = ArrayList<Act>(); var j = i
+            while (parent[j] >= 0) { out += steps[j]!!; j = parent[j] }
+            return base + out.reversed()
+        }
+        fun mark(key: Pair<Long, Long>, remaining: Int): Boolean {
+            val prev = seen[key]
+            if (prev != null && prev >= remaining) return false
+            if (prev == null) { if (suffix) stats.suffixStates++ else stats.states++ }
+            seen[key] = remaining
+            return true
+        }
+        if (!mark(digest(world0, fp0), depth)) return null
+        parent += -1; steps += null
+        val queue = ArrayDeque<Entry>()
+        queue += Entry(0, world0, snap0, depth)
+        onNew?.invoke(world0, snap0, base)?.let { return it }
+        while (queue.isNotEmpty()) {
+            val e = queue.removeFirst()
+            if (e.remaining == 0) continue
+            val before = e.world.project(exclude)
+            for (cmd in kernel.enabledCommands(e.world)) for (variant in adapter.variants(cmd)) {
+                adapter.restore(e.snap)
+                val step = Act(cmd, variant)
+                val reply = adapter.apply(cmd, e.world.now.toInt(), variant, Points.NONE)
+                stats.commands++
+                val out = kernel.commit(e.world, cmd)
+                val expected = if (out.applied) out.world.project(exclude) else before
+                if (!matches(reply, out) || expected != adapter.observe().project(exclude)) return SeqFailure(pathOf(e.idx) + step)
+                val fp = adapter.fingerprint()
+                if (!mark(digest(out.world, fp), e.remaining - 1)) continue
+                val snap = adapter.snapshot()
+                parent += e.idx; steps += step
+                val idx = parent.size - 1
+                queue += Entry(idx, out.world, snap, e.remaining - 1)
+                onNew?.invoke(out.world, snap, pathOf(idx))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun sequential(): Failure? {
+        adapter.reset()
+        return bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.depth, emptyList(), HashMap(), false)
+    }
+
+    private val suffixSeen = HashMap<Pair<Long, Long>, Int>()
+
+    /** The first difference in replies alone found by `interleaved()` (null if none): reported beside, or when, no world differs. */
+    var repliesOnly: InterFailure? = null
+        private set
+
+    /** With `all`: how often each distinct difference was seen, in the order first seen. */
+    val distinct = LinkedHashMap<String, Int>()
+    private var firstWorldFailure: InterFailure? = null
+
+    fun interleaved(): Failure? {
+        adapter.reset()
+        val failure = bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.prefix, emptyList(), HashMap(), false) { w, s, path -> pairs(w, s, path) } ?: firstWorldFailure ?: repliesOnly
+        // a run that finished conforming with reactions declared must have run a reaction pair; one that stopped at a difference need not have got there
+        if (failure == null && reactions.isNotEmpty() && stats.reactionRuns == 0L)
+            throw ReplayError("reactions are declared (${reactions.joinToString { "${it.event} answers ${it.effect}" }}) but no reaction pair ran: no command of this code made the effect, so the row proves nothing about them")
+        return failure
+    }
+
+    /** Fault mode: every command, at every product state up to the prefix depth, with each declared outside call failing in turn. */
+    fun faults(): Failure? {
+        if (faultRules.isEmpty()) throw ReplayError("no faults declared: pass --check with a `faults` section")
+        adapter.reset()
+        val failure = bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.prefix, emptyList(), HashMap(), false) { w, s, path -> faultsAt(w, s, path) }
+        if (failure == null && stats.faults == 0L)
+            throw ReplayError("faults are declared (${faultRules.keys.joinToString()}) but no outside call was made to fail: no command of this code makes one, so the row proves nothing about them")
+        return failure
+    }
+
+    private fun faultsAt(world: World, snap: Any, prefix: List<Act>): Failure? {
+        val now = world.now.toInt()
+        val before = world.project(exclude)
+        for (cmd in kernel.enabledCommands(world)) for (variant in adapter.variants(cmd)) {
+            val act = Act(cmd, variant)
+            val labels = ArrayList<String>()
+            adapter.restore(snap)
+            adapter.apply(cmd, now, variant) { labels += it }
+            val out = kernel.commit(world, cmd)
+            val specAfter = if (out.applied) out.world.project(exclude) else before
+            for ((i, label) in labels.withIndex()) {
+                val rule = faultRules[label] ?: continue
+                val k = i + 1
+                adapter.restore(snap)
+                var calls = 0
+                var injected = false
+                val reply = adapter.apply(cmd, now, variant) { l -> if (++calls == k) { injected = true; throw InjectedFault(l) } }
+                if (!injected) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+                stats.faults++
+                val observed = adapter.observe().project(exclude)
+                when (rule.after) {
+                    FaultRule.After.UNCHANGED -> {
+                        val want = if (reply is Reply.Applied) specAfter else before
+                        // a reply of applied is the code's claim that the command took effect: the specification must apply it too
+                        if (observed != want || (reply is Reply.Applied && !out.applied)) return FaultFailure(prefix, act, k, label, rule, reply, null, want, observed, afterReply = reply is Reply.Applied && !out.applied)
+                    }
+                    FaultRule.After.RETRYABLE -> {
+                        // a caller told "applied" never retries: that reply must already leave the specification's world
+                        if (reply is Reply.Applied && (!out.applied || observed != specAfter)) return FaultFailure(prefix, act, k, label, rule, reply, null, specAfter, observed, afterReply = true)
+                        stats.retries++
+                        val retry = adapter.apply(cmd, now, variant, Points.NONE)
+                        stats.commands++
+                        val seen = adapter.observe().project(exclude)
+                        if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun reply(r: Ran<Reply>): Reply = when (r) {
+        is Ran.Ok -> r.value
+        is Ran.Failed -> Reply.Crashed("threw ${r.error.javaClass.simpleName}: ${r.error.message}")
+    }
+
+    /** An abort of an env event is a legal give-up only where check.cue declares it (`aborts`); the report then names it. Any other is a crash. */
+    fun judged(act: Act, reply: Reply): Reply {
+        val c = act.cmd
+        if (reply !is Reply.Aborted || c !is Cmd.Env) return reply
+        return if (c.event in aborts) Reply.Aborted("${reply.why}; declared give-up: check.cue aborts ${c.event}")
+        else Reply.Crashed("the writer of ${c.event} gave up (${reply.why}), which check.cue does not declare in `aborts`")
+    }
+
+    private fun pairs(world: World, snap: Any, prefix: List<Act>): Failure? {
+        val now = world.now.toInt()
+        val steps = kernel.enabledCommands(world).filter { it !is Cmd.Advance }.flatMap { c -> adapter.variants(c).map { Act(c, it) } }
+        for (a in steps) {
+            val labels = ArrayList<String>()
+            val outboxAt = ArrayList<List<spectron.kernel.Out>>() // the code's outbox before each call
+            adapter.restore(snap)
+            adapter.apply(a.cmd, now, a.variant) { labels += it; if (reactions.isNotEmpty()) outboxAt += adapter.observe().outbox }
+            if (labels.isEmpty()) { stats.noCall++; continue }
+            for (b in steps) {
+                stats.pairs++
+                for (k in 1..labels.size) {
+                    stats.runs++
+                    runPair(world, snap, prefix, a, b, k, labels[k - 1])?.let { return it }
+                }
+            }
+            if (reactions.isNotEmpty()) reactionPairs(world, snap, prefix, a, labels, outboxAt)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * B answers an effect A makes: the `Send`s the specification enables after A to the instance that emitted the effect,
+     * run only at the points where the code has already made it, and judged against the order A;B alone.
+     */
+    private fun reactionPairs(world: World, snap: Any, prefix: List<Act>, a: Act, labels: List<String>, outboxAt: List<List<spectron.kernel.Out>>): Failure? {
+        val out = kernel.commit(world, a.cmd)
+        if (!out.applied) return null
+        fun count(l: List<spectron.kernel.Out>, e: spectron.kernel.Out) = l.count { it.ref == e.ref && it.effect == e.effect }
+        for (effect in out.world.outbox.filter { e -> count(out.world.outbox, e) > count(world.outbox, e) }.distinctBy { it.ref to it.effect }) {
+            for (r in reactions.filter { it.effect == effect.effect }) {
+                val bs = kernel.enabledCommands(out.world).filterIsInstance<Cmd.Send>().filter { it.machine == effect.ref.machine && it.key == effect.ref.key && it.event == r.event }
+                    .flatMap { c -> adapter.variants(c).map { Act(c, it) } }
+                for (b in bs) {
+                    stats.reactionPairs++
+                    for (k in 1..labels.size) {
+                        if (count(outboxAt[k - 1], effect) <= count(world.outbox, effect)) continue // A has not made the effect yet
+                        stats.reactionRuns++
+                        runPair(world, snap, prefix, a, b, k, labels[k - 1], r.effect)?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /** What running a pair serially, in each order the non-aborted commands allow, predicts. */
+    private fun Reply.ran() = this is Reply.Applied || this is Reply.Refused
+
+    class Serial(val name: String, val replies: List<Pair<String, String>>, val world: World, val conforms: Boolean)
+
+    fun serials(world: World, a: Act, b: Act, ra: Reply, rb: Reply, observed: Projection, causal: Boolean = false): List<Serial> {
+        val orders: List<Pair<String, List<String>>> = when {
+            ra.ran() && rb.ran() -> if (causal) listOf("A;B" to listOf("A", "B")) else listOf("A;B" to listOf("A", "B"), "B;A" to listOf("B", "A"))
+            ra.ran() -> listOf("A alone (B did not run)" to listOf("A"))
+            rb.ran() -> listOf("B alone (A did not run)" to listOf("B"))
+            else -> listOf("neither (both did not run)" to emptyList())
+        }
+        return orders.map { (name, order) ->
+            var w = world
+            val replies = order.map { who -> val o = kernel.commit(w, (if (who == "A") a else b).cmd); w = o.world; who to (if (o.applied) "applied" else "refused") }
+            val sameReplies = replies.all { (who, kind) -> (if (who == "A") ra else rb).kind() == kind }
+            Serial(name, replies, w, sameReplies && ra !is Reply.Crashed && rb !is Reply.Crashed && w.project(exclude) == observed)
+        }
+    }
+
+    private fun firstReplyMismatch(serials: List<Serial>, ran: Ran2, a: Act, b: Act): String =
+        serials.first().replies.first { (who, kind) -> (if (who == "A") ran.ra else ran.rb).kind() != kind }
+            .let { (who, kind) -> "${(if (who == "A") a else b).cmd.describe()}: specification $kind, code ${(if (who == "A") ran.ra else ran.rb).kind()}" }
+
+    /** Runs the pair once, parked at the k-th call of A; the result as the report needs it. */
+    class Ran2(val ra: Reply, val rb: Reply, val observed: Projection, val mid: Projection)
+
+    fun runPairOnce(snap: Any, now: Int, a: Act, b: Act, k: Int): Ran2 {
+        adapter.restore(snap)
+        var mid: Projection? = null
+        val r = scheduler.interleave(k, { p -> adapter.apply(a.cmd, now, a.variant, p) }, { adapter.apply(b.cmd, now, b.variant, Points.NONE) }, { mid = adapter.observe().project(exclude) })
+        if (r.parkedAt == null) throw ReplayError("A made fewer outside calls than in its dry run (it was not parked at its call $k of ${a.cmd.describe()}): the code is nondeterministic, so the replay cannot say anything")
+        return Ran2(judged(a, reply(r.a)), judged(b, reply(r.b)), adapter.observe().project(exclude), mid!!)
+    }
+
+    /** A row that sat in a `stays` state while A was parked (after B) and is in another at the end: "<property>: <ref> left <state> for <state>". */
+    fun stayBroken(mid: Projection, end: Projection): String? {
+        for (p in program.properties.filterIsInstance<PropDef.Stays>()) for ((ref, row) in mid.rows) {
+            if (ref.machine != p.machine || row.state !in p.states) continue
+            val after = end.rows[ref]?.state ?: "(absent)"
+            if (after != row.state) return "${p.name}: $ref left ${row.state} for $after"
+        }
+        return null
+    }
+
+    private fun runPair(world: World, snap: Any, prefix: List<Act>, a: Act, b: Act, k: Int, label: String, reaction: String? = null): Failure? {
+        val ran = try { runPairOnce(snap, world.now.toInt(), a, b, k) } catch (h: SchedulerHang) {
+            return InterFailure(PairKind.HANG, prefix, a, b, k, label, h.message ?: "hang", reaction = reaction)
+        }
+        val all = serials(world, a, b, ran.ra, ran.rb, ran.observed, causal = reaction != null)
+        val conforming = all.firstOrNull { it.conforms }
+        val worldIsSerial = ran.ra !is Reply.Crashed && ran.rb !is Reply.Crashed && all.any { it.world.project(exclude) == ran.observed }
+        if (conforming != null || worldIsSerial) {
+            stayBroken(ran.mid, ran.observed)?.let { text ->
+                val f = InterFailure(PairKind.STAYS, prefix, a, b, k, label, text, reaction = reaction)
+                if (!this.all) return f
+                if (firstWorldFailure == null) firstWorldFailure = f
+                distinct.merge(text, 1, Int::plus)
+                return null
+            }
+        }
+        if (conforming == null) {
+            // A world that is some serial order's with a reply that is not (two commands both claim the write) is the weaker
+            // difference: the first one is kept and the search goes on for a world no serial order explains.
+            if (worldIsSerial) {
+                if (repliesOnly == null) repliesOnly = InterFailure(PairKind.REPLIES_ONLY, prefix, a, b, k, label, reaction = reaction)
+                if (this.all) distinct.merge("reply to ${firstReplyMismatch(all, ran, a, b)}", 1, Int::plus)
+                return null
+            }
+            val f = InterFailure(PairKind.NO_SERIAL_ORDER, prefix, a, b, k, label, reaction = reaction)
+            if (!this.all) return f
+            if (firstWorldFailure == null) firstWorldFailure = f
+            distinct.merge(all.map { ReplayReport.difference(it.world.project(exclude), ran.observed).firstOrNull() }.first()
+                ?: listOfNotNull(ran.ra.takeIf { it is Reply.Crashed }?.let { "A crashed: ${it.show()}" }, ran.rb.takeIf { it is Reply.Crashed }?.let { "B crashed: ${it.show()}" }).first(), 1, Int::plus)
+            return null
+        }
+        val failure = bfs(conforming.world, adapter.snapshot(), adapter.fingerprint(), bounds.suffix, emptyList(), suffixSeen, true) as SeqFailure? ?: return null
+        return InterFailure(PairKind.SUFFIX, prefix, a, b, k, label, conforming.name, failure.path, reaction)
+    }
+
+    /** The replies of the code and the specification along a path, for reports: the code is reset and run again. */
+    class Trace(val steps: List<Act>, val world: World, val codeReplies: List<Reply>, val specOutcomes: List<Outcome>, val worldsBefore: List<World>, val observed: Projection, val expected: Projection)
+
+    fun trace(steps: List<Act>, from: World = kernel.initialWorld(), codeFrom: Any? = null): Trace {
+        if (codeFrom == null) adapter.reset() else adapter.restore(codeFrom)
+        var w = from
+        val replies = ArrayList<Reply>(); val outs = ArrayList<Outcome>(); val befores = ArrayList<World>()
+        for (s in steps) {
+            befores += w
+            replies += adapter.apply(s.cmd, w.now.toInt(), s.variant, Points.NONE)
+            val o = kernel.commit(w, s.cmd); outs += o; w = o.world
+        }
+        return Trace(steps, w, replies, outs, befores, adapter.observe().project(exclude), w.project(exclude))
+    }
+
+    val excludes get() = exclude
+    val boundsUsed get() = bounds
+    val adapterName get() = adapter.name
+    val programUsed get() = program
+    fun adapterSnapshot() = adapter.snapshot()
+    fun adapterReset() = adapter.reset()
+    fun adapterRestore(s: Any) = adapter.restore(s)
+}

@@ -1,0 +1,9 @@
+Trace check of flows/cancel/traces/late-boundary.jsonl
+specification: flows/cancel/cancel.json (cancel, rules v1)
+covers: order=all; coverage: order=partial
+1 rows, 1 steps checked
+
+  1. t=0  order/7 shipped -> canceled_after_shipment
+       allowed: send order/7 cancel {permanent=false, canceled_at=1}
+
+Verdict: no violation (1 steps: 1 allowed, 0 outside flow, 0 not covered)

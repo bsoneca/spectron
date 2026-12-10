@@ -1,0 +1,367 @@
+{
+    "name": "signup",
+    "rules": "v1",
+    "ir": {
+        "sha256": "7c8718bdc78be44bf7f3e5554152c20e99216dcb93ac9aefb8857fd7f9d02102"
+    },
+    "machines": {
+        "signup": {
+            "config": {
+                "id": "signup",
+                "initial": "opened",
+                "states": {
+                    "opened": {
+                        "on": {
+                            "check_contact": [
+                                {
+                                    "target": "checking",
+                                    "actions": [
+                                        "startCheck"
+                                    ]
+                                }
+                            ]
+                        },
+                        "meta": {
+                            "ignore": [
+                                "contact_ok",
+                                "contact_bad"
+                            ]
+                        }
+                    },
+                    "checking": {
+                        "on": {
+                            "contact_ok": [
+                                {
+                                    "target": "confirmed",
+                                    "actions": []
+                                }
+                            ],
+                            "contact_bad": [
+                                {
+                                    "target": "refused",
+                                    "actions": []
+                                }
+                            ]
+                        },
+                        "meta": {
+                            "ignore": [
+                                "check_contact"
+                            ]
+                        }
+                    },
+                    "confirmed": {
+                        "type": "final"
+                    },
+                    "refused": {
+                        "type": "final"
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "id",
+                    "context": {
+                        "id": "int",
+                        "contact": "int",
+                        "trusted": "bool"
+                    },
+                    "spawnedBy": "outside",
+                    "input": [
+                        "contact",
+                        "trusted"
+                    ],
+                    "events": {
+                        "check_contact": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "contact_ok": {
+                            "tier": "inside",
+                            "payload": {}
+                        },
+                        "contact_bad": {
+                            "tier": "inside",
+                            "payload": {}
+                        }
+                    }
+                },
+                "reads": {},
+                "guards": {},
+                "actions": {
+                    "startCheck": [
+                        {
+                            "spawn": {
+                                "machine": "contact_check",
+                                "key": "id",
+                                "input": {
+                                    "contact": "contact",
+                                    "trusted": "trusted"
+                                }
+                            }
+                        },
+                        {
+                            "send": {
+                                "machine": "contact_check",
+                                "key": "id",
+                                "event": "start"
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "contact_check": {
+            "config": {
+                "id": "contact_check",
+                "initial": "new",
+                "states": {
+                    "new": {
+                        "on": {
+                            "start": [
+                                {
+                                    "target": "completed",
+                                    "guard": "skippedTrusted",
+                                    "actions": [
+                                        "stamp",
+                                        "tellConfirmed"
+                                    ]
+                                },
+                                {
+                                    "target": "completed",
+                                    "guard": "reusable",
+                                    "actions": [
+                                        "stamp",
+                                        "noteReuse",
+                                        "tellConfirmed"
+                                    ]
+                                },
+                                {
+                                    "target": "code_sent",
+                                    "actions": [
+                                        "stamp",
+                                        "sendCode"
+                                    ]
+                                }
+                            ]
+                        },
+                        "meta": {
+                            "ignore": [
+                                "verify"
+                            ]
+                        }
+                    },
+                    "code_sent": {
+                        "on": {
+                            "verify": [
+                                {
+                                    "target": "completed",
+                                    "guard": "approved",
+                                    "actions": [
+                                        "tellConfirmed"
+                                    ]
+                                },
+                                {
+                                    "target": "denied",
+                                    "guard": "rejected",
+                                    "actions": [
+                                        "tellDenied"
+                                    ]
+                                }
+                            ]
+                        },
+                        "meta": {
+                            "ignore": [
+                                "start"
+                            ]
+                        }
+                    },
+                    "completed": {
+                        "type": "final"
+                    },
+                    "denied": {
+                        "type": "final"
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "request",
+                    "context": {
+                        "request": "int",
+                        "contact": "int",
+                        "trusted": "bool",
+                        "created_at": "int?",
+                        "reused_from": "int?"
+                    },
+                    "spawnedBy": "inside",
+                    "input": [
+                        "contact",
+                        "trusted"
+                    ],
+                    "events": {
+                        "start": {
+                            "tier": "inside",
+                            "payload": {}
+                        },
+                        "verify": {
+                            "tier": "outside",
+                            "payload": {
+                                "ok": "bool"
+                            }
+                        }
+                    }
+                },
+                "reads": {
+                    "recent_completed": {
+                        "of": "contact_check",
+                        "states": [
+                            "completed"
+                        ],
+                        "match": {
+                            "contact": "contact"
+                        },
+                        "within": {
+                            "field": "created_at",
+                            "hours": 24
+                        },
+                        "newest": true
+                    }
+                },
+                "guards": {
+                    "skippedTrusted": {
+                        "reads": [],
+                        "spec": {
+                            "field": "trusted"
+                        },
+                        "note": "the channel is trusted and skips the step"
+                    },
+                    "reusable": {
+                        "reads": [
+                            "recent_completed"
+                        ],
+                        "spec": {
+                            "exists": "recent_completed"
+                        },
+                        "note": "a recent completed check of the same contact exists"
+                    },
+                    "approved": {
+                        "reads": [],
+                        "spec": {
+                            "event": "ok"
+                        },
+                        "note": "the code typed is right"
+                    },
+                    "rejected": {
+                        "reads": [],
+                        "spec": {
+                            "not": {
+                                "event": "ok"
+                            }
+                        },
+                        "note": "the code typed is wrong"
+                    }
+                },
+                "actions": {
+                    "noteReuse": [
+                        {
+                            "set": {
+                                "reused_from": "recent_completed.request"
+                            }
+                        }
+                    ],
+                    "stamp": [
+                        {
+                            "set": {
+                                "created_at": "$now"
+                            }
+                        }
+                    ],
+                    "sendCode": [
+                        {
+                            "effect": "send_code",
+                            "payload": {
+                                "request": "request",
+                                "contact": "contact"
+                            }
+                        }
+                    ],
+                    "tellConfirmed": [
+                        {
+                            "send": {
+                                "machine": "signup",
+                                "key": "request",
+                                "event": "contact_ok"
+                            }
+                        }
+                    ],
+                    "tellDenied": [
+                        {
+                            "send": {
+                                "machine": "signup",
+                                "key": "request",
+                                "event": "contact_bad"
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    },
+    "properties": {
+        "contact_proven": {
+            "every": {
+                "machine": "signup",
+                "state": "confirmed",
+                "where": {
+                    "not": {
+                        "field": "trusted"
+                    }
+                }
+            },
+            "note": "A signup from a channel that is not trusted is confirmed only on a code typed and accepted for that contact.",
+            "tracesTo": {
+                "machine": "contact_check",
+                "event": "verify",
+                "guard": "approved",
+                "same": "contact"
+            }
+        },
+        "proof_fresh": {
+            "every": {
+                "machine": "signup",
+                "state": "confirmed",
+                "where": {
+                    "not": {
+                        "field": "trusted"
+                    }
+                }
+            },
+            "fresh": {
+                "machine": "contact_check",
+                "event": "verify",
+                "guard": "approved",
+                "same": "contact",
+                "withinHours": 24
+            },
+            "note": "That code was typed less than 24 hours before the request was confirmed."
+        },
+        "one_code": {
+            "effect": "send_code",
+            "machine": "contact_check",
+            "max": 1,
+            "note": "One request sends at most one code."
+        }
+    },
+    "bounds": {
+        "instances": 3,
+        "contacts": [
+            7,
+            8
+        ],
+        "clock": [
+            0,
+            20,
+            40
+        ]
+    }
+}

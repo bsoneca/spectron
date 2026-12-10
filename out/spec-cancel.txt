@@ -1,0 +1,20 @@
+Whole-app evaluation of cancel, rules v1
+bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, to a fixpoint
+explored 25 worlds, 174 commits
+
+Chart checks
+  ok   1 reachable states, targets exist
+  ok   2 final states have no moves
+  ok   3 every (state, event) is a move or an ignore, never both
+  ok   4 names, reads and read references resolve
+  ok   5 inside events have senders, inside spawns a spawner
+  ok   6 reads are used, properties name what exists
+
+Guards: 160 evaluations (each guard is its spec: one source)
+Unreached states: none
+
+Properties
+  cancel_final: HOLDS
+    A canceled order stays canceled: no command, outside or env, moves it out.
+  no_dropped_triggers: HOLDS
+    No inside delivery is ignored.

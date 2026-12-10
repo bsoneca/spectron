@@ -1,0 +1,11 @@
+{
+  "trace" : "flows/signup/traces/snapshot-stale.jsonl",
+  "program" : "signup",
+  "kind" : "snapshot",
+  "verdict" : "violation",
+  "exit" : 1,
+  "worlds" : 9175,
+  "witness" : null,
+  "unmatched" : [ ],
+  "outOfBounds" : null
+}

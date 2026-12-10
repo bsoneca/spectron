@@ -1,0 +1,5 @@
+Replay of signup-fixed against signup, rules v2 (flows/signup/v2.json), sequential
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 99
+product states visited: 197319; commands replayed: 1777647
+
+Verdict: CONFORMS (no difference within the bounds)

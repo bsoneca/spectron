@@ -1,0 +1,28 @@
+Replay of signup-v1 against signup, rules v1 (flows/signup/v1.json), sequential
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 99
+product states visited: 2616; commands replayed: 5237
+
+Verdict: DIFFERS
+shortest sequence: 6 commands
+
+  1. create signup/1 {contact=7, trusted=false}
+       code: applied; specification: applied
+  2. create signup/2 {contact=7, trusted=false}
+       code: applied; specification: applied
+  3. create signup/3 {contact=7, trusted=true}
+       code: applied; specification: applied
+  4. send signup/3 check_contact
+       code: applied; specification: applied
+  5. send signup/1 check_contact
+       code: applied; specification: applied
+  6. send signup/2 check_contact
+       code: applied; specification: applied
+
+    expected (specification)                                                                      | observed (code)
+    contact_check/1 completed {contact=7, created_at=0, request=1, reused_from=3, trusted=false}  | contact_check/1 completed {contact=7, created_at=0, request=1, reused_from=3, trusted=false}
+  ! contact_check/2 completed {contact=7, created_at=0, request=2, reused_from=3, trusted=false}  | contact_check/2 completed {contact=7, created_at=0, request=2, reused_from=1, trusted=false}
+    contact_check/3 completed {contact=7, created_at=0, request=3, trusted=true}                  | contact_check/3 completed {contact=7, created_at=0, request=3, trusted=true}
+    signup/1 confirmed {contact=7, id=1, trusted=false}                                           | signup/1 confirmed {contact=7, id=1, trusted=false}
+    signup/2 confirmed {contact=7, id=2, trusted=false}                                           | signup/2 confirmed {contact=7, id=2, trusted=false}
+    signup/3 confirmed {contact=7, id=3, trusted=true}                                            | signup/3 confirmed {contact=7, id=3, trusted=true}
+Difference: contact_check/2.reused_from: specification 3, code 1

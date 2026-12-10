@@ -1,0 +1,48 @@
+{
+  "rules" : "v2",
+  "worlds" : 382275,
+  "commits" : 656063,
+  "chart" : [ {
+    "check" : "1 reachable states, targets exist",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "2 final states have no moves",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "3 every (state, event) is a move or an ignore, never both",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "4 names, reads and read references resolve",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "5 inside events have senders, inside spawns a spawner",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "6 reads are used, properties name what exists",
+    "ok" : true,
+    "detail" : "ok"
+  } ],
+  "guards" : {
+    "evaluations" : 627144
+  },
+  "unreached" : [ ],
+  "properties" : {
+    "contact_proven" : {
+      "ok" : true
+    },
+    "proof_fresh" : {
+      "ok" : true
+    },
+    "one_code" : {
+      "ok" : true
+    },
+    "no_dropped_triggers" : {
+      "ok" : true
+    }
+  }
+}
