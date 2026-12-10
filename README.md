@@ -11,6 +11,7 @@ You write the rules of a flow once, as data (state machines, guards, properties,
    and with outside calls failing, and shows the shortest difference from what the rules predict;
 3. checks a recorded trace (a log, or a table) against the rules;
 4. checks itself by mutation: if one rule or one choice of the code were wrong, would some row notice?
+5. asks pronto's own released runtime the same questions as its kernel, for every arrow that moves one instance alone (the oracle).
 
 **The examples are stand-in use cases written for this repository.** `kotlin/standin-signup/` (a signup whose contact must be
 proven by a one-time code) and `kotlin/standin-cancel/` (cancelling an order that other writers also move) carry planted
@@ -23,10 +24,10 @@ nothing about any real service. All ids and numbers are made up.
 ./run.sh
 ```
 
-Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). Gradle
-comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 45 rows
-hold with their key content (exit status, lines, regular expressions) and all 137 unit tests pass. Reports land in `out/`.
-Last run: exit 0, 242 s end to end, build and all 137 tests included (the 45 rows alone take about 2 minutes).
+Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `deno` 2.9.7 exactly (the version pronto pins; `run.sh` checks it, and `DENO=<binary>` names a copy that is not first on `PATH`), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). The first oracle row has Deno fetch pronto's and omnishell's released sources by tag from raw.githubusercontent.com (a few hundred KB, checked against the committed `deno/deno.lock`) and five npm packages (acorn, acorn-walk, @bufbuild/cel and its two dependencies; about 17 MB in all once unpacked in Deno's cache, `~/Library/Caches/deno` on macOS, `~/.cache/deno` on Linux, or `DENO_DIR`); later runs need no network. Gradle
+comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 47 rows
+hold with their key content (exit status, lines, regular expressions) and all 141 unit tests pass. Reports land in `out/`.
+Last run: exit 0, 198 s from the build to the last row (on a busy machine), all 141 tests included.
 
 ## The four checks
 
@@ -38,10 +39,23 @@ One specification per flow drives all of them.
 | 2 | Replay | the code, through an adapter | Does the code do what the specification says? **Sequential**: every command sequence within the bounds. **Interleaved**: one command parked at an outside call while another runs (and events the outside world sends only in answer to an effect). **Faults**: each declared outside call failing before it reaches the outside. Shortest difference. |
 | 3 | Trace | a recorded list of state changes, or a table | Does the specification allow each step (`covers: all`, `own`, `creation`)? Is the table some reachable world (`snapshot`)? |
 | - | `gaps` (self-check) | the flow's rows | If one rule of the specification or one choice of the code were wrong, would some row notice? Mutants nobody kills are listed. |
+| - | `oracle` (second implementation) | the specification, and Deno | Does pronto's own released runtime take the same move as the kernel, for every arrow that moves one instance alone, from every state, field value and payload within the bounds? A difference is a finding about the kernel or about pronto. |
+
+### The oracle: pronto's runtime as a second implementation
+
+The kernel is one implementation of the chart's semantics, and pronto's runtime is another. For each machine whose arrows need no other instance, `kernel table`
+enumerates every single-instance commit within the bounds (every state, field values, event and payload) with the kernel's answer, a move or a refusal.
+`deno/reducer.ts` turns the lowered machine into what pronto's reducer compiler takes: guards generated from the data specs, `set` steps as one reduce, an
+absent `int?` as a sentinel (the smallest safe integer), and an event's ordered guarded alternatives as one arrow into a transit state whose `always` list carries
+them in order (pronto's own `#App` takes one arrow per event; XState takes the first `always` arrow whose guard holds). `deno/oracle.ts` compiles it with pronto's released
+`compileMechaReducer`, steps every line with omnishell's released `mechaExecutor` (the compiled script in SES, as PLV8 runs it) and compares. Nothing of pronto's,
+omnishell's or mecha's is copied: `deno/deno.json` imports their sources by tag, `deno/deno.lock` pins their hashes, and `run.sh` checks that the tags are the versions the
+CUE pins resolve. The process runs with `--frozen`, `--allow-import=raw.githubusercontent.com`, `--allow-env=LOCKDOWN_*` (SES reads its own settings), read of the table and the program, write of the report.
+A planted difference is reported (a self-test in `run.sh` changes one answer of the table and expects exit 1 and that line named).
 
 ## Results
 
-All 45 rows of the final run. Seconds are per row, one run; replay and gaps rows run three times and must print the same report.
+All 47 rows of the final run. Seconds are per row, one run; replay, gaps and oracle rows run three times and must print the same report.
 
 | Flow | Row | Verdict | Seconds |
 | --- | --- | --- | --- |
@@ -67,6 +81,7 @@ All 45 rows of the final run. Seconds are per row, one run; replay and gaps rows
 | signup | `trace-signup-snapshot-reuse-v2` | VIOLATION: no world shows `contact_check/2 completed` | 0.6 |
 | signup | `trace-signup-snapshot-stale` | VIOLATION: each row reachable, not together | 0.6 |
 | signup | `trace-signup-denied-v2` | no violation (3 steps), kills a mutant without code | 0.3 |
+| signup | `oracle-signup-v2` | pronto's runtime agrees on 1,124 single-instance commits (44 of `signup`, 1,080 of `contact_check`); 2 (state, event) pairs not comparable (`check_contact`: spawn and send; `verify`: send) | 0.5 |
 | signup | `gaps-signup` | 13 mutants, 12 killed without the code, 1 equivalent survivor; 5 of 5 code flags killed | 3.5 |
 | cancel | `spec-cancel` | `cancel_final` holds | 0.2 |
 | cancel | `seq-cancel-v1` | conforms: 25 states, 384 commands | 0.2 |
@@ -89,6 +104,7 @@ All 45 rows of the final run. Seconds are per row, one run; replay and gaps rows
 | cancel | `trace-cancel-env-declared` | no violation: declared env arrow | 0.2 |
 | cancel | `trace-cancel-own-overwrite` | VIOLATION (`covers: own`) | 0.2 |
 | cancel | `trace-cancel-own-stays` | VIOLATION (`covers: own`) | 0.3 |
+| cancel | `oracle-cancel` | pronto's runtime agrees on all 360 single-instance commits (150 applied, 210 refused); none not comparable | 0.4 |
 | cancel | `gaps-cancel` | 54 mutants, 19 killed without the code, 54 killed, 0 survive; 2 of 2 code flags killed | 1.7 |
 
 | Defect | Found by | How it reads |
@@ -316,6 +332,8 @@ Every limit below is true of this tree.
 17. **The replay does not evaluate properties** (only differences of state, outputs and replies; `cancel_final` is cited by checks 1 and 3, and by the `STAYS` difference of the interleaved row).
 18. **Trace check.** The world set is capped at 1,000 (a capped run exits 2); a property is reported only when broken in every consistent world; `covers: all` means every write by anyone. The exporter maps a status column to the specification's states; a service that keeps no status history for signups would export creation rows plus final states. Env arrows and `startIn` in the cancel specification are assumptions about the order's life, not read from code.
 
+19. **The oracle compares one instance's step.** An arrow that spawns, sends or reads another instance (`exists`, `<read>.<field>`) has no line: pronto's runtime steps one instance, so it cannot answer for them (signup's `check_contact`, which spawns and sends, and `verify`, which tells the request, are listed in the report as not comparable, with why). Effects (`effect` steps, the outbox) and properties are not compared, nor are sequences of commands, interleavings, trace checks and the bounds' exploration: those stay with the kernel. The `int?` rule (a comparison on an absent value is false) is spectron's, written into the generated guards, so the row checks pronto's machinery (arrows, ordered alternatives, tiers, refusals, writes under a contract) and not that rule; the sentinel is a value no bound uses. The table enumerates every combination of the field domains, reachable or not (a state with a field no flow could put there is still a question). The `$now` of a line is the step's time in the program's unit (hours), where pronto's own `_time` is milliseconds.
+
 ## Where it sits in CI
 
 Measured on one laptop (final run), in-memory stand-ins, one JVM a row:
@@ -328,6 +346,7 @@ Measured on one laptop (final run), in-memory stand-ins, one JVM a row:
 | 2 replay, faults | same | 0.3 s to 0.4 s |
 | 3 trace, snapshot | nightly against exported history, or on an incident | 0.2 s to 0.5 s for a few rows; not measured on real volumes |
 | `gaps` | when a specification or a flow's rows change | 3.5 s (signup), 1.7 s (cancel) |
+| `oracle` | when a specification, the kernel's table or the pronto pin changes | 0.4 s (cancel) and 0.5 s (signup v2) once Deno's cache is warm; the first run adds the fetch (a second or two on a fast link) |
 
 Against a real service the replay's cost is the database: each command is a transaction and each `snapshot`/`restore` a reset
 or savepoint, not measured. At 1 ms a command the largest row would take about 30 minutes, so pull requests would use cut
@@ -360,10 +379,11 @@ LICENSE, NOTICE         GPL-3.0
 run.sh                  every check; exits 0 only when every row holds
 schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/ (what the schema must refuse; run.sh asserts each refusal)
 cue.mod/                the pinned pronto release
+deno/                   the oracle: deno.json (pronto's and omnishell's released sources, imported by tag), deno.lock, reducer.ts (a lowered machine as a pronto machine), oracle.ts
 flows/README.md         exports, trace format, what each covers value may conclude
 flows/signup/           shared.cue (what both rule sets share), v1-keyed.cue, v2.cue (a `#Flow` each), v1.patch.cue (v1 = v1-keyed with its patch), v1-keyed.json, v1.json, v2.json (all generated), check*.cue, check.json, golden/, traces/
 flows/cancel/           cancel.cue (a `#Flow`), cancel.json (generated), check*.cue, check.json, traces/
-kotlin/kernel/          Program, Kernel, Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate
+kotlin/kernel/          Program, Kernel, Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate, Table (the oracle's table)
 kotlin/spectron/        Adapter, Wrap, Blocking, Scheduler, Replay (check 2), Gaps, SpectronSuite, Cli, the two adapters
 kotlin/standin-signup/  stand-in use cases, v1 and corrected (flags in Rules)
 kotlin/standin-cancel/  stand-in use cases, v1, corrected, suspend
@@ -372,4 +392,4 @@ out/                    the last run's reports
 
 ## Licence
 
-GPL-3.0 (see `LICENSE`). The specification format imports the machine schema (`#Machine`) of mecha, which the [pronto](https://github.com/bonisoft3/pronto) release re-exports (both GPL-3.0); `cue.mod/module.cue` pins them. The CUE registry has no lock file: integrity rests on the registry serving the same bytes for a published version.
+GPL-3.0 (see `LICENSE`). The specification format imports the machine schema (`#Machine`) of mecha, which the [pronto](https://github.com/bonisoft3/pronto) release re-exports (both GPL-3.0); `cue.mod/module.cue` pins them. The oracle imports pronto's and omnishell's released sources by tag (`deno/deno.json`) and runs them in Deno; none of their files is copied here. The CUE registry has no lock file: integrity rests on the registry serving the same bytes for a published version.

@@ -131,6 +131,22 @@ class OrderCancelSpectronTest {
 expected text: a row that fails prints its whole report (`RowResult.report`), which shows the shortest command sequence, what the specification
 predicts, and what the code did.
 
+### 5b. The oracle row (optional)
+
+A flow whose arrows move one instance on its own can have a row that asks pronto's released runtime the same questions as the kernel:
+
+```cue
+"oracle-<flow>": {check: "oracle", program: "flows/<flow>/<name>.json", exit: 0, contains: [...]}
+```
+
+`kernel table <program.json> --out <file>` writes, for each machine, one JSON line per single-instance commit within the bounds (a state, the field values, an
+event, a payload: the kernel's answer, or `refused`) and one line per (state, event) pair it leaves out, with why (an arrow that spawns, sends or reads
+another instance). `deno/oracle.ts` turns each machine into a pronto machine, compiles it with pronto's released compiler, steps every line with the
+released runtime and compares the move and the fields; `out/<row>.txt` says how many lines agreed, and lists the pairs not compared. Exit 0 every line agrees,
+1 some differ, 2 an error. Pin the report's counts in `contains`; the first run tells them. A disagreement is a finding about the kernel or about pronto:
+pin it as the row's text with a note, and do not change either side to hide it. `run.sh` runs the row three times (the table too) and needs Deno 2.9.7
+(see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
+
 ### 6. Gaps: is every rule held by a row?
 
 The rows only prove what they look at. `gaps` asks the opposite question of the specification: if one rule were wrong, would any row notice? It breaks the

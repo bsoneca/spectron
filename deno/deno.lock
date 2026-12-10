@@ -1,0 +1,58 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@bufbuild/cel-spec@0.5.0": "0.5.0_@bufbuild+protobuf@2.14.1",
+    "npm:@bufbuild/cel@0.5.0": "0.5.0_@bufbuild+protobuf@2.14.1",
+    "npm:@bufbuild/protobuf@2.14.1": "2.14.1",
+    "npm:acorn-walk@8.3.5": "8.3.5",
+    "npm:acorn@8.19.0": "8.19.0"
+  },
+  "npm": {
+    "@bufbuild/cel-spec@0.5.0_@bufbuild+protobuf@2.14.1": {
+      "integrity": "sha512-nYqgVUsw+5XmhwxKyWJz/uA1hEBCGd0Bg6o0vFA9C7taFTYMRfCl94ZDxObR6Qen6QMzj0b9Bhnqr9viKkFonw==",
+      "dependencies": [
+        "@bufbuild/protobuf"
+      ]
+    },
+    "@bufbuild/cel@0.5.0_@bufbuild+protobuf@2.14.1": {
+      "integrity": "sha512-LpSZGvGRMrC0FPKXmVIzNltoT/Q9SOuJ1cCWPcpol72AM1O24hv40COigZfwtaL+QEuOLHszqIohhXNxE/HZKg==",
+      "dependencies": [
+        "@bufbuild/cel-spec",
+        "@bufbuild/protobuf"
+      ]
+    },
+    "@bufbuild/protobuf@2.14.1": {
+      "integrity": "sha512-agRJn3+EJDUe8AvxTx/LnHA/GErvLE62pSaSk7+MwFOtOv8eWBu/qCq2qoZjBjVZ3C2aiFJCveuSs17KMkYGOw=="
+    },
+    "acorn-walk@8.3.5": {
+      "integrity": "sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==",
+      "dependencies": [
+        "acorn"
+      ]
+    },
+    "acorn@8.19.0": {
+      "integrity": "sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==",
+      "bin": true
+    }
+  },
+  "remote": {
+    "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/instrument.ts": "db67e3cfb736e65b84d8bc6a29293d9c0bfa417e8f2b8b075a1bf5765a70f9dc",
+    "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/interpreter/jessie.js": "21863be3e8440f76e0a470aa4793403da26c1fb7592bd12b803134dc3a7d88c7",
+    "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/interpreter/statechart.js": "34ca475136a90ed592742d4f57c07ca2d12d710471da2c4ecb447beea3a1bfb9",
+    "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/interpreter/vendor/ses.umd.min.js": "590118f79a5eefb9b6aed10143c70d18ae6800951a847b3dad53522d72af9d41",
+    "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/interpreter/vendor/xstate.js": "5a75a96fdd0b846ff628ba5a54a0478b06eced2468e16f83248789bcb47dff16",
+    "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/test/mecha-local.ts": "2dd5b6e70b6f6dc7b0d9cbc01e6453ffc7abb59ef96a3702d2b76c0a6b4884ef",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/bounds.ts": "a8d667666098bab99cbe591bbf5cb2becdd4e7049e46040a222f8ede8398195e",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/cel-emit.ts": "4dd58978199b9ebc661086ab6194243b2bfe1ec5a4238a697ba8f61396116730",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/cel.ts": "532a83d4817a49535337bace8599b75cf6945b11f2ba50fed55d5f884485cd16",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/jessie.ts": "13c536992ecf289d8bbb813bf785759b36c529bee8ee2e405c0c047f93b3d17a",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-contracts.ts": "878970e2567250080264f7d8d93a6ead7311adfafc1bbb124657c9f6f07340f2",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-ports.ts": "4506fae4312959f28310588c4fb0ac2c861ca93c785ce2afc8622478aa03482e",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-reducer.ts": "25f0d9785cda6b7bb1b36f4d540a37b5b3036cd0d3a8f1b9339cee02d0f06e8b",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-runtime.js": "f9a9356502a3e7a064d63c111c420313d47efd2e841137b1ef26bb04da5b49e9",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-spec.ts": "90521bfa33295e6d2b8780f20203e0cdb9bac86b3273d669c18108f69161a1c7",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-surface.ts": "761c603812b473a3293bd7832e5b8a3d43a5bb9e3fcc55eca6122e53b68d5cac",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-xstate.js": "5a9194affce18c88411fa2992e0debe3105cafd11c5af1fd09b260c0a64f0379",
+    "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/mecha-xstate.ts": "6724076479b8d8726ab2850052228a7911a7440d00194d31866e45c1fdca9d5f"
+  }
+}

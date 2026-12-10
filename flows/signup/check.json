@@ -326,6 +326,24 @@
             "matches": [],
             "note": ""
         },
+        "oracle-signup-v2": {
+            "check": "oracle",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "program signup, rules v2; pronto v1.37.1 (mecha-reducer compiler, mecha-runtime), omnishell v0.53.0 (statechart, SES)",
+                "  compared: 44 single-instance commits (kernel: 8 applied, 36 refused)",
+                "    signup.opened on check_contact: spawn+send",
+                "  compared: 1080 single-instance commits (kernel: 108 applied, 972 refused)",
+                "    contact_check.code_sent on verify: send",
+                "Totals: 1124 single-instance commits compared, 1124 agree, 0 differ; 2 (state, event) pairs not comparable",
+                "Verdict: AGREE (1124 of 1124)"
+            ],
+            "matches": [],
+            "note": "The arrows that are one instance's alone: the request's contact_ok and contact_bad, and the check's start (it stamps the hour, and sends the code out, which is not compared). check_contact (spawn and send) and verify (it tells the request) are not comparable: pronto's runtime steps one instance."
+        },
         "trace-signup-snapshot-reuse": {
             "check": "trace",
             "args": [],

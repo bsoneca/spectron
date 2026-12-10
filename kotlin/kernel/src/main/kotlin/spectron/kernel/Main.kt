@@ -6,10 +6,11 @@ import kotlin.system.exitProcess
 
 // spec <program.json> [--out <file>]            check 1; exit 0 whenever it ran (verdicts are in the report)
 // trace <trace.jsonl> [--spec <program.json>] [--out <file>]   check 3; exit 0 no violation, 1 violation, 2 error
+// table <program.json> --out <file>            the table of single-instance arrows (JSON lines) the oracle rows ask pronto's runtime the same questions of; exit 0
 // With --out, the text report goes to <file> and a machine-readable <file>.json beside it.
 
 private fun usage(): Nothing {
-    System.err.println("usage: spec <program.json> [--out <file>] | trace <trace.jsonl> [--spec <program.json>] [--out <file>]")
+    System.err.println("usage: spec <program.json> [--out <file>] | trace <trace.jsonl> [--spec <program.json>] [--out <file>] | table <program.json> --out <file>")
     exitProcess(2)
 }
 
@@ -40,6 +41,12 @@ fun main(args: Array<String>) {
                 print(run.text)
                 write(option(a, "--out"), run.text, run.json)
                 exitProcess(run.exit)
+            }
+            "table" -> {
+                val out = option(a, "--out") ?: usage()
+                val table = Table.run(Path.of(a[1]))
+                Table.write(table, Path.of(out))
+                println("table of ${table.program.name}: ${table.lines.size} lines, ${table.skipped.size} (state, event) pairs skipped")
             }
             else -> usage()
         }
