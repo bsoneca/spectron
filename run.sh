@@ -23,18 +23,71 @@ echo "== 1. programs and checks satisfy the schema; committed exports are what c
 # the committed JSON is byte-compared with an export, and the export's key order is a property of the CUE evaluator
 cue_wanted="v0.18.0"
 [[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
-for f in flows/signup/v1.json flows/signup/v1-keyed.json flows/signup/v2.json; do
-  cue vet -c -d '#Program' schema/program.cue "$f"; echo "ok   $f"
-done
-# every flow written as a #Flow (flows/<flow>/<flow>.cue, a chart that is a pronto machine): vetted, and its lowered program is the committed JSON
-for src in flows/*/*.cue; do
-  flow="$(basename "$(dirname "$src")")"
-  [[ "$src" == "flows/$flow/$flow.cue" ]] && grep -q '#Flow &' "$src" || continue
-  cue vet -c schema/program.cue schema/flow.cue "$src"; echo "ok   $src (the chart is a pronto machine)"
-  cue export schema/program.cue schema/flow.cue "$src" -e lowered --out json | diff -u "flows/$flow/$flow.json" - >/dev/null || { echo "FAIL: flows/$flow/$flow.json drifted from its cue export (flows/README.md)"; exit 1; }
-  cue vet -c -d '#Program' schema/program.cue "flows/$flow/$flow.json"; echo "ok   flows/$flow/$flow.json is what $src lowers to"
-done
-# what the schema must refuse: each case is schema/testdata/base.cue plus one file, and the refusal must name the field
+# the flows: every folder of flows/ with a check.cue
+flows=(); for d in flows/*/; do [[ -f "$d/check.cue" ]] && flows+=("$(basename "$d")"); done
+# every program is generated. In a flow's folder:
+#   - a source is a `<name>.cue` that holds `flow: #Flow & {...}`; it lowers to `<name>.json`. Its `// with: <file>.cue` lines name files it is unified with (what several sources share);
+#   - a patch is a `<name>.patch.cue` whose first line, `// patches: <source>.cue`, names the source it changes; it lowers to `<name>.json`.
+# `discover <root>` prints one line per program, `<json>|<the files that lower to it>`, and fails for a program with no source (a JSON nothing generates)
+# and for a file that mentions `#Flow` and is neither a source, a patch nor a shared file (what it holds would go unchecked).
+discover() {
+  local root="$1" src dir name target w shared=" " json
+  local -a files=() recorded=()
+  for src in "$root"/flows/*/*.cue; do
+    [[ -e "$src" ]] || continue
+    name="$(basename "$src")"; [[ "$name" == check*.cue || "$name" == *.patch.cue ]] && continue
+    grep -Eq '^flow:[[:space:]]*#Flow[[:space:]]*&' "$src" || continue
+    for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$src"); do shared+="$(dirname "$src")/$w "; done
+  done
+  for src in "$root"/flows/*/*.cue; do
+    [[ -e "$src" ]] || continue
+    dir="$(dirname "$src")"; name="$(basename "$src")"
+    [[ "$name" == check*.cue ]] && continue
+    if [[ "$name" == *.patch.cue ]]; then
+      target="$(sed -n '1s|^//[[:space:]]*patches:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$src")"
+      if [[ -z "$target" || ! -f "$dir/$target" ]] || ! grep -Eq '^flow:[[:space:]]*#Flow[[:space:]]*&' "$dir/$target"; then echo "FAIL: $src must start with '// patches: <source>.cue', naming a source in its folder" >&2; return 1; fi
+      files=(); for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$dir/$target"); do files+=("$dir/$w"); done
+      files+=("$dir/$target" "$src"); json="$dir/${name%.patch.cue}.json"
+    elif grep -Eq '^flow:[[:space:]]*#Flow[[:space:]]*&' "$src"; then
+      files=(); for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$src"); do
+        [[ -f "$dir/$w" ]] || { echo "FAIL: $src names $w in a '// with:' line, and it is not in its folder" >&2; return 1; }
+        files+=("$dir/$w")
+      done
+      files+=("$src"); json="$dir/${name%.cue}.json"
+    else
+      [[ "$shared" == *" $src "* ]] && continue
+      if grep -q '#Flow' "$src"; then echo "FAIL: $src mentions #Flow but is not a source (a line 'flow: #Flow & {...}'), a patch or a shared file named by a '// with:' line: nothing would check it" >&2; return 1; fi
+      continue
+    fi
+    recorded+=("$json"); echo "$json|${files[*]}"
+  done
+  for json in "$root"/flows/*/*.json; do
+    [[ -e "$json" && "$(basename "$json")" != check.json ]] || continue
+    [[ " ${recorded[*]-} " == *" $json "* ]] || { echo "FAIL: $json has no source: every program is generated from a flow's CUE (flows/README.md)" >&2; return 1; }
+  done
+}
+# self-test of the discovery: a source written with other spacing is still found, and the two ways a program could escape the checks are refused
+selftest_root="$work/discover"
+mkdir -p "$selftest_root/flows/t"
+printf '%s\n' 'package spectron' 'flow:  #Flow & {  // spacing' '}' 'lowered: 1' >"$selftest_root/flows/t/t.cue"
+echo '{}' >"$selftest_root/flows/t/t.json"
+[[ "$(discover "$selftest_root")" == "$selftest_root/flows/t/t.json|$selftest_root/flows/t/t.cue" ]] || { echo "FAIL: discovery does not find a source written as 'flow:  #Flow & {  // spacing'"; exit 1; }
+rm "$selftest_root/flows/t/t.cue"
+if discover "$selftest_root" >/dev/null 2>&1; then echo "FAIL: discovery accepts a program with no source"; exit 1; fi
+printf '%s\n' 'package spectron' 'flow : #Flow & {' '}' >"$selftest_root/flows/t/t.cue"
+if discover "$selftest_root" >/dev/null 2>&1; then echo "FAIL: discovery accepts a file that mentions #Flow and is not recognised"; exit 1; fi
+rm -r "$selftest_root"
+echo "ok   discovery: a source is found however it is spaced; a program with no source, and an unrecognised #Flow file, are refused"
+programs="$(discover .)" || exit 1
+while IFS='|' read -r json list; do
+  [[ -n "$json" ]] || continue
+  read -r -a files <<<"$list"
+  cue vet -c schema/program.cue schema/flow.cue "${files[@]}"; echo "ok   ${files[*]} (the charts are pronto machines)"
+  cue export schema/program.cue schema/flow.cue "${files[@]}" -e lowered --out json >"$work/lowered.json"
+  diff -u "$json" "$work/lowered.json" >/dev/null || { echo "FAIL: $json drifted from its cue export (flows/README.md)"; exit 1; }
+  cue vet -c -d '#Program' schema/program.cue "$json"; echo "ok   $json is what ${files[*]} lowers to"
+done <<<"$programs"
+# what the schema must refuse: each case is schema/testdata/base.cue (flowbase.cue for the bad-flow-* ones) plus one file, and the refusal must name the field
 negatives=(
   "bad-chart|bad.chart.config.startIn: field not allowed"
   "bad-tier|bad.chart.setup.types.events.extra.tier"
@@ -53,24 +106,34 @@ negatives=(
   "bad-initial|bad.checks.initialIsAState: undefined field: nosuch"
   "bad-ignore|bad.checks.ignoreAreEvents.0: undefined field: nosuch"
   "bad-target|bad.checks.transitionNamesExist.0.0: undefined field: nosuch"
+  "bad-flow-spawn|flowbase.checks.spawnTargetsExist.0: undefined field: nosuch"
+  "bad-flow-send-machine|flowbase.checks.sendTargetsAreInsideEvents.0: undefined field: nosuch"
+  "bad-flow-send-event|flowbase.checks.sendTargetsAreInsideEvents.0: undefined field: nosuch"
+  "bad-flow-send-tier|flowbase.checks.sendTargetsAreInsideEvents.0.tier: conflicting values \"omnishell\" and \"mecha\""
+  "bad-flow-read-of|flowbase.checks.readTargetsExist.0: undefined field: nosuch"
+  "bad-flow-read-orderby|flowbase.checks.readOrderByIsAField.0: undefined field: nosuch"
+  "bad-flow-read-within|flowbase.checks.readWithinIsAField.0: undefined field: nosuch"
+  "bad-flow-read-match|flowbase.checks.readMatchAreFields.0.0: undefined field: nosuch"
+  "bad-flow-read-match-own|flowbase.checks.readMatchAreFields.0.1: undefined field: nosuch"
+  "bad-flow-read-state|flowbase.checks.readStatesExist.0: undefined field: nosuch"
+  "bad-flow-property|flowbase.checks.propertyMachinesExist.0.0: undefined field: nosuch"
 )
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue; echo "ok   schema/testdata/base.cue (the valid base of the cases below)"
+cue vet -c schema/program.cue schema/flow.cue schema/testdata/flowbase.cue; echo "ok   schema/testdata/flowbase.cue (the valid base of the bad-flow-* cases)"
 for n in "${negatives[@]}"; do
-  case="${n%%|*}"; want="${n#*|}"
-  if out="$(cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue "schema/testdata/$case.cue" 2>&1)"; then echo "FAIL: schema/testdata/$case.cue passed: the schema accepts what it must refuse"; exit 1; fi
+  case="${n%%|*}"; want="${n#*|}"; tbase=base; [[ "$case" == bad-flow-* ]] && tbase=flowbase
+  if out="$(cue vet -c schema/program.cue schema/flow.cue "schema/testdata/$tbase.cue" "schema/testdata/$case.cue" 2>&1)"; then echo "FAIL: schema/testdata/$case.cue passed: the schema accepts what it must refuse"; exit 1; fi
   grep -qF -- "$want" <<<"$out" || { echo "FAIL: schema/testdata/$case.cue was refused, but not with: $want"; echo "$out" | head -5; exit 1; }
   echo "ok   schema/testdata/$case.cue is refused ($want)"
 done
 if out="$(cue export schema/program.cue schema/flow.cue schema/testdata/base.cue schema/testdata/bad-lowered.cue -e lowered --out json 2>&1)"; then echo "FAIL: schema/testdata/bad-lowered.cue was exported: lowering must refuse what vet refuses"; exit 1; fi
 grep -qF -- "undefined field: nosuch" <<<"$out" || { echo "FAIL: schema/testdata/bad-lowered.cue was refused, but not for the missing start state"; echo "$out" | head -5; exit 1; }
 echo "ok   schema/testdata/bad-lowered.cue: an export is refused too"
-for flow in signup cancel; do
+for flow in "${flows[@]}"; do
   cue vet schema/program.cue schema/check.cue flows/$flow/check*.cue; echo "ok   flows/$flow/check*.cue"
 done
-cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json | diff -u flows/signup/v1.json - >/dev/null || { echo "FAIL: flows/signup/v1.json drifted from its cue export (flows/README.md)"; exit 1; }
-echo "ok   exports are current"
 
-for flow in signup cancel; do
+for flow in "${flows[@]}"; do
   cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json >"$work/$flow.check.json"
   diff -u flows/$flow/check.json "$work/$flow.check.json" >/dev/null || { echo "FAIL: flows/$flow/check.json drifted from its cue export; regenerate it: cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json -f -o flows/$flow/check.json"; exit 1; }
 done
@@ -87,7 +150,7 @@ mkdir -p out
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0
-for flow in signup cancel; do
+for flow in "${flows[@]}"; do
   json="flows/$flow/check.json"   # the committed export (step 1 checked it is what `cue export` gives): the same file SpectronSuite reads
   for name in $(jq -r '.expect | keys_unsorted[]' "$json"); do
     row="$(jq -c --arg n "$name" '.expect[$n]' "$json")"

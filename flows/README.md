@@ -1,28 +1,29 @@
 # flows
 
-Each flow is a `#Flow` (`schema/flow.cue`: a pronto machine chart plus spectron's overlay) lowered to a program (`#Program`, `schema/program.cue`, the internal form the kernel reads) and exported to committed JSON. (`signup` is still a `#Program` written directly.) `run.sh`
+Each flow is a `#Flow` (`schema/flow.cue`: a pronto machine chart plus spectron's overlay) lowered to a program (`#Program`, `schema/program.cue`, the internal form the kernel reads) and exported to committed JSON: every program is generated, none is written by hand. `run.sh`
 re-exports each one and fails when the committed file differs. Run from the repository root.
 
+A source is a file `flows/<flow>/<name>.cue` with a line `flow: #Flow & {...}`; it lowers to `flows/<flow>/<name>.json`. What several sources share goes in a file of its own that holds a partial `flow: {...}` (signup: `shared.cue`); each source names it in a `// with: shared.cue` line and is unified with it. A patch is `flows/<flow>/<name>.patch.cue`, whose first line is `// patches: <source>.cue`: it is exported together with that source and lowers to `<name>.json`. `run.sh` finds them by that shape, so a new flow needs no edit of it, and it fails for a JSON in a flow folder (other than `check.json`) that no source or patch produces, and for a file that mentions `#Flow` but is none of the three.
+
 ```sh
-# signup, v1: v1-keyed.json unified with the one patch (orderBy on the read recent_completed)
-cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json -f -o flows/signup/v1.json
-
-# signup, v2: written directly as JSON (it has no read): flows/signup/v2.json
-
-# cancel: written in CUE as a #Flow (its chart is a pronto machine); `lowered` is the program
+# a source (cancel; signup rules v1 with the read by highest key; signup rules v2)
 cue export schema/program.cue schema/flow.cue flows/cancel/cancel.cue -e lowered --out json -f -o flows/cancel/cancel.json
+cue export schema/program.cue schema/flow.cue flows/signup/shared.cue flows/signup/v1-keyed.cue -e lowered --out json -f -o flows/signup/v1-keyed.json
+cue export schema/program.cue schema/flow.cue flows/signup/shared.cue flows/signup/v2.cue -e lowered --out json -f -o flows/signup/v2.json
+
+# a source with its patch (signup v1: the read takes the newest by creation time)
+cue export schema/program.cue schema/flow.cue flows/signup/shared.cue flows/signup/v1-keyed.cue flows/signup/v1.patch.cue -e lowered --out json -f -o flows/signup/v1.json
 
 # every exported file must satisfy the schema
 cue vet -c -d '#Program' schema/program.cue flows/signup/v1.json
-cue vet -c -d '#Program' schema/program.cue flows/signup/v2.json
-cue vet -c -d '#Program' schema/program.cue flows/cancel/cancel.json
 
-# a #Flow: vet its source (its chart is a pronto machine, and every name resolves)
+# vet a source (with the files it is unified with): see below for what that catches
 cue vet -c schema/program.cue schema/flow.cue flows/cancel/cancel.cue
 ```
 
 The first `cue` command fetches the pinned pronto release from the CUE registry (`cue.mod/module.cue`); `cue` v0.18.0 exactly.
-`schema/testdata/` holds what the schema must refuse (a field pronto's schema forbids, a shape that is not an integer or boolean, an `env` or `optional` name that does not fit the chart, a guard or action with no overlay entry, a bad `startIn`, `initial` or `ignore`, ...): `run.sh` loads `base.cue` with each `bad-*.cue` and asserts the refusal names the field.
+What `cue vet` catches in a source: a chart that pronto's schema refuses; in each machine, a transition, guard, action, start state, `initial`, `ignore`, `env` or `optional` name that does not resolve within that machine; across the machines, a spawn or send to a machine the flow does not have, a send of an event the target does not have or only an outside caller may deliver, a read of a machine the flow does not have, or one whose `orderBy`, `within` or `match` field or whose states the machine read does not have, and a property about a machine the flow does not have. What it does not look at: the expressions in `key`, `set`, `payload` and `cmp`, the input of a spawn, and which reads a guard names. Which reads a guard names, and the action names a transition uses, are also checked by the kernel's chart checks when a spec row loads the program; the expressions are only exercised by the rows.
+`schema/testdata/` holds what the schema must refuse (a field pronto's schema forbids, a shape that is not an integer or boolean, an `env` or `optional` name that does not fit the chart, a guard or action with no overlay entry, a bad `startIn`, `initial` or `ignore`, and for the cross-machine checks a flow of two machines, `flowbase.cue`, with the name each `bad-flow-*.cue` breaks): `run.sh` loads `base.cue` (`flowbase.cue`) with each `bad-*.cue` and asserts the refusal names the field.
 
 To check an export is current without overwriting: `cue export ... --out json | diff - <file>`.
 

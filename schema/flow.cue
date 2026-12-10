@@ -80,8 +80,9 @@ import (
 	chart: setup: guards: {
 		for g, gd in overlayGuards {
 			(g): {
-				let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec), -1)
-				let seen = {for m in found {(m[1]): true}}
+				// (the sentinel keeps the match from failing on a spec that reads no event field; a name never starts with `_`)
+				let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec)+"\"event\":\"_none\"", -1)
+				let seen = {for m in found if m[1] != "_none" {(m[1]): true}}
 				reads: [for r, _ in seen {r}]
 			}
 		}
@@ -135,6 +136,28 @@ import (
 	machines: [#Name]~(N,_): #FlowMachine & {chart: config: id: N}
 	properties: [#Name]:     #Property
 	bounds: #Program.bounds
+
+	// The checks across machines (each machine's own are in `#FlowMachine.checks`): a name that does not resolve is an error that says which check failed.
+	checks: {
+		// every spawn names a machine of the flow
+		spawnTargetsExist: [for _, m in machines for _, steps in m.actions for s in steps if s.spawn != _|_ {machines[s.spawn.machine]}]
+		// every send names a machine of the flow and an event of it that only a machine may deliver (tier `mecha`)
+		sendTargetsAreInsideEvents: [for _, m in machines for _, steps in m.actions for s in steps if s.send != _|_ {machines[s.send.machine].chart.setup.types.events[s.send.event] & {tier: "mecha"}}]
+		// every read names a machine of the flow, and the fields and states it uses exist: `orderBy` and `within` on the machine read, `match` on both
+		readTargetsExist:    [for _, m in machines for _, r in m.reads {machines[r.of]}]
+		readOrderByIsAField: [for _, m in machines for _, r in m.reads if r.orderBy != _|_ {machines[r.of].chart.setup.types.context.fields[r.orderBy]}]
+		readWithinIsAField:  [for _, m in machines for _, r in m.reads if r.within != _|_ {machines[r.of].chart.setup.types.context.fields[r.within.field]}]
+		readMatchAreFields:  [for _, m in machines for _, r in m.reads for theirs, mine in r.match {[machines[r.of].chart.setup.types.context.fields[theirs], m.chart.setup.types.context.fields[mine]]}]
+		readStatesExist:     [for _, m in machines for _, r in m.reads for st in r.states {machines[r.of].chart.config.states[st]}]
+		// every property names a machine of the flow
+		propertyMachinesExist: [for _, p in properties {[
+			if p.every != _|_ {machines[p.every.machine]},
+			if p.tracesTo != _|_ {machines[p.tracesTo.machine]},
+			if p.fresh != _|_ {machines[p.fresh.machine]},
+			if p.stays != _|_ {machines[p.stays.machine]},
+			if p.effect != _|_ {machines[p.machine]},
+		]}]
+	}
 }
 
 // The program of a flow: what the kernel evaluates.
@@ -150,6 +173,7 @@ import (
 				(n): {
 					// evaluates the checks
 					if len(json.Marshal(m.checks)) > 0 {}
+					if len(json.Marshal(flow.checks)) > 0 {}
 					config: {
 						id:      m.chart.config.id
 						initial: m.chart.config.initial
@@ -158,25 +182,25 @@ import (
 							for s, st in chartStates {
 								(s): {
 									if st.type != _|_ {type: st.type}
-									if st.on != _|_ {
-										on: {
-											for ev, tl in st.on {
-												(ev): [for t in tl {
-													// (two branches, so the fields come out in this order)
-													if t.guard != _|_ {
-														target:  t.target
-														guard:   t.guard
-														actions: [...#Ident] & [if t.actions != _|_ for a in t.actions {a}]
-													}
-													if t.guard == _|_ {
-														target:  t.target
-														actions: [...#Ident] & [if t.actions != _|_ for a in t.actions {a}]
-													}
-												}]
-											}
+
+									// `on` before `meta` (added by a list: a field a comprehension over the chart's fields adds comes out in the chart's order, which puts `meta` first)
+									let onOut = {
+										for ev, tl in st.on {
+											(ev): [for t in tl {
+												// (two branches, so the fields come out in this order)
+												if t.guard != _|_ {
+													target:  t.target
+													guard:   t.guard
+													actions: [...#Ident] & [if t.actions != _|_ for a in t.actions {a}]
+												}
+												if t.guard == _|_ {
+													target:  t.target
+													actions: [...#Ident] & [if t.actions != _|_ for a in t.actions {a}]
+												}
+											}]
 										}
 									}
-									if st.meta != _|_ {meta: st.meta}
+									for k in ["on", "meta"] if st[k] != _|_ {(k): [if k == "on" {onOut}, {for mk, mv in st.meta {(mk): mv}}][0]}
 								}
 							}
 						}
@@ -204,7 +228,8 @@ import (
 								}
 							}
 						}
-						reads: m.reads
+						// (each read's fields in the order of #Read: a read the flow's files build together would otherwise come out sorted by name)
+						reads: {for r, rd in m.reads {(r): {for k in ["of", "orderBy", "states", "match", "within", "newest"] if rd[k] != _|_ {(k): rd[k]}}}}
 						guards: {
 							for g, gd in m.guards {
 								(g): {reads: gd.reads, spec: gd.spec, note: gd.note}
