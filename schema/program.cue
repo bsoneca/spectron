@@ -1,4 +1,7 @@
-// The shape of a program: every machine of the app, as data.
+// The lowered program: every machine of the app, as data. This is the internal form the kernel reads, produced by `#Lower` (schema/flow.cue)
+// from a `#Flow`, whose machines' charts are pronto machines; a program may also be written directly (flows/signup/).
+//
+// The shape of a program:
 //
 // A machine is XState v5's JSON configuration (`config`: states, `on`, guarded transitions tried in
 // order, final states) plus a `setup` that supplies what the configuration names by string:

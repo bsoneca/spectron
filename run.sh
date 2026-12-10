@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Every check of spectron; exit 0 only when every row of the flows' check.cue files holds, with its key content.
-#   1. the programs and the checks satisfy the schema; the committed exports (programs and flows/<flow>/check.json) are what the `cue`
-#      commands of flows/README.md export (this step only CHECKS that: it never overwrites them);
+#   1. the programs and the checks satisfy the schema; every #Flow's chart satisfies pronto's machine schema, and what the schema must refuse is refused (schema/testdata);
+#      the committed exports (programs and flows/<flow>/check.json) are what the `cue` commands of flows/README.md export
+#      (this step only CHECKS that: it never overwrites them);
 #   2. every module's unit tests, built and run once;
 #   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps), its report in out/<row>.txt, timed and asserted;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue, jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
+# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
@@ -14,20 +15,61 @@ cd "$here"
 now() { jq -n 'now * 1000 | floor / 1000'; }
 since() { jq -n --argjson a "$1" --argjson b "$2" --argjson d "$3" '($b - $a) * pow(10; $d) | round / pow(10; $d)'; }
 
+work="$(mktemp -d "${TMPDIR:-/tmp}/spectron-run.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
 # ---- 1
 echo "== 1. programs and checks satisfy the schema; committed exports are what cue exports"
-for f in flows/signup/v1.json flows/signup/v1-keyed.json flows/signup/v2.json flows/cancel/cancel.json; do
+# the committed JSON is byte-compared with an export, and the export's key order is a property of the CUE evaluator
+cue_wanted="v0.18.0"
+[[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
+for f in flows/signup/v1.json flows/signup/v1-keyed.json flows/signup/v2.json; do
   cue vet -c -d '#Program' schema/program.cue "$f"; echo "ok   $f"
 done
+# every flow written as a #Flow (flows/<flow>/<flow>.cue, a chart that is a pronto machine): vetted, and its lowered program is the committed JSON
+for src in flows/*/*.cue; do
+  flow="$(basename "$(dirname "$src")")"
+  [[ "$src" == "flows/$flow/$flow.cue" ]] && grep -q '#Flow &' "$src" || continue
+  cue vet -c schema/program.cue schema/flow.cue "$src"; echo "ok   $src (the chart is a pronto machine)"
+  cue export schema/program.cue schema/flow.cue "$src" -e lowered --out json | diff -u "flows/$flow/$flow.json" - >/dev/null || { echo "FAIL: flows/$flow/$flow.json drifted from its cue export (flows/README.md)"; exit 1; }
+  cue vet -c -d '#Program' schema/program.cue "flows/$flow/$flow.json"; echo "ok   flows/$flow/$flow.json is what $src lowers to"
+done
+# what the schema must refuse: each case is schema/testdata/base.cue plus one file, and the refusal must name the field
+negatives=(
+  "bad-chart|bad.chart.config.startIn: field not allowed"
+  "bad-tier|bad.chart.setup.types.events.extra.tier"
+  "bad-version|bad.chart.setup.version"
+  "bad-shape|bad.chart.setup.types.context.fields.note.type"
+  "bad-after|bad.chart.config.states.a.after: conflicting values"
+  "bad-env-missing|bad.checks.envAreMechaEvents.0: undefined field: nosuch"
+  "bad-env-tier|bad.checks.envAreMechaEvents.0.tier: conflicting values \"omnishell\" and \"mecha\""
+  "bad-optional-missing|bad.checks.optionalContextAreIntegers.0: undefined field: nosuch"
+  "bad-optional-bool|bad.checks.optionalPayloadAreIntegers.0.type"
+  "bad-guard-reads|bad.chart.setup.guards.isBig.reads.0: conflicting values \"size\" and \"flag\""
+  "bad-guard-spec|bad.checks.transitionNamesExist.0.2: undefined field: isOdd"
+  "bad-action-steps|bad.checks.transitionNamesExist.0.2: undefined field: doIt"
+  "bad-action-set|bad.checks.actionWritesAreContextFields.0: undefined field: nosuch"
+  "bad-startin|bad.checks.startInAreStates.1: undefined field: nosuch"
+  "bad-initial|bad.checks.initialIsAState: undefined field: nosuch"
+  "bad-ignore|bad.checks.ignoreAreEvents.0: undefined field: nosuch"
+  "bad-target|bad.checks.transitionNamesExist.0.0: undefined field: nosuch"
+)
+cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue; echo "ok   schema/testdata/base.cue (the valid base of the cases below)"
+for n in "${negatives[@]}"; do
+  case="${n%%|*}"; want="${n#*|}"
+  if out="$(cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue "schema/testdata/$case.cue" 2>&1)"; then echo "FAIL: schema/testdata/$case.cue passed: the schema accepts what it must refuse"; exit 1; fi
+  grep -qF -- "$want" <<<"$out" || { echo "FAIL: schema/testdata/$case.cue was refused, but not with: $want"; echo "$out" | head -5; exit 1; }
+  echo "ok   schema/testdata/$case.cue is refused ($want)"
+done
+if out="$(cue export schema/program.cue schema/flow.cue schema/testdata/base.cue schema/testdata/bad-lowered.cue -e lowered --out json 2>&1)"; then echo "FAIL: schema/testdata/bad-lowered.cue was exported: lowering must refuse what vet refuses"; exit 1; fi
+grep -qF -- "undefined field: nosuch" <<<"$out" || { echo "FAIL: schema/testdata/bad-lowered.cue was refused, but not for the missing start state"; echo "$out" | head -5; exit 1; }
+echo "ok   schema/testdata/bad-lowered.cue: an export is refused too"
 for flow in signup cancel; do
   cue vet schema/program.cue schema/check.cue flows/$flow/check*.cue; echo "ok   flows/$flow/check*.cue"
 done
 cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json | diff -u flows/signup/v1.json - >/dev/null || { echo "FAIL: flows/signup/v1.json drifted from its cue export (flows/README.md)"; exit 1; }
-cue export schema/program.cue flows/cancel/cancel.cue --out json | diff -u flows/cancel/cancel.json - >/dev/null || { echo "FAIL: flows/cancel/cancel.json drifted from its cue export (flows/README.md)"; exit 1; }
 echo "ok   exports are current"
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/spectron-run.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
 for flow in signup cancel; do
   cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json >"$work/$flow.check.json"
   diff -u flows/$flow/check.json "$work/$flow.check.json" >/dev/null || { echo "FAIL: flows/$flow/check.json drifted from its cue export; regenerate it: cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json -f -o flows/$flow/check.json"; exit 1; }

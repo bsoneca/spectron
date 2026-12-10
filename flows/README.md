@@ -1,6 +1,6 @@
 # flows
 
-Each flow is a program (`#Program`, `schema/program.cue`) exported to committed JSON. `run.sh`
+Each flow is a `#Flow` (`schema/flow.cue`: a pronto machine chart plus spectron's overlay) lowered to a program (`#Program`, `schema/program.cue`, the internal form the kernel reads) and exported to committed JSON. (`signup` is still a `#Program` written directly.) `run.sh`
 re-exports each one and fails when the committed file differs. Run from the repository root.
 
 ```sh
@@ -9,14 +9,20 @@ cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json -f -o
 
 # signup, v2: written directly as JSON (it has no read): flows/signup/v2.json
 
-# cancel: written in CUE in #Program shape (the file embeds #Program), exported
-cue export schema/program.cue flows/cancel/cancel.cue --out json -f -o flows/cancel/cancel.json
+# cancel: written in CUE as a #Flow (its chart is a pronto machine); `lowered` is the program
+cue export schema/program.cue schema/flow.cue flows/cancel/cancel.cue -e lowered --out json -f -o flows/cancel/cancel.json
 
 # every exported file must satisfy the schema
 cue vet -c -d '#Program' schema/program.cue flows/signup/v1.json
 cue vet -c -d '#Program' schema/program.cue flows/signup/v2.json
 cue vet -c -d '#Program' schema/program.cue flows/cancel/cancel.json
+
+# a #Flow: vet its source (its chart is a pronto machine, and every name resolves)
+cue vet -c schema/program.cue schema/flow.cue flows/cancel/cancel.cue
 ```
+
+The first `cue` command fetches the pinned pronto release from the CUE registry (`cue.mod/module.cue`); `cue` v0.18.0 exactly.
+`schema/testdata/` holds what the schema must refuse (a field pronto's schema forbids, a shape that is not an integer or boolean, an `env` or `optional` name that does not fit the chart, a guard or action with no overlay entry, a bad `startIn`, `initial` or `ignore`, ...): `run.sh` loads `base.cue` with each `bad-*.cue` and asserts the refusal names the field.
 
 To check an export is current without overwriting: `cue export ... --out json | diff - <file>`.
 

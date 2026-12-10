@@ -1,0 +1,236 @@
+// The source format of a flow: a pronto machine plus spectron's overlay, and the lowering of both to the program the kernel reads.
+//
+// A machine's chart (`chart`) is pronto's own `mecha.#Machine`, imported from the pinned pronto release (cue.mod/module.cue):
+// pronto's closed schema is in force, so a field it does not know is refused (schema/testdata/bad-chart.cue proves it).
+// Everything a chart cannot say lives in the machine's overlay, beside it: the key field, how an instance
+// is created, optional fields, which events are another writer's (env), the reads of other instances, the guards as data
+// and the actions as step lists. The flow adds properties, coverage and bounds.
+//
+// `#Lower` turns a `#Flow` into a `#Program` (schema/program.cue), the form the kernel evaluates.
+// The chart's guards and actions are the contract pronto's schema asks for; the overlay holds what the kernel evaluates.
+package spectron
+
+import (
+	"encoding/json"
+	"list"
+	"regexp"
+	"strings"
+	mecha "github.com/bonisoft3/pronto/clusters:mecha"
+)
+
+// A number, and a flag, as pronto's `#Shape` states them. Spectron's own domains (`bounds.values`) narrow the integers.
+#Int:  mecha.#Shape & {type: "integer", min: -9007199254740991, max: 9007199254740991}
+#Bool: mecha.#Shape & {type: "boolean"}
+
+// What a chart may not hold: pronto accepts it, spectron does not read it. A field set to it fails with a conflict that names the field.
+#Unread: "this field of a pronto chart is not read by spectron: leave it out"
+
+// A machine: pronto's chart, and the overlay.
+//
+// The subset of a pronto chart that spectron reads today: a flat set of states (`type: "final"` or not, `meta` open); every `on` entry a list of
+// transitions `{target, guard?, actions?}` (tried in order) with a single camelCase guard name and a list of camelCase action names; context, input
+// and payload fields that are `#Int` or `#Bool`; events of tier `omnishell` (outside) or `mecha` (inside, or env if the overlay says so).
+// Not read, and refused: `after`, `always`, `invoke`, nested or parallel states, `initial` on a state, `reenter`, a transition without a target
+// or written as a string, an object or a list of guard names, other shapes (string, array, object, ranges narrower than `#Int`).
+#FlowMachine: {
+	chart: mecha.#Machine
+
+	chart: config: {
+		on?:     #Unread
+		invoke?: #Unread
+		states: [string]: {
+			type?:    "final"
+			initial?: #Unread
+			always?:  #Unread
+			after?:   #Unread
+			invoke?:  #Unread
+			states?:  #Unread
+			on?: [string]: [...{guard?: #Ident, actions?: [...#Ident], reenter?: #Unread, target: string}]
+		}
+	}
+	chart: setup: types: {
+		context: fields: [string]: #Int | #Bool
+		input?: fields: [string]:  #Int | #Bool
+		events: [string]: payload: fields: [string]: #Int | #Bool
+	}
+
+	// The field the instances are keyed by (one of the context's fields).
+	key: #Name
+	// Who may create an instance: a caller outside, or another machine (spawn).
+	spawnedBy: "outside" | "inside"
+	// added (see program.cue): the states an existing row may be in when the flow first sees it.
+	startIn?: [...#Name]
+	// added: the fields that may be absent: context fields (`int?`), and payload fields by event. Each must be an integer field of the chart.
+	optional: {
+		context: [...#Name] | *[]
+		payload: [#Name]: [...#Name]
+	}
+	// added: the events another writer sends, outside the flow (tier "env"). Each is an event of the chart's `mecha` tier.
+	env: [...#Name] | *[]
+	reads: [#Name]: #Read
+	// A guard as data (the kernel evaluates exactly this spec). Its contract in the chart (`chart.setup.guards`) is derived from the spec:
+	// the event fields it reads. The chart may add its `reason`; a `reads` written there must equal the derived one.
+	guards: [#Ident]: {
+		// the names of the `reads` the guard may use
+		reads: [...#Name] | *[]
+		spec:  #Spec
+		note:  string
+	}
+	let overlayGuards = guards
+	chart: setup: guards: {
+		for g, gd in overlayGuards {
+			(g): {
+				let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec), -1)
+				let seen = {for m in found {(m[1]): true}}
+				reads: [for r, _ in seen {r}]
+			}
+		}
+	}
+	// An action as data: its steps. The chart's contract for it ({reads, writes}) is derived from the steps.
+	actions: [#Ident]: [...#Action]
+	let overlayActions = actions
+	chart: setup: actions: {
+		for a, steps in overlayActions {
+			(a): {
+				let values = list.Concat([for s in steps {
+					list.Concat([
+						[if s.set != _|_ for _, v in s.set {v}],
+						[if s.effect != _|_ for _, v in s.payload {v}],
+						[if s.spawn != _|_ {s.spawn.key}],
+						[if s.spawn != _|_ for _, v in s.spawn.input {v}],
+						[if s.send != _|_ {s.send.key}],
+					])
+				}])
+				let seen = {for v in values if (v & string) != _|_ if strings.HasPrefix(v, "$event.") {(strings.TrimPrefix(v, "$event.")): true}}
+				reads:  [for r, _ in seen {r}]
+				writes: list.Concat([for s in steps {[if s.set != _|_ for k, _ in s.set {k}]}])
+			}
+		}
+	}
+
+	// The checks: each names what it checks, and a name that does not resolve is an error that says which check failed.
+	// (`#Lower` evaluates them, so an export fails too, not only `cue vet`.)
+	checks: {
+		// every transition names a state, an event, a guard and actions that exist (the guards and actions of the overlay)
+		transitionNamesExist: [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl {
+			[chart.config.states[t.target], chart.setup.types.events[ev], if t.guard != _|_ {guards[t.guard]}, if t.actions != _|_ for a in t.actions {actions[a]}]
+		}]
+		initialIsAState:              chart.config.states[chart.config.initial]
+		startInAreStates:             [if startIn != _|_ for s in startIn {chart.config.states[s]}]
+		ignoreAreEvents:              [for _, st in chart.config.states if st.meta != _|_ if st.meta.ignore != _|_ for e in st.meta.ignore {chart.setup.types.events[e]}]
+		keyIsAContextField:           chart.setup.types.context.fields[key]
+		actionWritesAreContextFields: [for _, steps in actions for s in steps if s.set != _|_ for k, _ in s.set {chart.setup.types.context.fields[k]}]
+		envAreMechaEvents:            [for e in env {chart.setup.types.events[e] & {tier: "mecha"}}]
+		optionalContextAreIntegers:   [for f in optional.context {chart.setup.types.context.fields[f] & {type: "integer"}}]
+		optionalPayloadAreIntegers:   [for ev, fs in optional.payload for f in fs {chart.setup.types.events[ev].payload.fields[f] & {type: "integer"}}]
+	}
+}
+
+#Flow: {
+	// sha256 of the flow's source text (an identifier of it)
+	ir: sha256: =~"^[0-9a-f]{64}$"
+	name:  #Name
+	rules: string
+	coverage?: [#Name]:      "partial" | "complete"
+	machines: [#Name]~(N,_): #FlowMachine & {chart: config: id: N}
+	properties: [#Name]:     #Property
+	bounds: #Program.bounds
+}
+
+// The program of a flow: what the kernel evaluates.
+#Lower: {
+	flow: #Flow
+	out: {
+		let loweredMachines = {
+			for n, m in flow.machines {
+				// The states and their `on` entries in the order the export of the chart shows (a struct iterated directly lists its literal
+				// fields before its generated ones; a round trip through JSON keeps the export's order). The order is the kernel's enumeration
+				// order, and it is a property of the CUE evaluator: run.sh requires the exact cue version the committed JSON was exported with.
+				let chartStates = json.Unmarshal(json.Marshal(m.chart.config.states))
+				(n): {
+					// evaluates the checks
+					if len(json.Marshal(m.checks)) > 0 {}
+					config: {
+						id:      m.chart.config.id
+						initial: m.chart.config.initial
+						if m.startIn != _|_ {startIn: m.startIn}
+						states: {
+							for s, st in chartStates {
+								(s): {
+									if st.type != _|_ {type: st.type}
+									if st.on != _|_ {
+										on: {
+											for ev, tl in st.on {
+												(ev): [for t in tl {
+													// (two branches, so the fields come out in this order)
+													if t.guard != _|_ {
+														target:  t.target
+														guard:   t.guard
+														actions: [...#Ident] & [if t.actions != _|_ for a in t.actions {a}]
+													}
+													if t.guard == _|_ {
+														target:  t.target
+														actions: [...#Ident] & [if t.actions != _|_ for a in t.actions {a}]
+													}
+												}]
+											}
+										}
+									}
+									if st.meta != _|_ {meta: st.meta}
+								}
+							}
+						}
+					}
+					setup: {
+						types: {
+							key: m.key
+							context: {
+								for f, sh in m.chart.setup.types.context.fields {
+									(f): [if sh.type == "boolean" {"bool"}, if list.Contains(m.optional.context, f) {"int?"}, "int"][0]
+								}
+							}
+							spawnedBy: m.spawnedBy
+							input:     [if m.chart.setup.types.input != _|_ for f, _ in m.chart.setup.types.input.fields {f}]
+							events: {
+								for ev, e in m.chart.setup.types.events {
+									(ev): {
+										tier: [if e.tier == "omnishell" {"outside"}, if list.Contains(m.env, ev) {"env"}, "inside"][0]
+										payload: {
+											for f, sh in e.payload.fields {
+												(f): [if sh.type == "boolean" {"bool"}, if m.optional.payload[ev] != _|_ if list.Contains(m.optional.payload[ev], f) {"int?"}, "int"][0]
+											}
+										}
+									}
+								}
+							}
+						}
+						reads: m.reads
+						guards: {
+							for g, gd in m.guards {
+								(g): {reads: gd.reads, spec: gd.spec, note: gd.note}
+							}
+						}
+						actions: m.actions
+					}
+				}
+			}
+		}
+		if flow.coverage != _|_ {
+			ir:         flow.ir
+			name:       flow.name
+			rules:      flow.rules
+			coverage:   flow.coverage
+			machines:   loweredMachines
+			properties: flow.properties
+			bounds:     flow.bounds
+		}
+		if flow.coverage == _|_ {
+			ir:         flow.ir
+			name:       flow.name
+			rules:      flow.rules
+			machines:   loweredMachines
+			properties: flow.properties
+			bounds:     flow.bounds
+		}
+	}
+}
