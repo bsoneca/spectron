@@ -265,7 +265,7 @@ Measured with `wc -l` (lines include comments):
 
 | | signup | cancel |
 | --- | --- | --- |
-| Specification | 137 lines of CUE for the rules `v2.cue`; 154 for the rules `v1-keyed.cue` plus a 6-line patch for `v1` (two machines each, chart and overlay) | 98 lines of CUE (`cancel.cue`: the chart and the overlay) |
+| Specification | 234 lines of CUE in all: `shared.cue` 81 (the request machine, properties, bounds), `v1-keyed.cue` 82, `v2.cue` 65 (the check machine of each rule set), `v1.patch.cue` 6 | 98 lines of CUE (`cancel.cue`: the chart and the overlay) |
 | Adapter | 129 (`SignupAdapter.kt`) | 121 (`CancelAdapter.kt`) |
 | Check overlay (`check*.cue`) | 170 in 4 files | 161 in 5 files |
 | Traces | 5 files | 12 files |
@@ -361,8 +361,8 @@ run.sh                  every check; exits 0 only when every row holds
 schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/ (what the schema must refuse; run.sh asserts each refusal)
 cue.mod/                the pinned pronto release
 flows/README.md         exports, trace format, what each covers value may conclude
-flows/signup/           v1-keyed.json, v1.patch.cue, v1.json, v2.json, check*.cue, check.json, golden/, traces/
-flows/cancel/           cancel.cue (a `#Flow`), cancel.json (lowered), check*.cue, check.json, traces/
+flows/signup/           shared.cue (what both rule sets share), v1-keyed.cue, v2.cue (a `#Flow` each), v1.patch.cue (v1 = v1-keyed with its patch), v1-keyed.json, v1.json, v2.json (all generated), check*.cue, check.json, golden/, traces/
+flows/cancel/           cancel.cue (a `#Flow`), cancel.json (generated), check*.cue, check.json, traces/
 kotlin/kernel/          Program, Kernel, Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate
 kotlin/spectron/        Adapter, Wrap, Blocking, Scheduler, Replay (check 2), Gaps, SpectronSuite, Cli, the two adapters
 kotlin/standin-signup/  stand-in use cases, v1 and corrected (flags in Rules)

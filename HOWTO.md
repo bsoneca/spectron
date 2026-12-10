@@ -10,7 +10,7 @@ Paths below are relative to the repository root; run everything from there.
 
 ### 1. The specification
 
-Write the flow as a `#Flow` (`schema/flow.cue`) in `flows/<flow>/<name>.cue` (`<flow>.cue` for a flow with one rule set): `flow: #Flow & {...}` and `lowered: (#Lower & {"flow": flow}).out`. Each machine has a `chart` (a pronto machine, `mecha.#Machine`: states, `on`, `setup` with `version`, types as `#Int`/`#Bool` shapes and the guard contracts) and the overlay beside it (`key`, `spawnedBy`, `startIn`, `optional`, `env`, `reads`, `guards`, `actions`). The lowering produces the `#Program` (`schema/program.cue`) the kernel reads; `flows/cancel/cancel.cue` is the worked example. `flows/signup/v1-keyed.cue` is the worked example for two machines (a spawn, sends, a read with `orderBy`); a flow with several rule sets writes one source per set (`v2.cue`), or a patch file that changes a source (`v1.patch.cue`: its first line is `// patches: v1-keyed.cue`, and it lowers to `v1.json`). Every program is generated: the JSON is never edited by hand.
+Write the flow as a `#Flow` (`schema/flow.cue`) in `flows/<flow>/<name>.cue` (`<flow>.cue` for a flow with one rule set): `flow: #Flow & {...}` and `lowered: (#Lower & {"flow": flow}).out`. Each machine has a `chart` (a pronto machine, `mecha.#Machine`: states, `on`, `setup` with `version`, types as `#Int`/`#Bool` shapes and the guard contracts) and the overlay beside it (`key`, `spawnedBy`, `startIn`, `optional`, `env`, `reads`, `guards`, `actions`). The lowering produces the `#Program` (`schema/program.cue`) the kernel reads; `flows/cancel/cancel.cue` is the worked example. `flows/signup/v1-keyed.cue` is the worked example for two machines (a spawn, sends, a read with `orderBy`); a flow with several rule sets writes one source per set (`v2.cue`), shared parts in a file of their own that each source names in a `// with: <file>.cue` line (`shared.cue`), or a patch file that changes a source (`v1.patch.cue`: its first line is `// patches: v1-keyed.cue`, and it lowers to `v1.json`). Every program is generated: the JSON is never edited by hand.
 
 - **A machine** is a pronto chart (XState-shaped; the overlay adds what the chart cannot say): `config.states` with `on: <event>: [{target, guard?, actions?}]` (guarded moves are tried in order),
   `setup.types` (context fields typed `int`, `bool` or `int?`, input, events; in a `#Flow` the key field is the overlay's `key`, and `int?` is `optional`), `setup.guards`, `setup.actions`.
@@ -32,7 +32,7 @@ Export and vet (the commands are in `flows/README.md`):
 ```sh
 cue export schema/program.cue schema/flow.cue flows/<flow>/<name>.cue -e lowered --out json -f -o flows/<flow>/<name>.json
 cue vet -c -d '#Program' schema/program.cue flows/<flow>/<name>.json
-cue vet -c schema/program.cue schema/flow.cue flows/<flow>/<name>.cue   # a chart, a guard, an action or a state that does not resolve is an error
+cue vet -c schema/program.cue schema/flow.cue flows/<flow>/<name>.cue   # a chart, a guard, an action, a state, or a spawn, send, read or property naming a machine, event or field that does not resolve is an error (flows/README.md says what vet catches)
 ./run.sh        # step 1 vets every flows/<flow>/*.cue that holds a `#Flow` (and every patch), and fails when the committed JSON differs from its export; no edit of run.sh is needed
 ```
 
