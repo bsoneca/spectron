@@ -23,7 +23,7 @@ nothing about any real service. All ids and numbers are made up.
 ./run.sh
 ```
 
-Needs `cue`, `jq`, a JDK 21 (`JAVA_HOME`, or `java` on `PATH`), plus `perl` and `awk` (standard on macOS and Linux). Gradle
+Needs `cue`, `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). Gradle
 comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 45 rows
 hold with their key content (exit status, lines, regular expressions) and all 137 unit tests pass. Reports land in `out/`.
 Last run: exit 0, 242 s end to end, build and all 137 tests included (the 45 rows alone take about 2 minutes).

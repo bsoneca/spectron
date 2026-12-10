@@ -6,12 +6,13 @@
 #   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps), its report in out/<row>.txt, timed and asserted;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue, jq, a JDK 21 (JAVA_HOME, or `java` on PATH), perl and awk (for timing and the row's regular expressions).
+# Needs: cue, jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
 
-now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
+now() { jq -n 'now * 1000 | floor / 1000'; }
+since() { jq -n --argjson a "$1" --argjson b "$2" --argjson d "$3" '($b - $a) * pow(10; $d) | round / pow(10; $d)'; }
 
 # ---- 1
 echo "== 1. programs and checks satisfy the schema; committed exports are what cue exports"
@@ -66,11 +67,11 @@ for flow in signup cancel; do
     t0="$(now)"; code=0
     "${cmd[@]}" "${args[@]}" >/dev/null || code=$?
     t1="$(now)"
-    secs="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')"
+    secs="$(since "$t0" "$t1" 1)"
     problems=()
     [[ "$code" == "$want" ]] || problems+=("exit $code, wanted $want")
     while IFS= read -r s; do [[ -z "$s" ]] || grep -qF -- "$s" "$out" || problems+=("report lacks: $s"); done < <(jq -r '.contains[]?' <<<"$row")
-    while IFS= read -r re; do [[ -z "$re" ]] || RE="$re" perl -0777 -ne 'exit(/$ENV{RE}/s ? 0 : 1)' "$out" || problems+=("report does not match: $re"); done < <(jq -r '.matches[]?' <<<"$row")
+    while IFS= read -r re; do [[ -z "$re" ]] || jq -e -Rs --arg re "$re" 'test($re; "p")' "$out" >/dev/null || problems+=("report does not match: $re"); done < <(jq -r '.matches[]?' <<<"$row")
     if [[ "$check" == inter || "$check" == seq || "$check" == fault || "$check" == gaps ]]; then
       # the scheduler is deterministic: the same row twice more gives the same report (gaps rows too: they run replay rows on mutants)
       for i in 2 3; do
@@ -102,5 +103,5 @@ echo "== counts per replay row"
 printf '%s\n' "${counts[@]}"
 echo
 if ((failed)); then echo "FAIL: $failed row(s) do not match"; exit 1; fi
-echo "wall time (build, tests, rows): $(awk -v a="$t_inner" -v b="$(now)" 'BEGIN { printf "%.0f", b - a }') s"
+echo "wall time (build, tests, rows): $(since "$t_inner" "$(now)" 0) s"
 echo "ok: every row matches"
