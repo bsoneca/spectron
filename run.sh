@@ -4,10 +4,11 @@
 #      the committed exports (programs and flows/<flow>/check.json) are what the `cue` commands of flows/README.md export
 #      (this step only CHECKS that: it never overwrites them);
 #   2. every module's unit tests, built and run once;
-#   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps), its report in out/<row>.txt, timed and asserted;
+#   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps, oracle), its report in out/<row>.txt, timed and asserted;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
+# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (`deno` on PATH, or DENO=<the binary>; the first run fetches
+# pronto's and omnishell's released sources by tag, and a few npm packages, into Deno's cache), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
@@ -23,6 +24,10 @@ echo "== 1. programs and checks satisfy the schema; committed exports are what c
 # the committed JSON is byte-compared with an export, and the export's key order is a property of the CUE evaluator
 cue_wanted="v0.18.0"
 [[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
+# Deno runs pronto's released runtime (deno/oracle.ts): the version pronto pins (its .mise.toml), and the tags deno/deno.json imports are the versions the CUE pins resolve
+deno_wanted="2.9.7"; deno="${DENO:-deno}"
+[[ "$("$deno" --version 2>/dev/null | sed -n 1p | cut -d' ' -f2)" == "$deno_wanted" ]] || { echo "FAIL: deno $deno_wanted is required (pronto's pin; DENO=<binary> names another place); got: $("$deno" --version 2>&1 | sed -n 1p)"; exit 1; }
+echo "ok   deno $deno_wanted"
 # the flows: every folder of flows/ with a check.cue
 flows=(); for d in flows/*/; do [[ -f "$d/check.cue" ]] && flows+=("$(basename "$d")"); done
 # every program is generated. In a flow's folder:
@@ -87,6 +92,19 @@ while IFS='|' read -r json list; do
   diff -u "$json" "$work/lowered.json" >/dev/null || { echo "FAIL: $json drifted from its cue export (flows/README.md)"; exit 1; }
   cue vet -c -d '#Program' schema/program.cue "$json"; echo "ok   $json is what ${files[*]} lowers to"
 done <<<"$programs"
+# the tags of deno/deno.json are the releases the CUE pins resolve: pronto's from this module, omnishell's from the pronto release's own module
+pronto_tag="$(cue export cue.mod/module.cue -e 'deps."github.com/bonisoft3/pronto@v1".v' --out text)"
+if [[ -n "${CUE_CACHE_DIR:-}" ]]; then cue_cache="$CUE_CACHE_DIR"; elif [[ "$(uname)" == Darwin ]]; then cue_cache="$HOME/Library/Caches/cue"; else cue_cache="${XDG_CACHE_HOME:-$HOME/.cache}/cue"; fi
+pronto_mod="$cue_cache/mod/extract/github.com/bonisoft3/pronto@$pronto_tag/cue.mod/module.cue"
+[[ -f "$pronto_mod" ]] || { echo "FAIL: the pronto release $pronto_tag is not in the CUE cache ($pronto_mod)"; exit 1; }
+omnishell_tag="$(cue export "$pronto_mod" -e 'deps."github.com/bonisoft3/omnishell@v0".v' --out text)"
+for pair in "pronto/|bonisoft3/pronto|$pronto_tag" "omnishell/|bonisoft3/omnishell|$omnishell_tag"; do
+  IFS='|' read -r key repo tag <<<"$pair"
+  want="https://raw.githubusercontent.com/$repo/$tag/"
+  got="$(jq -r --arg k "$key" '.imports[$k] // empty' deno/deno.json)"
+  [[ -n "$tag" && "$got" == "$want" ]] || { echo "FAIL: deno/deno.json imports $key as '$got', and the CUE pins resolve $repo to $tag ('$want')"; exit 1; }
+done
+echo "ok   deno/deno.json imports pronto $pronto_tag and omnishell $omnishell_tag, the releases the CUE pins resolve"
 # what the schema must refuse: each case is schema/testdata/base.cue (flowbase.cue for the bad-flow-* ones) plus one file, and the refusal must name the field
 negatives=(
   "bad-chart|bad.chart.config.startIn: field not allowed"
@@ -147,6 +165,42 @@ grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or 
 CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
+# oracle_deno <table> <program.json> <report>: pronto's released runtime asked the questions of the table (deno/oracle.ts), with the narrowest permissions:
+# the sources are fetched from the two release tags (and checked against deno.lock), SES reads its own LOCKDOWN_* settings, and the process
+# reads the table and the program and writes the one report file
+oracle_deno() {
+  "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' \
+    --allow-read="$1,$2" --allow-write="$3" deno/oracle.ts --program "$2" --table "$1" --out "$3"
+}
+# oracle_row <program.json> --out <report>: the kernel's table of the program's single-instance arrows, then oracle_deno
+oracle_row() {
+  local program="$1" report="$3" table
+  table="$(mktemp "$work/table.XXXXXX")"
+  "$java" -cp "$CP" spectron.kernel.MainKt table "$program" --out "$table" >/dev/null || return 2
+  oracle_deno "$table" "$program" "$report"
+}
+echo
+echo "== oracle self-test: what is not the kernel's table of the program is refused, and each kind of difference is reported"
+"$java" -cp "$CP" spectron.kernel.MainKt table flows/cancel/cancel.json --out "$work/cancel.table.jsonl" >/dev/null
+# oracle_expect <name> <wanted exit> <wanted text in the report or the error> <jq filter over the table's lines, slurped>
+oracle_expect() {
+  local name="$1" want="$2" text="$3" filter="$4" code=0
+  jq -c --slurp "$filter" "$work/cancel.table.jsonl" >"$work/$name.jsonl"
+  oracle_deno "$work/$name.jsonl" flows/cancel/cancel.json "$work/$name.txt" >/dev/null 2>"$work/$name.err" || code=$?
+  if [[ "$code" == "$want" ]] && grep -qF -- "$text" "$work/$name.txt" "$work/$name.err" 2>/dev/null; then echo "ok   $name: exit $code, $text"
+  else echo "FAIL: $name: exit $code, wanted $want with: $text"; cat "$work/$name.txt" 2>/dev/null; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.err" | tail -5; exit 1; fi
+}
+oracle_expect tampered-target 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
+oracle_expect tampered-line 1 "x order/pending {id=1, shipped_at=-} now=0, cancel {permanent=false, canceled_at=-}: kernel error {id=1, shipped_at=-}, pronto canceling {id=1, shipped_at=-}" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
+oracle_expect refused-to-applied 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .result = {target: .state, fields: .fields} | .reason = "") else .value end)'
+oracle_expect changed-field 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.fields.id = 2) else .value end)'
+oracle_expect header-only 2 "questions are missing from the table" '.[0]'
+oracle_expect truncated 2 "questions are missing from the table" '.[0], (.[1:][] | select(.state != "shipped"))'
+oracle_expect forged-skip 2 "the pairs not comparable differ" '.[0], {kind: "skip", machine: "order", state: "pending", event: "cancel", why: ["reads"]}, (.[1:][] | select(.state != "pending" or .event != "cancel"))'
+oracle_expect other-program 2 "the table is of" '.[0] | .program = "signup"'
+oracle_expect bad-reason 2 "for another reason" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .reason = "bad command") else .value end)'
+echo "== oracle self-test: rule names cannot collide"
+"$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' deno/collision.ts 2>/dev/null || { echo "FAIL: two rules of one machine share a name"; exit 1; }
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0
@@ -166,24 +220,26 @@ for flow in "${flows[@]}"; do
         [[ "$(get .all)" == "true" ]] && cmd+=(--all)
         args=(--out "$out") ;;
       gaps) cmd=("$java" -cp "$CP" spectron.CliKt gaps --check "$json"); args=(--out "$out") ;;
+      oracle) cmd=(oracle_row "$program"); args=(--out "$out") ;;
     esac
     while IFS= read -r a; do [[ -z "$a" ]] || cmd+=("$a"); done < <(jq -r '.args[]?' <<<"$row")   # the row's own args, verbatim
     rm -f "$out" "$out.json"   # a row never passes on a stale committed report
     t0="$(now)"; code=0
-    "${cmd[@]}" "${args[@]}" >/dev/null || code=$?
+    errfile="$work/$name.err"   # (SES prints its start-up notes on stderr; the file is shown only for a row that does not end as wanted)
+    "${cmd[@]}" "${args[@]}" >/dev/null 2>"$errfile" || code=$?
     t1="$(now)"
     secs="$(since "$t0" "$t1" 1)"
     problems=()
-    [[ "$code" == "$want" ]] || problems+=("exit $code, wanted $want")
+    [[ "$code" == "$want" ]] || { problems+=("exit $code, wanted $want"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$errfile" | tail -5 >&2 || true; }
     while IFS= read -r s; do [[ -z "$s" ]] || grep -qF -- "$s" "$out" || problems+=("report lacks: $s"); done < <(jq -r '.contains[]?' <<<"$row")
     while IFS= read -r re; do [[ -z "$re" ]] || jq -e -Rs --arg re "$re" 'test($re; "p")' "$out" >/dev/null || problems+=("report does not match: $re"); done < <(jq -r '.matches[]?' <<<"$row")
-    if [[ "$check" == inter || "$check" == seq || "$check" == fault || "$check" == gaps ]]; then
-      # the scheduler is deterministic: the same row twice more gives the same report (gaps rows too: they run replay rows on mutants)
+    if [[ "$check" == inter || "$check" == seq || "$check" == fault || "$check" == gaps || "$check" == oracle ]]; then
+      # the scheduler is deterministic: the same row twice more gives the same report (gaps rows too: they run replay rows on mutants; an oracle row asks the kernel and pronto's runtime again)
       for i in 2 3; do
-        "${cmd[@]}" --out "$work/$name.$i.txt" >/dev/null || true
+        "${cmd[@]}" --out "$work/$name.$i.txt" >/dev/null 2>"$errfile" || true
         cmp -s "$out" "$work/$name.$i.txt" || problems+=("run $i of the row gave a different report")
       done
-      [[ "$check" == gaps ]] || counts+=("$name: $(grep -m1 '^product states visited' "$out")")
+      [[ "$check" == gaps || "$check" == oracle ]] || counts+=("$name: $(grep -m1 '^product states visited' "$out")")
     fi
     case "$check:$want" in
       spec:*) expected="verdicts as asserted" ;;
@@ -191,6 +247,8 @@ for flow in "${flows[@]}"; do
       seq:1 | inter:1 | fault:1) expected="differs" ;;
       gaps:0) expected="survivors as pinned" ;;
       gaps:1) expected="new or closed gap" ;;
+      oracle:0) expected="agree" ;;
+      oracle:1) expected="differ" ;;
       trace:0) expected="no violation" ;;
       trace:1) expected="VIOLATION" ;;
     esac

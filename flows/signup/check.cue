@@ -69,5 +69,22 @@ check: #Check & {
 			check: "trace", trace: "flows/signup/traces/reuse-chain.jsonl", program: "flows/signup/v2.json", exit: 1
 			contains: ["Verdict: VIOLATION at step 6 "]
 		}
+		"oracle-signup-v2": {
+			check: "oracle", program: "flows/signup/v2.json", exit: 0
+			contains: [
+				"program signup, rules v2; pronto v1.37.1 (mecha-reducer compiler, mecha-runtime), omnishell v0.53.0 (statechart, SES)",
+				"  compared: 44 single-instance commits (kernel: 8 applied, 36 refused)",
+				"  questions: 44 derived from the bounds, each answered once by the table",
+				"  tier: 3 of 3 events refused by pronto's runtime when sent by the other tier",
+				"    signup.opened on check_contact: spawn+send",
+				"  compared: 1080 single-instance commits (kernel: 108 applied, 972 refused)",
+				"  questions: 1080 derived from the bounds, each answered once by the table",
+				"  tier: 2 of 2 events refused by pronto's runtime when sent by the other tier",
+				"    contact_check.code_sent on verify: send",
+				"Totals: 1124 single-instance commits compared, 1124 agree, 0 differ; 2 (state, event) pairs not comparable",
+				"Verdict: AGREE (1124 of 1124)",
+			]
+			note: "On a second translation of the program that spectron generates, run in pronto's runtime. The arrows that are one instance's alone: the request's contact_ok and contact_bad, and the check's start (it stamps the hour, and sends the code out, which is not compared). check_contact (spawn and send) and verify (it tells the request) are not comparable: pronto's runtime steps one instance."
+		}
 	}
 }

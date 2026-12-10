@@ -44,8 +44,9 @@ package spectron
 
 // One row of the verdict table. The row's name is the base name of its report, out/<name>.txt.
 #Expect: {
-	// spec: check 1 (kernel `spec`); seq and inter: check 2 (`replay --mode`); trace: check 3 (kernel `trace`); gaps: the check's `gaps` block
-	check: "spec" | "seq" | "inter" | "fault" | "trace" | "gaps"
+	// spec: check 1 (kernel `spec`); seq and inter: check 2 (`replay --mode`); trace: check 3 (kernel `trace`); gaps: the check's `gaps` block;
+	// oracle: the kernel's table of single-instance arrows (`table`) asked of pronto's released runtime, and the answers compared (deno/oracle.ts)
+	check: "spec" | "seq" | "inter" | "fault" | "trace" | "gaps" | "oracle"
 	// the program the code or trace is checked against, relative to the repository root
 	program: string
 	adapter?: string // seq, inter, fault
@@ -54,7 +55,7 @@ package spectron
 	trace?:   string // trace, relative to the repository root
 	// inter only: do not stop at the first world difference; list every distinct one (replay --all)
 	all: bool | *false
-	// exit status of the command: spec 0; seq and inter 0 conforms, 1 differs; trace 0 no violation, 1 violation
+	// exit status of the command: spec 0; seq and inter 0 conforms, 1 differs; trace 0 no violation, 1 violation; oracle 0 every line agrees, 1 some differ
 	exit: 0 | 1
 	// lines the report must contain verbatim, and perl regular expressions it must match as a whole (/s)
 	contains: [...string]

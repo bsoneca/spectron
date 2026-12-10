@@ -54,5 +54,19 @@ check: #Check & {
 			contains: ["Verdict: no violation (2 steps: 1 allowed, 0 outside flow, 1 not covered)", "not covered"]
 			note: "error -> pending is a move into a state the flow does not own: not covered (the observed row is taken as it is); the cancel after it is allowed."
 		}
+		"oracle-cancel": {
+			check: "oracle", program: "flows/cancel/cancel.json", exit: 0
+			contains: [
+				"program cancel, rules v1; pronto v1.37.1 (mecha-reducer compiler, mecha-runtime), omnishell v0.53.0 (statechart, SES)",
+				"  compared: 360 single-instance commits (kernel: 150 applied, 210 refused)",
+				"  questions: 360 derived from the bounds, each answered once by the table",
+				"  agree: 360; differ: 0",
+				"  tier: 8 of 8 events refused by pronto's runtime when sent by the other tier",
+				"  pronto's refusals: illegal_event 174, isLate 12, isPermanent 24",
+				"  not comparable: 0 (state, event) pairs",
+				"Verdict: AGREE (360 of 360)",
+			]
+			note: "Every cancel arrow, and every other event of the order, from each of the 12 states with the shipment known and not, asked of pronto's runtime on a second translation of the program that spectron generates (derived questions, not the table's word for them). The kernel's evaluator takes the same move, including the cancel's two ordered alternatives (carried as one arrow into a transit state whose `always` list holds them) and the comparison with an absent instant. Pronto decides the refusal mechanics, the final states, the order of the `always` alternatives and the tier; the guards, the `set` values, the absent-value rule, `ignore` and the encoding are the generated code's."
+		}
 	}
 }

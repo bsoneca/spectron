@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "pronto/": "https://raw.githubusercontent.com/bonisoft3/pronto/v1.37.1/",
+    "omnishell/": "https://raw.githubusercontent.com/bonisoft3/omnishell/v0.53.0/"
+  },
+  "unstable": ["raw-imports"]
+}

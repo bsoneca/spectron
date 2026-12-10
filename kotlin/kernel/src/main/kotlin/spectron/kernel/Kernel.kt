@@ -56,6 +56,18 @@ class Kernel(val program: Program) {
         Outcome(world, false, e.message ?: "bad command")
     }
 
+    /**
+     * One delivery of an event of any tier to an instance, as a `send` action would make it, with a refusal for an event the state does not
+     * take (a table line: one arrow on its own). A refused delivery leaves the world.
+     */
+    fun deliver(world: World, machine: String, key: Int, event: String, payload: Map<String, Any> = emptyMap()): Outcome = try {
+        Run(world).delivery(machine, key, event, payload)
+    } catch (r: Refuse) {
+        Outcome(world, false, r.reason)
+    } catch (e: IllegalArgumentException) {
+        Outcome(world, false, e.message ?: "bad command")
+    }
+
     /** The worlds after each command of a sequence (refusals keep the world), for reports. */
     fun replay(cmds: List<Cmd>, from: World = initialWorld()): List<Pair<Outcome, World>> {
         var w = from
@@ -130,6 +142,16 @@ class Kernel(val program: Program) {
                     queue += SendD(m, cmd.key, e, emptyMap(), null, true)
                 }
             }
+            return drain(queue)
+        }
+
+        fun delivery(machineName: String, key: Int, event: String, payload: Map<String, Any>): Outcome {
+            val m = machine(machineName)
+            val e = m.events[event] ?: throw Refuse("${m.name} has no event $event")
+            return drain(ArrayDeque(listOf<Delivery>(SendD(m, key, e, normMap(payload), null, true))))
+        }
+
+        private fun drain(queue: ArrayDeque<Delivery>): Outcome {
             var deliveries = 0
             while (queue.isNotEmpty()) {
                 if (++deliveries > MAX_DELIVERIES) throw Refuse("trigger cycle: more than $MAX_DELIVERIES deliveries")

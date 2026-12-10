@@ -11,7 +11,7 @@ import java.nio.file.Path
 // A service's build has no `cue`, so the rows are read from the committed flows/<flow>/check.json, which run.sh keeps equal to
 // `cue export schema/program.cue schema/check.cue flows/<flow>/check*.cue -e check --out json`.
 
-/** One row of the verdict table: `check` is spec, trace, seq, inter, fault or gaps; paths are relative to `root`. */
+/** One row of the verdict table: `check` is spec, trace, seq, inter, fault, gaps or oracle; paths are relative to `root`. */
 data class Row(
     val name: String, val check: String, val program: String, val adapter: String?, val trace: String?,
     val all: Boolean, val exit: Int, val contains: List<String>, val matches: List<String>, val args: List<String>,
@@ -81,14 +81,14 @@ class FlowCheck(
 object SpectronSuite {
     /**
      * Runs the flow's rows once each. `adapterFactory` makes a fresh adapter for a name, or null when this service does not know it:
-     * such a row is skipped (named in `skipped`), and so is every `gaps` row and every row `only` turns down. `root` is where the rows' paths start
+     * such a row is skipped (named in `skipped`), and so is every `gaps` row, every `oracle` row (it needs Deno and pronto's runtime: run.sh runs it) and every row `only` turns down. `root` is where the rows' paths start
      * (the repository root).
      */
     fun run(flowDir: Path, adapterFactory: (String) -> Adapter?, only: (Row) -> Boolean = { true }, root: Path = Path.of("")): SuiteResult {
         val check = FlowCheck.load(flowDir)
         val ran = ArrayList<RowResult>(); val skipped = ArrayList<String>()
         for (row in check.rows) {
-            if (!only(row) || row.check == "gaps" || (row.adapter != null && adapterFactory(row.adapter) == null)) { skipped += row.name; continue }
+            if (!only(row) || row.check == "gaps" || row.check == "oracle" || (row.adapter != null && adapterFactory(row.adapter) == null)) { skipped += row.name; continue }
             ran += runRow(check, row, adapterFactory, root)
         }
         return SuiteResult(ran, skipped)
