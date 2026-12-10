@@ -23,16 +23,25 @@ echo "== 1. programs and checks satisfy the schema; committed exports are what c
 # the committed JSON is byte-compared with an export, and the export's key order is a property of the CUE evaluator
 cue_wanted="v0.18.0"
 [[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
-for f in flows/signup/v1.json flows/signup/v1-keyed.json flows/signup/v2.json; do
-  cue vet -c -d '#Program' schema/program.cue "$f"; echo "ok   $f"
-done
-# every flow written as a #Flow (flows/<flow>/<flow>.cue, a chart that is a pronto machine): vetted, and its lowered program is the committed JSON
+# the flows: every folder of flows/ with a check.cue
+flows=(); for d in flows/*/; do [[ -f "$d/check.cue" ]] && flows+=("$(basename "$d")"); done
+# every program is generated: a flow's sources are the files flows/<flow>/*.cue that hold `flow: #Flow & {...}` (each lowers to the JSON beside it, same name)
+# and the patches flows/<flow>/<name>.patch.cue (their first line, `// patches: <source>.cue`, names the source they change; they lower to <name>.json).
+# Each source is vetted (its charts are pronto machines) and its export is what the committed JSON holds; the JSON is vetted as a program too.
 for src in flows/*/*.cue; do
-  flow="$(basename "$(dirname "$src")")"
-  [[ "$src" == "flows/$flow/$flow.cue" ]] && grep -q '#Flow &' "$src" || continue
-  cue vet -c schema/program.cue schema/flow.cue "$src"; echo "ok   $src (the chart is a pronto machine)"
-  cue export schema/program.cue schema/flow.cue "$src" -e lowered --out json | diff -u "flows/$flow/$flow.json" - >/dev/null || { echo "FAIL: flows/$flow/$flow.json drifted from its cue export (flows/README.md)"; exit 1; }
-  cue vet -c -d '#Program' schema/program.cue "flows/$flow/$flow.json"; echo "ok   flows/$flow/$flow.json is what $src lowers to"
+  dir="$(dirname "$src")"; base="$(basename "$src" .cue)"
+  if [[ "$src" == *.patch.cue ]]; then
+    target="$(sed -n '1s|^// patches: \([A-Za-z0-9_.-]*\.cue\)$|\1|p' "$src")"
+    [[ -n "$target" && -f "$dir/$target" ]] || { echo "FAIL: $src must start with '// patches: <source>.cue', naming a source in its folder"; exit 1; }
+    json="$dir/${base%.patch}.json"; files=("$dir/$target" "$src")
+  else
+    grep -q '^flow: #Flow &' "$src" || continue
+    json="$dir/$base.json"; files=("$src")
+  fi
+  cue vet -c schema/program.cue schema/flow.cue "${files[@]}"; echo "ok   ${files[*]} (the charts are pronto machines)"
+  cue export schema/program.cue schema/flow.cue "${files[@]}" -e lowered --out json >"$work/lowered.json"
+  diff -u "$json" "$work/lowered.json" >/dev/null || { echo "FAIL: $json drifted from its cue export (flows/README.md)"; exit 1; }
+  cue vet -c -d '#Program' schema/program.cue "$json"; echo "ok   $json is what ${files[*]} lowers to"
 done
 # what the schema must refuse: each case is schema/testdata/base.cue plus one file, and the refusal must name the field
 negatives=(
@@ -64,13 +73,11 @@ done
 if out="$(cue export schema/program.cue schema/flow.cue schema/testdata/base.cue schema/testdata/bad-lowered.cue -e lowered --out json 2>&1)"; then echo "FAIL: schema/testdata/bad-lowered.cue was exported: lowering must refuse what vet refuses"; exit 1; fi
 grep -qF -- "undefined field: nosuch" <<<"$out" || { echo "FAIL: schema/testdata/bad-lowered.cue was refused, but not for the missing start state"; echo "$out" | head -5; exit 1; }
 echo "ok   schema/testdata/bad-lowered.cue: an export is refused too"
-for flow in signup cancel; do
+for flow in "${flows[@]}"; do
   cue vet schema/program.cue schema/check.cue flows/$flow/check*.cue; echo "ok   flows/$flow/check*.cue"
 done
-cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json | diff -u flows/signup/v1.json - >/dev/null || { echo "FAIL: flows/signup/v1.json drifted from its cue export (flows/README.md)"; exit 1; }
-echo "ok   exports are current"
 
-for flow in signup cancel; do
+for flow in "${flows[@]}"; do
   cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json >"$work/$flow.check.json"
   diff -u flows/$flow/check.json "$work/$flow.check.json" >/dev/null || { echo "FAIL: flows/$flow/check.json drifted from its cue export; regenerate it: cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json -f -o flows/$flow/check.json"; exit 1; }
 done
@@ -87,7 +94,7 @@ mkdir -p out
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0
-for flow in signup cancel; do
+for flow in "${flows[@]}"; do
   json="flows/$flow/check.json"   # the committed export (step 1 checked it is what `cue export` gives): the same file SpectronSuite reads
   for name in $(jq -r '.expect | keys_unsorted[]' "$json"); do
     row="$(jq -c --arg n "$name" '.expect[$n]' "$json")"

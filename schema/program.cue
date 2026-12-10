@@ -1,5 +1,5 @@
 // The lowered program: every machine of the app, as data. This is the internal form the kernel reads, produced by `#Lower` (schema/flow.cue)
-// from a `#Flow`, whose machines' charts are pronto machines; a program may also be written directly (flows/signup/).
+// from a `#Flow`, whose machines' charts are pronto machines. Every program is generated: none is written by hand.
 //
 // The shape of a program:
 //
@@ -54,13 +54,13 @@ package spectron
 
 #Read: close({
 	of:     #Name                // the machine read
-	states: [...#Name]           // only rows in these states
-	match: [#Name]: #Name        // their field: my field
-	within?: {field: #Name, hours: int & >0} // their field + hours > now
 	// added: orderBy: newest by this field (ties: key descending). Without it a read takes the highest
 	// key; code often takes the newest by a timestamp, and the two disagree once keys and times
 	// are not in step.
 	orderBy?: #Name
+	states: [...#Name]           // only rows in these states
+	match: [#Name]: #Name        // their field: my field
+	within?: {field: #Name, hours: int & >0} // their field + hours > now
 	newest: bool | *true         // newest by key first
 })
 

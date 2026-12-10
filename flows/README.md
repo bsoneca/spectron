@@ -1,23 +1,23 @@
 # flows
 
-Each flow is a `#Flow` (`schema/flow.cue`: a pronto machine chart plus spectron's overlay) lowered to a program (`#Program`, `schema/program.cue`, the internal form the kernel reads) and exported to committed JSON. (`signup` is still a `#Program` written directly.) `run.sh`
+Each flow is a `#Flow` (`schema/flow.cue`: a pronto machine chart plus spectron's overlay) lowered to a program (`#Program`, `schema/program.cue`, the internal form the kernel reads) and exported to committed JSON: every program is generated, none is written by hand. `run.sh`
 re-exports each one and fails when the committed file differs. Run from the repository root.
 
+A source is a file `flows/<flow>/<name>.cue` that holds `flow: #Flow & {...}`; it lowers to `flows/<flow>/<name>.json`. A patch is `flows/<flow>/<name>.patch.cue`, whose first line is `// patches: <source>.cue`: it is exported together with that source and lowers to `<name>.json`. `run.sh` finds both by that shape, so a new flow needs no edit of it.
+
 ```sh
-# signup, v1: v1-keyed.json unified with the one patch (orderBy on the read recent_completed)
-cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json -f -o flows/signup/v1.json
-
-# signup, v2: written directly as JSON (it has no read): flows/signup/v2.json
-
-# cancel: written in CUE as a #Flow (its chart is a pronto machine); `lowered` is the program
+# a source (cancel; signup rules v1 with the read by highest key; signup rules v2)
 cue export schema/program.cue schema/flow.cue flows/cancel/cancel.cue -e lowered --out json -f -o flows/cancel/cancel.json
+cue export schema/program.cue schema/flow.cue flows/signup/v1-keyed.cue -e lowered --out json -f -o flows/signup/v1-keyed.json
+cue export schema/program.cue schema/flow.cue flows/signup/v2.cue -e lowered --out json -f -o flows/signup/v2.json
+
+# a source with its patch (signup v1: the read takes the newest by creation time)
+cue export schema/program.cue schema/flow.cue flows/signup/v1-keyed.cue flows/signup/v1.patch.cue -e lowered --out json -f -o flows/signup/v1.json
 
 # every exported file must satisfy the schema
 cue vet -c -d '#Program' schema/program.cue flows/signup/v1.json
-cue vet -c -d '#Program' schema/program.cue flows/signup/v2.json
-cue vet -c -d '#Program' schema/program.cue flows/cancel/cancel.json
 
-# a #Flow: vet its source (its chart is a pronto machine, and every name resolves)
+# vet a source: its charts are pronto machines, and every name resolves
 cue vet -c schema/program.cue schema/flow.cue flows/cancel/cancel.cue
 ```
 

@@ -217,7 +217,7 @@ A specification is data, written in CUE and exported to JSON. A flow is a `#Flow
 it does not know is refused), and spectron's overlay sits beside the chart in the same machine. The overlay holds what a pronto chart does not say: the key field,
 `startIn`, `int?` fields, which events are `env`, the reads of other instances, the guards as data and the actions as step lists; the flow adds properties,
 coverage and bounds. `#Lower` turns the flow into a `#Program` (`schema/program.cue`, the lowered form, internal), the JSON the explorer, the replay
-and the trace check read. Today only `cancel` is written this way; `signup` is still a `#Program` written directly. A lowered `#Program` has:
+and the trace check read. Every flow is written this way (`cancel`: one machine; `signup`: two, with a read, a spawn and sends), and each lowers to the committed JSON beside it, which `run.sh` re-exports and compares. A lowered `#Program` has:
 
 - **machines**, as XState v5 configuration (`config`: states, `on`, guarded transitions tried in order, final states) plus a `setup`
   (types, `reads`, guards, actions). Events have a tier: `outside` (what the flow's own code receives, the commands you replay), `inside` (delivered only by another machine's `send`)
@@ -265,7 +265,7 @@ Measured with `wc -l` (lines include comments):
 
 | | signup | cancel |
 | --- | --- | --- |
-| Specification | `v2.json` (312 lines of JSON; `v1.json` is `v1-keyed.json` plus a 3-line patch) | 98 lines of CUE (`cancel.cue`: the chart and the overlay) |
+| Specification | 137 lines of CUE for the rules `v2.cue`; 154 for the rules `v1-keyed.cue` plus a 6-line patch for `v1` (two machines each, chart and overlay) | 98 lines of CUE (`cancel.cue`: the chart and the overlay) |
 | Adapter | 129 (`SignupAdapter.kt`) | 121 (`CancelAdapter.kt`) |
 | Check overlay (`check*.cue`) | 170 in 4 files | 161 in 5 files |
 | Traces | 5 files | 12 files |

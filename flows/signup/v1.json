@@ -1,9 +1,9 @@
 {
-    "name": "signup",
-    "rules": "v1",
     "ir": {
         "sha256": "7c8718bdc78be44bf7f3e5554152c20e99216dcb93ac9aefb8857fd7f9d02102"
     },
+    "name": "signup",
+    "rules": "v1",
     "machines": {
         "signup": {
             "config": {
