@@ -23,7 +23,8 @@ nothing about any real service. All ids and numbers are made up.
 ./run.sh
 ```
 
-Needs `cue`, `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). Gradle
+Needs `cue` (0.18.0 or newer), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (a few MB;
+the CUE cache keeps them for the next run). Gradle
 comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 45 rows
 hold with their key content (exit status, lines, regular expressions) and all 137 unit tests pass. Reports land in `out/`.
 Last run: exit 0, 242 s end to end, build and all 137 tests included (the 45 rows alone take about 2 minutes).
@@ -212,8 +213,12 @@ The survivor is equivalent: `rejected` is `not approved`, tried second, so dropp
 
 ## The specification format
 
-A specification is data: JSON checked by a CUE schema (`schema/program.cue`). The explorer, the replay and the trace check read
-the same file. A flow is a `#Program`:
+A specification is data, written in CUE and exported to JSON. A flow is a `#Flow` (`schema/flow.cue`): each machine's chart IS a
+[pronto](https://github.com/bonisoft3/pronto) machine (`mecha.#Machine`, from the pinned pronto release, whose closed schema `cue vet` enforces: a field
+it does not know is refused), and spectron's overlay sits beside the chart in the same machine. The overlay holds what a pronto chart does not say: the key field,
+`startIn`, `int?` fields, which events are `env`, the reads of other instances, the guards as data and the actions as step lists; the flow adds properties,
+coverage and bounds. `#Lower` turns the flow into a `#Program` (`schema/program.cue`, the lowered form, internal), the JSON the explorer, the replay
+and the trace check read. Today only `cancel` is written this way; `signup` is still a `#Program` written directly. A lowered `#Program` has:
 
 - **machines**, as XState v5 configuration (`config`: states, `on`, guarded transitions tried in order, final states) plus a `setup`
   (types, `reads`, guards, actions). Events have a tier: `outside` (what the flow's own code receives, the commands you replay), `inside` (delivered only by another machine's `send`)
@@ -261,7 +266,7 @@ Measured with `wc -l` (lines include comments):
 
 | | signup | cancel |
 | --- | --- | --- |
-| Specification | `v2.json` (312 lines of JSON; `v1.json` is `v1-keyed.json` plus a 3-line patch) | 88 lines of CUE (`cancel.cue`) |
+| Specification | `v2.json` (312 lines of JSON; `v1.json` is `v1-keyed.json` plus a 3-line patch) | 98 lines of CUE (`cancel.cue`: the chart and the overlay) |
 | Adapter | 129 (`SignupAdapter.kt`) | 121 (`CancelAdapter.kt`) |
 | Check overlay (`check*.cue`) | 170 in 4 files | 161 in 5 files |
 | Traces | 5 files | 12 files |
@@ -354,10 +359,11 @@ README.md               this file
 HOWTO.md                adding a flow: specification, overlay, adapter, traces, running, gaps
 LICENSE, NOTICE         GPL-3.0
 run.sh                  every check; exits 0 only when every row holds
-schema/                 program.cue (the specification format), check.cue (the overlay format)
+schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/
+cue.mod/                the pinned pronto release
 flows/README.md         exports, trace format, what each covers value may conclude
 flows/signup/           v1-keyed.json, v1.patch.cue, v1.json, v2.json, check*.cue, check.json, golden/, traces/
-flows/cancel/           cancel.cue, cancel.json, check*.cue, check.json, traces/
+flows/cancel/           cancel.cue (a `#Flow`), cancel.json (lowered), check*.cue, check.json, traces/
 kotlin/kernel/          Program, Kernel, Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate
 kotlin/spectron/        Adapter, Wrap, Blocking, Scheduler, Replay (check 2), Gaps, SpectronSuite, Cli, the two adapters
 kotlin/standin-signup/  stand-in use cases, v1 and corrected (flags in Rules)
@@ -367,4 +373,4 @@ out/                    the last run's reports
 
 ## Licence
 
-GPL-3.0 (see `LICENSE`). The specification format follows the program format of the pronto framework.
+GPL-3.0 (see `LICENSE`). The specification format imports the machine schema of the [pronto](https://github.com/bonisoft3/pronto) framework (also GPL-3.0), pinned in `cue.mod/module.cue`.

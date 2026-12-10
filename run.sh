@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Every check of spectron; exit 0 only when every row of the flows' check.cue files holds, with its key content.
-#   1. the programs and the checks satisfy the schema; the committed exports (programs and flows/<flow>/check.json) are what the `cue`
-#      commands of flows/README.md export (this step only CHECKS that: it never overwrites them);
+#   1. the programs and the checks satisfy the schema; cancel's chart satisfies pronto's machine schema (and a chart that does not is refused);
+#      the committed exports (programs and flows/<flow>/check.json) are what the `cue` commands of flows/README.md export
+#      (this step only CHECKS that: it never overwrites them);
 #   2. every module's unit tests, built and run once;
 #   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps), its report in out/<row>.txt, timed and asserted;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue, jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
+# Needs: cue >= 0.18.0 (the first run fetches the pinned pronto release from the CUE registry), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
@@ -14,20 +15,25 @@ cd "$here"
 now() { jq -n 'now * 1000 | floor / 1000'; }
 since() { jq -n --argjson a "$1" --argjson b "$2" --argjson d "$3" '($b - $a) * pow(10; $d) | round / pow(10; $d)'; }
 
+work="$(mktemp -d "${TMPDIR:-/tmp}/spectron-run.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
 # ---- 1
 echo "== 1. programs and checks satisfy the schema; committed exports are what cue exports"
 for f in flows/signup/v1.json flows/signup/v1-keyed.json flows/signup/v2.json flows/cancel/cancel.json; do
   cue vet -c -d '#Program' schema/program.cue "$f"; echo "ok   $f"
 done
+cue vet -c schema/program.cue schema/flow.cue flows/cancel/cancel.cue; echo "ok   flows/cancel/cancel.cue (the chart is a pronto machine)"
+if cue vet -c schema/program.cue schema/flow.cue schema/testdata/bad-chart.cue >"$work/bad-chart.txt" 2>&1; then echo "FAIL: schema/testdata/bad-chart.cue passed: pronto's machine schema is not in force"; exit 1; fi
+grep -q "startIn: field not allowed" "$work/bad-chart.txt" || { echo "FAIL: schema/testdata/bad-chart.cue was refused, but not for the field pronto's schema forbids:"; cat "$work/bad-chart.txt"; exit 1; }
+echo "ok   schema/testdata/bad-chart.cue is refused (a field pronto's schema forbids)"
 for flow in signup cancel; do
   cue vet schema/program.cue schema/check.cue flows/$flow/check*.cue; echo "ok   flows/$flow/check*.cue"
 done
 cue export flows/signup/v1-keyed.json flows/signup/v1.patch.cue --out json | diff -u flows/signup/v1.json - >/dev/null || { echo "FAIL: flows/signup/v1.json drifted from its cue export (flows/README.md)"; exit 1; }
-cue export schema/program.cue flows/cancel/cancel.cue --out json | diff -u flows/cancel/cancel.json - >/dev/null || { echo "FAIL: flows/cancel/cancel.json drifted from its cue export (flows/README.md)"; exit 1; }
+cue export schema/program.cue schema/flow.cue flows/cancel/cancel.cue -e lowered --out json | diff -u flows/cancel/cancel.json - >/dev/null || { echo "FAIL: flows/cancel/cancel.json drifted from its cue export (flows/README.md)"; exit 1; }
 echo "ok   exports are current"
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/spectron-run.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
 for flow in signup cancel; do
   cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json >"$work/$flow.check.json"
   diff -u flows/$flow/check.json "$work/$flow.check.json" >/dev/null || { echo "FAIL: flows/$flow/check.json drifted from its cue export; regenerate it: cue export schema/program.cue schema/check.cue flows/$flow/check*.cue -e check --out json -f -o flows/$flow/check.json"; exit 1; }

@@ -10,9 +10,9 @@ Paths below are relative to the repository root; run everything from there.
 
 ### 1. The specification
 
-Write the flow as a `#Program` (`schema/program.cue`) in `flows/<flow>/<flow>.cue`: embed `#Program`, then give its machines.
+Write the flow as a `#Flow` (`schema/flow.cue`) in `flows/<flow>/<flow>.cue`: `flow: #Flow & {...}` and `lowered: (#Lower & {"flow": flow}).out`. Each machine has a `chart` (a pronto machine, `mecha.#Machine`: states, `on`, `setup` with `version`, types as `#Int`/`#Bool` shapes and the guard contracts) and the overlay beside it (`key`, `spawnedBy`, `startIn`, `optional`, `env`, `reads`, `guards`, `actions`). The lowering produces the `#Program` (`schema/program.cue`) the kernel reads; `flows/cancel/cancel.cue` is the worked example. A flow that is still a `#Program` written directly (`flows/signup/`) works the same for everything after this step.
 
-- **A machine** is an XState-shaped chart: `config.states` with `on: <event>: [{target, guard?, actions?}]` (guarded moves are tried in order),
+- **A machine** is a pronto chart (XState-shaped; the overlay adds what the chart cannot say): `config.states` with `on: <event>: [{target, guard?, actions?}]` (guarded moves are tried in order),
   `setup.types` (key, context fields typed `int`, `bool` or `int?`, input, events), `setup.guards`, `setup.actions`.
 - **Events have a tier.** `outside`: what the flow's own code receives (the commands you replay). `inside`: only another machine's `send` delivers it.
   `env`: a move another writer makes (the rest of the row's life); it is a declared arrow, so "someone else moved it" has a meaning, and
@@ -30,7 +30,7 @@ Write the flow as a `#Program` (`schema/program.cue`) in `flows/<flow>/<flow>.cu
 Export and vet (the commands are in `flows/README.md`):
 
 ```sh
-cue export schema/program.cue flows/<flow>/<flow>.cue --out json -f -o flows/<flow>/<flow>.json
+cue export schema/program.cue schema/flow.cue flows/<flow>/<flow>.cue -e lowered --out json -f -o flows/<flow>/<flow>.json
 cue vet -c -d '#Program' schema/program.cue flows/<flow>/<flow>.json
 ./run.sh        # step 1 fails when the committed JSON differs from its export
 ```
