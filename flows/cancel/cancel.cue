@@ -62,7 +62,7 @@ flow: #Flow & {
 					}
 				}
 				guards: {
-					isPermanent: {reads: ["permanent"], reason: "not_permanent"}
+					isPermanent: {reason: "not_permanent"}
 					isLate:      {reads: ["canceled_at"], reason: "not_late"}
 				}
 			}
@@ -95,4 +95,4 @@ flow: #Flow & {
 	}
 }
 
-lowered: (#Lower & {"flow": flow}).out
+lowered: #Program & (#Lower & {"flow": flow}).out

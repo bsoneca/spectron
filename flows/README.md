@@ -16,10 +16,13 @@ cue export schema/program.cue schema/flow.cue flows/cancel/cancel.cue -e lowered
 cue vet -c -d '#Program' schema/program.cue flows/signup/v1.json
 cue vet -c -d '#Program' schema/program.cue flows/signup/v2.json
 cue vet -c -d '#Program' schema/program.cue flows/cancel/cancel.json
+
+# a #Flow: vet its source (its chart is a pronto machine, and every name resolves)
+cue vet -c schema/program.cue schema/flow.cue flows/cancel/cancel.cue
 ```
 
-The first `cue` command fetches the pinned pronto release from the CUE registry (`cue.mod/module.cue`); `cue` 0.18.0 or newer.
-`schema/testdata/bad-chart.cue` is a chart with a field pronto's schema forbids; `run.sh` asserts `cue vet` refuses it.
+The first `cue` command fetches the pinned pronto release from the CUE registry (`cue.mod/module.cue`); `cue` v0.18.0 exactly.
+`schema/testdata/` holds what the schema must refuse (a field pronto's schema forbids, a shape that is not an integer or boolean, an `env` or `optional` name that does not fit the chart, a guard or action with no overlay entry, a bad `startIn`, `initial` or `ignore`, ...): `run.sh` loads `base.cue` with each `bad-*.cue` and asserts the refusal names the field.
 
 To check an export is current without overwriting: `cue export ... --out json | diff - <file>`.
 

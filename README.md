@@ -23,8 +23,7 @@ nothing about any real service. All ids and numbers are made up.
 ./run.sh
 ```
 
-Needs `cue` (0.18.0 or newer), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (a few MB;
-the CUE cache keeps them for the next run). Gradle
+Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). Gradle
 comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 45 rows
 hold with their key content (exit status, lines, regular expressions) and all 137 unit tests pass. Reports land in `out/`.
 Last run: exit 0, 242 s end to end, build and all 137 tests included (the 45 rows alone take about 2 minutes).
@@ -359,7 +358,7 @@ README.md               this file
 HOWTO.md                adding a flow: specification, overlay, adapter, traces, running, gaps
 LICENSE, NOTICE         GPL-3.0
 run.sh                  every check; exits 0 only when every row holds
-schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/
+schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/ (what the schema must refuse; run.sh asserts each refusal)
 cue.mod/                the pinned pronto release
 flows/README.md         exports, trace format, what each covers value may conclude
 flows/signup/           v1-keyed.json, v1.patch.cue, v1.json, v2.json, check*.cue, check.json, golden/, traces/
@@ -373,4 +372,4 @@ out/                    the last run's reports
 
 ## Licence
 
-GPL-3.0 (see `LICENSE`). The specification format imports the machine schema of the [pronto](https://github.com/bonisoft3/pronto) framework (also GPL-3.0), pinned in `cue.mod/module.cue`.
+GPL-3.0 (see `LICENSE`). The specification format imports the machine schema (`#Machine`) of mecha, which the [pronto](https://github.com/bonisoft3/pronto) release re-exports (both GPL-3.0); `cue.mod/module.cue` pins them. The CUE registry has no lock file: integrity rests on the registry serving the same bytes for a published version.
