@@ -133,19 +133,23 @@ predicts, and what the code did.
 
 ### 5b. The oracle row (optional)
 
-A flow whose arrows move one instance on its own can have a row that asks pronto's released runtime the same questions as the kernel:
+A flow whose arrows move one instance on its own can have a row that runs a second, generated translation of the program in pronto's released runtime and compares it with the kernel:
 
 ```cue
 "oracle-<flow>": {check: "oracle", program: "flows/<flow>/<name>.json", exit: 0, contains: [...]}
 ```
 
 `kernel table <program.json> --out <file>` writes, for each machine, one JSON line per single-instance commit within the bounds (a state, the field values, an
-event, a payload: the kernel's answer, or `refused`) and one line per (state, event) pair it leaves out, with why (an arrow that spawns, sends or reads
-another instance). `deno/oracle.ts` turns each machine into a pronto machine, compiles it with pronto's released compiler, steps every line with the
-released runtime and compares the move and the fields; `out/<row>.txt` says how many lines agreed, and lists the pairs not compared. Exit 0 every line agrees,
-1 some differ, 2 an error. Pin the report's counts in `contains`; the first run tells them. A disagreement is a finding about the kernel or about pronto:
-pin it as the row's text with a note, and do not change either side to hide it. `run.sh` runs the row three times (the table too) and needs Deno 2.9.7
-(see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
+event, a payload: the kernel's answer, or `refused` with its reason) and one line per (state, event) pair it leaves out, with why (an arrow that spawns, sends or reads
+another instance). `deno/oracle.ts` derives the questions itself from the program's bounds and exits 2 unless the table holds exactly those and the same pairs not comparable. It then
+turns each machine into a pronto machine (`deno/reducer.ts`), compiles it with pronto's released compiler, steps every line with the released runtime and compares the move and
+the fields; `out/<row>.txt` says how many lines agreed, and lists the pairs not compared. Exit 0 every line agrees, 1 some differ, 2 an error.
+
+Say what it proves and no more: pronto decides refusal mechanics, final states, the order of `always` alternatives and the tier; guard truth, `set` values, the absent-value
+rule, `ignore` and the encoding of the alternatives are spectron's generated code. The row catches the kernel's evaluator departing from that reading, not an error in the
+reading or in the lowering. Pin the report's counts in `contains`; the first run tells them. A disagreement is a finding about the kernel or about the generated translation: pin it as the row's
+text with a note, and do not change either side to hide it. `run.sh` runs the row three times (the table too) and needs Deno 2.9.7 (see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
+`flows/guards/` is a flow for this row alone (every guard form and operator); copy it to try a guard form the other flows do not use.
 
 ### 6. Gaps: is every rule held by a row?
 

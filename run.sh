@@ -165,25 +165,42 @@ grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or 
 CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
-# oracle_row <program.json> --out <report>: the kernel's table of the program's single-instance arrows, then pronto's released runtime asked the same
-# questions (deno/oracle.ts), with the narrowest permissions: the sources are fetched from the two release tags (and checked against deno.lock),
-# SES reads its own LOCKDOWN_* settings, and the process reads the table and the program, and writes the report (the report of a repeat run is in $work)
+# oracle_deno <table> <program.json> <report>: pronto's released runtime asked the questions of the table (deno/oracle.ts), with the narrowest permissions:
+# the sources are fetched from the two release tags (and checked against deno.lock), SES reads its own LOCKDOWN_* settings, and the process
+# reads the table and the program and writes the one report file
+oracle_deno() {
+  "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' \
+    --allow-read="$1,$2" --allow-write="$3" deno/oracle.ts --program "$2" --table "$1" --out "$3"
+}
+# oracle_row <program.json> --out <report>: the kernel's table of the program's single-instance arrows, then oracle_deno
 oracle_row() {
   local program="$1" report="$3" table
   table="$(mktemp "$work/table.XXXXXX")"
   "$java" -cp "$CP" spectron.kernel.MainKt table "$program" --out "$table" >/dev/null || return 2
-  "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' \
-    --allow-read="$table,$program" --allow-write="out,$work" deno/oracle.ts --program "$program" --table "$table" --out "$report"
+  oracle_deno "$table" "$program" "$report"
 }
 echo
-echo "== oracle self-test: a table the kernel did not write is a difference"
-tampered="$work/tampered.jsonl"
+echo "== oracle self-test: what is not the kernel's table of the program is refused, and each kind of difference is reported"
 "$java" -cp "$CP" spectron.kernel.MainKt table flows/cancel/cancel.json --out "$work/cancel.table.jsonl" >/dev/null
-jq -c --slurp '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)' "$work/cancel.table.jsonl" >"$tampered"
-code=0; "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' --allow-read="$tampered,flows/cancel/cancel.json" --allow-write="$work" deno/oracle.ts --program flows/cancel/cancel.json --table "$tampered" --out "$work/tampered.txt" >/dev/null 2>"$work/tampered.err" || code=$?
-[[ "$code" == 1 ]] && grep -qF -- "Verdict: DIFFER (1 of 360)" "$work/tampered.txt" && grep -qF -- "x order/pending {id=1, shipped_at=-} now=0, cancel {permanent=false, canceled_at=-}: kernel error {id=1, shipped_at=-}, pronto canceling {id=1, shipped_at=-}" "$work/tampered.txt" \
-  || { echo "FAIL: the oracle did not report the one line that was changed (exit $code)"; cat "$work/tampered.txt" "$work/tampered.err" 2>/dev/null | tail -20; exit 1; }
-echo "ok   a table with one answer changed: exit 1, DIFFER (1 of 360), the line named"
+# oracle_expect <name> <wanted exit> <wanted text in the report or the error> <jq filter over the table's lines, slurped>
+oracle_expect() {
+  local name="$1" want="$2" text="$3" filter="$4" code=0
+  jq -c --slurp "$filter" "$work/cancel.table.jsonl" >"$work/$name.jsonl"
+  oracle_deno "$work/$name.jsonl" flows/cancel/cancel.json "$work/$name.txt" >/dev/null 2>"$work/$name.err" || code=$?
+  if [[ "$code" == "$want" ]] && grep -qF -- "$text" "$work/$name.txt" "$work/$name.err" 2>/dev/null; then echo "ok   $name: exit $code, $text"
+  else echo "FAIL: $name: exit $code, wanted $want with: $text"; cat "$work/$name.txt" 2>/dev/null; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.err" | tail -5; exit 1; fi
+}
+oracle_expect tampered-target 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
+oracle_expect tampered-line 1 "x order/pending {id=1, shipped_at=-} now=0, cancel {permanent=false, canceled_at=-}: kernel error {id=1, shipped_at=-}, pronto canceling {id=1, shipped_at=-}" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
+oracle_expect refused-to-applied 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .result = {target: .state, fields: .fields} | .reason = "") else .value end)'
+oracle_expect changed-field 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.fields.id = 2) else .value end)'
+oracle_expect header-only 2 "questions are missing from the table" '.[0]'
+oracle_expect truncated 2 "questions are missing from the table" '.[0], (.[1:][] | select(.state != "shipped"))'
+oracle_expect forged-skip 2 "the pairs not comparable differ" '.[0], {kind: "skip", machine: "order", state: "pending", event: "cancel", why: ["reads"]}, (.[1:][] | select(.state != "pending" or .event != "cancel"))'
+oracle_expect other-program 2 "the table is of" '.[0] | .program = "signup"'
+oracle_expect bad-reason 2 "for another reason" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .reason = "bad command") else .value end)'
+echo "== oracle self-test: rule names cannot collide"
+"$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' deno/collision.ts 2>/dev/null || { echo "FAIL: two rules of one machine share a name"; exit 1; }
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0

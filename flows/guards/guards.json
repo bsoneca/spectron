@@ -1,0 +1,434 @@
+{
+    "ir": {
+        "sha256": "74a3c8269d4f06cfda871d5c16f06d9751ef8aca282f88a0be1cd896728dd84c"
+    },
+    "name": "guards",
+    "rules": "v1",
+    "machines": {
+        "gate": {
+            "config": {
+                "id": "gate",
+                "initial": "start",
+                "states": {
+                    "start": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "lt",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "le": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "le",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "eq": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "eq",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "ne": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "ne",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "ge": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "ge",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "gt": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "gt",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "lit": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "notOne",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "now": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "since",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "forms": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "combo",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "odd": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "hit",
+                                    "guard": "intField",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "hit",
+                                    "guard": "intEvent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "hit",
+                                    "guard": "boolCompare",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "hit",
+                                    "guard": "noneOf",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "order": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "first",
+                                    "guard": "pFlag",
+                                    "actions": [
+                                        "copy"
+                                    ]
+                                },
+                                {
+                                    "target": "second",
+                                    "guard": "qFlag",
+                                    "actions": [
+                                        "setLo"
+                                    ]
+                                },
+                                {
+                                    "target": "third",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "tried": {
+                        "on": {
+                            "probe": [
+                                {
+                                    "target": "first",
+                                    "guard": "pFlag",
+                                    "actions": [
+                                        "copy"
+                                    ]
+                                },
+                                {
+                                    "target": "second",
+                                    "guard": "qFlag",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "hit": {
+                        "type": "final"
+                    },
+                    "first": {
+                        "type": "final"
+                    },
+                    "second": {
+                        "type": "final"
+                    },
+                    "third": {
+                        "type": "final"
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "id",
+                    "context": {
+                        "id": "int",
+                        "lo": "int?",
+                        "hi": "int",
+                        "flag": "bool"
+                    },
+                    "spawnedBy": "outside",
+                    "input": [
+                        "hi"
+                    ],
+                    "events": {
+                        "probe": {
+                            "tier": "outside",
+                            "payload": {
+                                "x": "int?",
+                                "p": "bool",
+                                "q": "bool"
+                            }
+                        }
+                    }
+                },
+                "reads": {},
+                "guards": {
+                    "lt": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                "<",
+                                "$event.x",
+                                "lo"
+                            ]
+                        },
+                        "note": "x < lo"
+                    },
+                    "le": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                "<=",
+                                "$event.x",
+                                "lo"
+                            ]
+                        },
+                        "note": "x <= lo"
+                    },
+                    "eq": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                "==",
+                                "$event.x",
+                                "lo"
+                            ]
+                        },
+                        "note": "x == lo"
+                    },
+                    "ne": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                "!=",
+                                "$event.x",
+                                "lo"
+                            ]
+                        },
+                        "note": "x != lo"
+                    },
+                    "ge": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                ">=",
+                                "$event.x",
+                                "lo"
+                            ]
+                        },
+                        "note": "x >= lo"
+                    },
+                    "gt": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                ">",
+                                "$event.x",
+                                "lo"
+                            ]
+                        },
+                        "note": "x > lo"
+                    },
+                    "notOne": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                "!=",
+                                "$event.x",
+                                1
+                            ]
+                        },
+                        "note": "x is not the literal 1"
+                    },
+                    "since": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                ">=",
+                                "$now",
+                                "hi"
+                            ]
+                        },
+                        "note": "the clock has reached hi"
+                    },
+                    "combo": {
+                        "reads": [],
+                        "spec": {
+                            "all": [
+                                {
+                                    "field": "flag"
+                                },
+                                {
+                                    "anyOf": [
+                                        {
+                                            "event": "p"
+                                        },
+                                        {
+                                            "not": {
+                                                "event": "q"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        "note": "flag, and p or not q"
+                    },
+                    "intField": {
+                        "reads": [],
+                        "spec": {
+                            "field": "hi"
+                        },
+                        "note": "a field that is not a flag"
+                    },
+                    "intEvent": {
+                        "reads": [],
+                        "spec": {
+                            "event": "x"
+                        },
+                        "note": "a payload field that is not a flag"
+                    },
+                    "boolCompare": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                "==",
+                                "flag",
+                                "flag"
+                            ]
+                        },
+                        "note": "a comparison of flags"
+                    },
+                    "noneOf": {
+                        "reads": [],
+                        "spec": {
+                            "all": [
+                                {
+                                    "anyOf": []
+                                },
+                                {
+                                    "event": "p"
+                                }
+                            ]
+                        },
+                        "note": "an empty anyOf"
+                    },
+                    "pFlag": {
+                        "reads": [],
+                        "spec": {
+                            "event": "p"
+                        },
+                        "note": "p"
+                    },
+                    "qFlag": {
+                        "reads": [],
+                        "spec": {
+                            "event": "q"
+                        },
+                        "note": "q"
+                    }
+                },
+                "actions": {
+                    "copy": [
+                        {
+                            "set": {
+                                "lo": "$event.x"
+                            }
+                        },
+                        {
+                            "set": {
+                                "hi": "lo"
+                            }
+                        }
+                    ],
+                    "setLo": [
+                        {
+                            "set": {
+                                "lo": 2
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    },
+    "properties": {},
+    "bounds": {
+        "instances": 1,
+        "contacts": [],
+        "clock": [
+            0,
+            1,
+            2
+        ],
+        "values": {
+            "x": [
+                0,
+                1,
+                2
+            ],
+            "lo": [
+                1,
+                2
+            ],
+            "hi": [
+                1,
+                2
+            ]
+        }
+    }
+}

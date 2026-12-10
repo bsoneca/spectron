@@ -18,6 +18,8 @@ data class TableLine(
     val event: String, val tier: Tier, val payload: Map<String, Any?>,
     /** The instance after the commit, or null when the commit was refused. */
     val target: String?, val after: Map<String, Any?>?,
+    /** The kernel's reason for a refusal ("" when applied): the oracle accepts only an arrow's refusal, never a bad command or a cycle. */
+    val reason: String = "",
 )
 
 /** A (state, event) pair with no line, and why: some of "reads", "spawn", "send". */
@@ -32,7 +34,7 @@ class TableRun(val program: Program, val lines: List<TableLine>, val skipped: Li
         for (l in lines) put(linkedMapOf(
             "kind" to "line", "machine" to l.machine, "state" to l.state, "fields" to l.fields, "now" to l.now,
             "event" to l.event, "tier" to l.tier.name.lowercase(), "payload" to l.payload,
-            "result" to (l.target?.let { linkedMapOf("target" to it, "fields" to l.after) } ?: "refused"),
+            "result" to (l.target?.let { linkedMapOf("target" to it, "fields" to l.after) } ?: "refused"), "reason" to l.reason,
         ))
     }
 }
@@ -86,7 +88,7 @@ object Table {
                             Tier.INSIDE -> kernel.deliver(world, m.name, KEY, e.name, payload.filterValues { it != null }.mapValues { it.value as Any })
                         }
                         val row = o.world.rows[ref]
-                        lines += TableLine(m.name, s.name, fields, now, e.name, e.tier, payload, if (o.applied) row?.state else null, if (o.applied) row?.fields else null)
+                        lines += TableLine(m.name, s.name, fields, now, e.name, e.tier, payload, if (o.applied) row?.state else null, if (o.applied) row?.fields else null, o.reason)
                     }
                 }
             }

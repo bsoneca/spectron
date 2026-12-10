@@ -3,7 +3,9 @@ program cancel, rules v1; pronto v1.37.1 (mecha-reducer compiler, mecha-runtime)
 
 machine order
   compared: 360 single-instance commits (kernel: 150 applied, 210 refused)
+  questions: 360 derived from the bounds, each answered once by the table
   agree: 360; differ: 0
+  tier: 8 of 8 events refused by pronto's runtime when sent by the other tier
   pronto's refusals: illegal_event 174, isLate 12, isPermanent 24
   not comparable: 0 (state, event) pairs
 

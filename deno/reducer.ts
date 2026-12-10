@@ -45,7 +45,18 @@ export function build(machine: Json, skipped: Set<string>): Built {
   const shape = (t: Ty) => (t === "bool" ? BOOL : INT);
   if ("phase" in ctx) throw new Error(`${machine.config.id}: a context field named phase`);
 
+  // A rule is named by its place in this list, and found again by what it is (its kind, event, and guard or actions, or state): two rules
+  // that differ never share a name, whatever their parts are called.
   const rules = new Map<string, string>(); // name -> source of the arrow function
+  const names = new Map<string, string>(); // structural identity -> name
+  const nameOf = (identity: unknown[]): [string, boolean] => {
+    const key = JSON.stringify(identity);
+    const known = names.get(key);
+    if (known) return [known, true];
+    const name = `${identity[0]}${names.size}`;
+    names.set(key, name);
+    return [name, false];
+  };
   const contracts: Record<string, { reads: string[]; writes?: string[]; reason?: string }> = {};
 
   // ---- expressions
@@ -91,8 +102,8 @@ export function build(machine: Json, skipped: Set<string>): Built {
 
   // ---- rules
   const guardRule = (guard: string, event: string): string => {
-    const name = `g_${guard}_${event}`;
-    if (!rules.has(name)) {
+    const [name, known] = nameOf(["g", event, guard]);
+    if (!known) {
       const uses = new Set<string>();
       const body = spec(guards[guard].spec, event, uses);
       rules.set(name, `({context, event}) => ${body}`);
@@ -105,8 +116,8 @@ export function build(machine: Json, skipped: Set<string>): Built {
     const sets = steps.filter((s) => "set" in s);
     for (const s of steps) if ("spawn" in s || "send" in s) throw new Error(`${machine.config.id}: ${JSON.stringify(s)} is an action the oracle does not translate`);
     if (!sets.length) return undefined;
-    const name = `do_${event}_${acts.join("_")}`;
-    if (!rules.has(name)) {
+    const [name, known] = nameOf(["do", event, acts]);
+    if (!known) {
       const uses = new Set<string>();
       const own = new Map<string, Operand>();
       const writes: string[] = [];
@@ -154,7 +165,7 @@ export function build(machine: Json, skipped: Set<string>): Built {
           transit.add(via);
           // the first arrow holds when any alternative does; the alternatives are then tried in order
           const unguarded = alts.some((t) => !t.guard);
-          const any = `any_${name}_${event}`;
+          const [any] = nameOf(["any", event, name]);
           const uses = new Set<string>();
           if (!unguarded) {
             rules.set(any, `({context, event}) => (${alts.map((t) => spec(guards[t.guard].spec, event, uses)).join(" || ")})`);
