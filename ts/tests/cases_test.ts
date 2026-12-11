@@ -28,6 +28,8 @@ import { replayRow } from "../replaycmd.ts";
 import { canonText, digestOf } from "../canon.ts";
 import { ReplayError } from "../replay.ts";
 import { adapterTest, BUILT_IN_PROGRAM } from "../adaptertest.ts";
+import { emptyPositions, expected, loadPositions, scan, sidecarText } from "../positions.ts";
+import { decisionLine, decisions, explain } from "../why.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -513,6 +515,7 @@ const kinds: Record<string, Run> = {
         program, programSha: "0".repeat(64), specPath: "spec.json", mode: c.mode ?? "seq", adapter: c.adapterName ?? "fake", mutant: c.mutant ?? null, check, bounds,
         connect: { cmd, channel: c.channel ?? "pipes" }, timeoutMs: c.timeout === 0 ? undefined : c.timeout ?? 8000, skipUnsupported: c.skip ?? false, all: c.all ?? false,
         hangMs: c.hangMs ?? 100,
+        ...(c.report ? { report: { where: true, pos: emptyPositions(), sites: false, lines: false } } : {}),
       });
     } catch (e) {
       failed = e;
@@ -584,6 +587,102 @@ const kinds: Record<string, Run> = {
     for (const s of c.has) assert.ok(line.includes(s), `"${line}" lacks "${s}"`);
   },
 };
+
+// ---- where the specification says it (positions.ts, why.ts)
+
+/** A source of a `positions` case: a path, or `{file, text: [[from, to]]}` (the file with each `from` replaced by `to`, as a program's text is edited). */
+function sourceOf(x: Json): { path: string; text: string } {
+  if (typeof x === "string") return { path: x, text: Deno.readTextFileSync(x) };
+  let text = Deno.readTextFileSync(x.file);
+  for (const [from, to] of x.text ?? []) {
+    assert.ok(text.includes(from), `${x.file} has no ${from} to replace`);
+    text = text.replaceAll(from, to);
+  }
+  return { path: x.file, text };
+}
+
+const kindsWhere: Record<string, Run> = {
+  /** The positions the reader finds in the CUE files a program was lowered from: each named key is at the file and line given, and what is listed is not placed. */
+  positions(c) {
+    const program = load(c.program);
+    const files = c.files.map(sourceOf);
+    const rules = new Map<string, string>();
+    for (const m of program.machines.values()) if (m.rules !== null && !rules.has(m.rules)) rules.set(m.rules, Deno.readTextFileSync(m.rules));
+    const { pos, unplaced } = scan([...files, ...[...rules].map(([path, text]) => ({ path, text }))], program, rules);
+    for (const [kind, want] of Object.entries<Record<string, string | null>>(c.expect ?? {})) {
+      for (const [k, at] of Object.entries(want)) assert.equal((pos as Json)[kind][k] ?? null, at, `${kind} ${k}`);
+    }
+    assert.deepEqual(unplaced, c.unplaced ?? [], "what is not placed");
+    // a sidecar made twice is the same bytes
+    const again = scan([...files, ...[...rules].map(([path, text]) => ({ path, text }))], program, rules);
+    assert.equal(sidecarText("x", files, pos), sidecarText("x", files, again.pos));
+  },
+
+  /** The committed sidecar of a program is what the reader makes of its files, and every name the program has is in it. */
+  positionsSidecar(c) {
+    const program = load(c.program);
+    const files = c.files.map(sourceOf);
+    const rules = new Map<string, string>();
+    for (const m of program.machines.values()) if (m.rules !== null && !rules.has(m.rules)) rules.set(m.rules, Deno.readTextFileSync(m.rules));
+    const { pos, unplaced } = scan([...files, ...[...rules].map(([path, text]) => ({ path, text }))], program, rules);
+    assert.deepEqual(unplaced, [], "every name is placed");
+    const want = expected(program);
+    for (const kind of Object.keys(want) as (keyof typeof pos)[]) assert.deepEqual(Object.keys(pos[kind]).sort(), want[kind].slice().sort(), kind);
+    const bytes = Deno.readFileSync(c.program);
+    const committed = Deno.readTextFileSync(c.program.replace(/\.json$/, ".pos.json"));
+    assert.equal(committed, sidecarText(JSON.parse(committed).program, [...files, ...[...rules].map(([path, text]) => ({ path, text }))], pos), "the committed sidecar is what the reader makes");
+    assert.equal(loadPositions(c.program, bytes).found, true);
+  },
+
+  /** A sidecar that no longer matches the program or a file it was made from is refused, saying which; an absent one is names only. */
+  positionsStale(c) {
+    const dir = Deno.makeTempDirSync();
+    try {
+      const prog = `${dir}/p.json`;
+      const bytes = Deno.readFileSync(c.program);
+      Deno.writeFileSync(prog, bytes);
+      if (c.sidecar === false) {
+        const l = loadPositions(prog, bytes);
+        assert.equal(l.found, false);
+        assert.ok(l.warning!.includes("names only"), l.warning ?? "");
+        return;
+      }
+      Deno.copyFileSync(c.program.replace(/\.json$/, ".pos.json"), `${dir}/p.pos.json`);
+      const side = JSON.parse(Deno.readTextFileSync(`${dir}/p.pos.json`));
+      if (c.change === "program") {
+        const l = loadPositions(prog, new TextEncoder().encode(new TextDecoder().decode(bytes) + " "));
+        void l;
+      } else {
+        // the file the sidecar names is not what it was: copy it with a line added, and name the copy
+        const name = Object.keys(side.files)[0];
+        const copy = `${dir}/copy.cue`;
+        Deno.writeTextFileSync(copy, Deno.readTextFileSync(name) + "// a line more\n");
+        side.files = { [copy]: side.files[name] };
+        Deno.writeTextFileSync(`${dir}/p.pos.json`, JSON.stringify(side));
+        loadPositions(prog, bytes);
+      }
+    } catch (e) {
+      assert.ok(c.error !== undefined, `unexpected: ${e}`);
+      assert.ok(e instanceof ProgramError, String(e));
+      for (const w of c.error) assert.ok(e.message.includes(w), `"${e.message}" lacks "${w}"`);
+      return;
+    } finally {
+      Deno.removeSync(dir, { recursive: true });
+    }
+    assert.equal(c.error, undefined, "the sidecar was accepted");
+  },
+
+  /** The decisions of one command: which arrow, which guard with its operands, and where the specification says it (the sidecar beside the program). */
+  async why(c) {
+    const program = await loadWithRules(c.program);
+    const k = new Kernel(program);
+    const { world } = drive(k, c.steps ?? []);
+    const pos = loadPositions(programFile(c.program), Deno.readFileSync(programFile(c.program))).pos;
+    const lines = decisions(program, pos, explain(program, world, cmdOf(c.cmd))).map((d) => decisionLine(d));
+    assert.deepEqual(lines, c.expect);
+  },
+};
+Object.assign(kinds, kindsWhere);
 
 // ---- the files
 

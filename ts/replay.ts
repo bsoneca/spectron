@@ -10,6 +10,10 @@ import { cmpStr, jsonCompact, showList, showValues } from "./fmt.ts";
 import type { V } from "./fmt.ts";
 import type { Expr, Program, Spec } from "./program.ts";
 import { AdapterError } from "./adapter.ts";
+import { NO_REPORT, linesText, siteText } from "./reportopts.ts";
+import type { ReportOptions, StepCode } from "./reportopts.ts";
+import type { Site } from "./adapter.ts";
+import { specLines } from "./why.ts";
 
 /** A failure of the tool or of how it is used (a flag, an exclusion, a row that proves nothing): exit 2, never a verdict. */
 export class ReplayError extends Error {}
@@ -298,6 +302,8 @@ type Window = { planned: Planned[]; nodes: Entry[] };
 export class Trace {
   /** The handle of the state the path ended in, when it was asked to be kept. */
   snap: Handle | undefined;
+  /** What the code did in each step, as far as the adapter says (only a report with `--where` asks): its calls with their sites. */
+  code: StepCode[] = [];
   constructor(
     readonly steps: Act[], readonly world: World, readonly codeReplies: Reply[], readonly specOutcomes: Outcome[], readonly worldsBefore: World[],
     readonly observed: Projection, readonly expected: Projection,
@@ -307,6 +313,8 @@ export class Trace {
 export class Replay {
   readonly kernel: Kernel;
   readonly stats = new Stats();
+  /** What the report is asked to add (`--where`): set by the caller before the report is made. */
+  report: ReportOptions = NO_REPORT;
   protected readonly variantsOf = new Map<string, string[]>();
   protected readonly pendingRelease: number[] = [];
   protected readonly batch: number;
@@ -346,6 +354,12 @@ export class Replay {
 
   protected item(from: Handle | "current", wire: string, variant: string, now: number, points: StepItem["points"], observe: boolean, keep: boolean, fingerprint = false): StepItem {
     return { from, cmd: wire, variant, now, points, observe, fingerprint: fingerprint && this.caps.fingerprint, keep };
+  }
+
+  /** The place in the code of the k-th outside call of a command run from a state (the report's own dry run; the adapter names it, or does not). */
+  async siteOf(snap: Handle, act: Act, now: number, k: number, step: string): Promise<Site | null> {
+    const [r] = await this.run([{ ...this.item(snap, jsonCompact(cmdJson(act.cmd)), act.variant, now, "record", false, false), sites: true }], `${step}, the injected call's site`);
+    return r.callSites?.[k - 1] ?? null;
   }
 
   /** The items, in order, in as many requests as the adapter's limit asks for (`current` is the state the code is in, whichever request left it). */
@@ -666,14 +680,19 @@ export class Replay {
       observedRaw = r.observe;
     } else observedRaw = null as unknown as Observed;
     const replies: Reply[] = [], outs: Outcome[] = [], befores: World[] = [];
+    const codes: StepCode[] = [];
     if (steps.length) {
       const items = steps.map((s, i) => this.item(i === 0 && from !== undefined ? from.snap : "current", jsonCompact(cmdJson(s.cmd)), s.variant, 0, "none", i === steps.length - 1, keep && i === steps.length - 1));
+      // a report that points at the code asks for each step's calls with their sites (the same replies and the same state: the points only record)
+      if (this.report.sites) for (const it of items) { it.points = "record"; it.sites = true; }
+      if (this.report.lines) for (const it of items) it.lines = true;
       // the clock the code is told is the specification's at that step
       let cur = w;
       items.forEach((it, i) => { it.now = cur.now; cur = this.kernel.commit(cur, steps[i].cmd).world; });
       const res = await this.run(items, step);
       observedRaw = res[res.length - 1].observe!;
       if (keep) endSnap = res[res.length - 1].snap;
+      if (this.report.sites || this.report.lines) for (const r1 of res) codes.push({ calls: (r1.calls ?? []).map((label, j) => ({ label, site: r1.callSites?.[j] ?? null })), ...(r1.lines !== undefined ? { lines: r1.lines } : {}) });
       for (let i = 0; i < steps.length; i++) {
         befores.push(w);
         replies.push(res[i].reply);
@@ -684,6 +703,7 @@ export class Replay {
     } else if (from !== undefined) throw new ReplayError("a path run from a state has at least one step");
     const t = new Trace(steps, w, replies, outs, befores, projectObserved(observedRaw, this.exclude, step), project(w, this.exclude));
     t.snap = endSnap;
+    t.code = codes;
     return t;
   }
 }
@@ -759,10 +779,24 @@ export function replyDifference(t: Trace, i: number): string | null {
   return code.kind === spec ? null : `command ${i + 1}: specification ${spec}, code ${showReply(code)}`;
 }
 
-export function stepLines(out: string[], t: Trace, offset: number) {
+/** The `@code` lines of one step (or of A's part of a pair): each call with its site, and what the adapter does not report. */
+export function codeLines(report: ReportOptions, code: StepCode | undefined): string[] {
+  const out: string[] = [];
+  if (!report.sites) out.push("@code call sites not reported (the adapter does not declare sites)");
+  else for (const c of code?.calls ?? []) out.push(`@code call ${c.label}${c.site === null ? "" : `  ${siteText(c.site)}`}`);
+  if (!report.lines) out.push("@code lines not reported (the adapter does not declare lines)");
+  else out.push(`@code ran: ${linesText(code?.lines ?? {})}`);
+  return out;
+}
+
+export function stepLines(out: string[], t: Trace, offset: number, r?: Replay) {
   t.steps.forEach((s, i) => {
     out.push(`  ${offset + i + 1}. ${describeCmd(s.cmd)}${s.variant === "" ? "" : `  [input: ${s.variant}]`}`);
     out.push(`       code: ${showReply(t.codeReplies[i])}; specification: ${specKind(t.specOutcomes[i])}${replyDifference(t, i) !== null ? "   <- the replies differ" : ""}`);
+    if (r !== undefined && r.report.where) {
+      for (const l of specLines(r.program, r.report.pos, t.worldsBefore[i], s.cmd)) out.push(`       ${l}`);
+      for (const l of codeLines(r.report, t.code[i])) out.push(`       ${l}`);
+    }
   });
 }
 
@@ -804,7 +838,7 @@ export async function sequentialText(out: string[], r: Replay, f: SeqFailure) {
   if (t.observed.key !== f.observedKey || showReply(t.codeReplies[t.codeReplies.length - 1]) !== showReply(f.lastReply)) {
     throw new AdapterError("the sequence that differs was run again for the report and did not give the same reply and state: the code behind the adapter is not deterministic");
   }
-  stepLines(out, t, 0);
+  stepLines(out, t, 0, r);
   out.push("");
   const last = t.steps.length - 1;
   const replyDiff = replyDifference(t, last);
@@ -815,13 +849,19 @@ export async function sequentialText(out: string[], r: Replay, f: SeqFailure) {
 async function faultText(out: string[], r: Replay, f: FaultFailure) {
   out.push("Verdict: DIFFERS (fault)");
   out.push("");
-  const pre = await r.trace(f.prefix);
+  const pre = await r.trace(f.prefix, "the report's replay", undefined, r.report.sites);
   if (f.prefix.length === 0) out.push("prefix: none (the empty world)");
-  else { out.push(`prefix: ${f.prefix.length} commands, each conforming`); stepLines(out, pre, 0); }
+  else { out.push(`prefix: ${f.prefix.length} commands, each conforming`); stepLines(out, pre, 0, r); }
   out.push(`world after the prefix: ${worldLine(r.program, pre.world)}`);
   out.push("");
   out.push(`command: ${describeCmd(f.act.cmd)}${variantText(f.act)}`);
+  if (r.report.where) out.push(...specLines(r.program, r.report.pos, pre.world, f.act.cmd));
   out.push(`its ${ordinal(f.call)} outside call (${f.label}) ${f.late === true ? "timed out before it took effect, and took effect after the command (injected)" : f.lost === true ? "took effect, and its answer was lost (injected)" : "failed before it reached the outside (injected)"}`);
+  if (r.report.where) {
+    // the injected call's site: a report-only dry run of the command from the state after the prefix
+    if (!r.report.sites) out.push("@code call sites not reported (the adapter does not declare sites)");
+    else { const site = await r.siteOf(pre.snap!, f.act, pre.world.now, f.call, "the report's replay"); out.push(`@code call ${f.label}${site === null ? "" : `  ${siteText(site)}`}`); }
+  }
   out.push(`code reply: ${showReply(f.reply)}`);
   out.push("must hold after (check.cue faults): " + (f.late === true
     ? "late: retryable (the call took effect after the code gave up on it; the same command, run again, gives the specification's reply and world after one application: its effect is not made twice)"

@@ -33,6 +33,7 @@ Export and vet (the commands are in `flows/README.md`):
 ```sh
 cue export schema/program.cue schema/flow.cue flows/<flow>/<name>.cue -e lowered --out json -f -o flows/<flow>/<name>.json
 cue vet -c -d '#Program' schema/program.cue flows/<flow>/<name>.json
+spectron where --program flows/<flow>/<name>.json --out flows/<flow>/<name>.pos.json --complete flows/<flow>/<name>.cue flows/<flow>/shared.cue   # the positions `--where` reads: every CUE file the flow is made of, and its rules files; commit it with the program
 cue vet -c schema/program.cue schema/flow.cue flows/<flow>/<name>.cue   # a chart, a guard, an action, a state, or a spawn, send, read or property naming a machine, event or field that does not resolve is an error (flows/README.md says what vet catches)
 ./run.sh        # step 1 vets every flows/<flow>/*.cue that holds a `#Flow` (and every patch), and fails when the committed JSON differs from its export; no edit of run.sh is needed
 ```
@@ -165,6 +166,7 @@ A report names the files it reads and writes by the paths it was given, and neve
 
 - Everything, as CI would: `./run.sh` (checks the exports, runs every module's unit tests, runs every row three times for replay rows to prove
   the reports are identical, writes `out/<row>.txt`, and prints the table).
+- With the lines the specification decided by: add `--where` to `spectron trace` or to `spectron replay` (`seq`, `fault`, `inter`): the report gains `@spec` lines (which guard held or failed with which values, which arrow was taken, and `file:line` of each in the flow's CUE) and, with an adapter that declares `sites`, `@code` lines (where in the code each outside call was made). `sed '/^ *@spec /d; /^ *@code /d'` gives back the report without the flag. `--html <file>` (which implies `--where`) writes the same evidence as one page to open in a browser: the steps, the specification's lines that decided each move, and, with an adapter that declares `code`, `sites` and `lines` (docs/adapters.md), the code's calls and the lines that ran.
 - From a service's own JUnit suite: `SpectronSuite.run(flowDir, adapterFactory)`. The flow's rows come from the committed `check.json`;
   the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped). The `seq`, `fault` and `inter` rows run through the
   binary (the one named by the `SPECTRON` environment variable, else `spectron` on the `PATH`): the suite starts it with `--adapter-parent` and serves the adapter protocol
