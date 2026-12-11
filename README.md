@@ -117,8 +117,33 @@ decide (a bad input, or an adapter that misbehaves). The same input always gives
    (HOWTO.md, "Traces").
 7. **Gate on it.** Run it in CI when the code or the rules change; a non-zero exit fails the build.
 
-If you use an AI coding agent, [skills/spectron/SKILL.md](skills/spectron/SKILL.md) is a skill that walks it
-through these steps.
+## With an AI coding agent
+
+[skills/spectron/SKILL.md](skills/spectron/SKILL.md) is an agent skill: instructions an AI coding agent (such as
+Claude Code) loads when you ask it to check code against its rules. It walks the agent through the steps above
+and holds it to the same discipline a person would keep:
+
+- it picks the cheapest check that answers the question: `spec` first, then a trace when the code keeps a
+  history, then replay through an adapter;
+- it writes the rules from the specification (the ticket, the product document, what you said), never by
+  reading the code it checks, and asks you where the specification is silent;
+- it keeps the flow, the adapter and the reports in your project, not in spectron;
+- it never loosens the rules, the bounds or the adapter to turn a red check green without your word that
+  they were wrong, treats only exit 0 as a pass, and quotes the verdict lines as its evidence.
+
+To install it, link the folder into the directory your agent reads skills from, and tell it where the clone is
+(put the `export` in your shell profile so later sessions see it). The agent also needs `spectron` on your
+`PATH` (see Quick start).
+
+```bash
+mkdir -p ~/.claude/skills
+ln -s "$PWD/skills/spectron" ~/.claude/skills/spectron   # Claude Code; a project's .claude/skills/ works too
+export SPECTRON_HOME="$PWD"
+```
+
+Then ask in plain words ("check that the cancel flow keeps its rules when two requests race") or type
+`/spectron`. A useful way to work: have the agent write the flow and the adapter and run every check on the
+current code before it changes anything, then re-run the same checks after each step of the change.
 
 ## What it cannot do
 
@@ -145,6 +170,7 @@ lists every limit in detail.
 | [HOWTO.md](HOWTO.md) | Adding a flow: the specification, the check file, the adapter, traces, running |
 | [docs/adapters.md](docs/adapters.md) | Writing an adapter, with the Python adapter as the example |
 | [docs/adapter-protocol.md](docs/adapter-protocol.md) | The adapter protocol, message by message |
+| [skills/spectron/SKILL.md](skills/spectron/SKILL.md) | The agent skill: how an AI coding agent uses spectron on your project |
 | [flows/README.md](flows/README.md) | Exporting flows from CUE, and the trace format |
 | [docs/reference.md](docs/reference.md) | The full reference: every verb and option, the formats, measurements, limits, and the repository layout |
 
