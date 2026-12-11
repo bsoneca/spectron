@@ -48,7 +48,7 @@ check: #Check & {
 	spec: "<flow>.json"
 	// observe: every context field of every machine is compared. Leave one out only if no read, guard, action, cmp or property names it.
 	replay: {depth: 99, interleave: {prefix: 3, suffix: 2}}
-	// optional: faults: "<Iface>.<method>": {after: "unchanged" | "retryable", lost?: "retryable", late?: "retryable"}   (outside calls that may fail before they reach the outside, or, with lost, after they took effect, their answer lost, or, with late, time out before they take effect and take it after the command)
+	// optional: faults: "<Iface>.<method>": {after: "unchanged" | "retryable", lost?: "retryable", late?: "retryable", stall?: true}   (outside calls that may fail before they reach the outside, or, with lost, after they took effect, their answer lost, or, with late, time out before they take effect and take it after the command, or, with stall, never answer until the code gives them up)
 	// optional: reactions: [{effect: "send_code", event: "verify"}]            (an event the outside world sends only in answer to an effect)
 	// optional: aborts: ["to_shipped"]                                      (env events whose writer may give up on a lost race; any other abort of an env event is a difference)
 	expect: {
@@ -102,7 +102,10 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
   `applied` leaves the specification's world, any other reply and the same command run again gives the specification's reply and world after one application
   (the outbox, a multiset, holds the effect once, so a second send is a difference). With `late: "retryable"` the call may instead time out before it takes effect, and take its effect once the command returned (the code gave up on it, and it lands anyway:
   a code that reconciles after a timeout by asking the provider finds nothing, takes its claim back, and sends again on the retry); the rule is `retryable` alone again, judged on the world once it landed.
-  A lost answer needs the adapter capability `lose` (a late effect, `late`), and must leave a trace
+  With `stall: true` the call may also never answer: it is held until the code gives it up by a deadline of its own (a `Future.get` with a timeout that cancels the call, or one that leaves it waiting: it is ended when the
+  command returns) and then judged by the label's own `after`, as a failure before the call is; a code that sets no deadline within `--hang-ms` is a `STALL` (exit 1). The adapter's `Points.point(label, suspending)` is the hook
+  (`StallAt(k, boundMs)`); a suspend port cannot be stalled. A stall costs wall time (the code's deadline, or `--hang-ms`), and runs after the other faults conform.
+  A lost answer needs the adapter capability `lose` (a late effect, `late`; a stalled call, `stall`), and must leave a trace
   (a world other than the failure before the call leaves) or the row is an error: a call with no effect the adapter observes proves nothing. `reactions` says an outside event arrives only in answer to an
   effect (so the interleaved run delivers it only after the code made the effect, and only the order A;B is serial).
 - A row that declares `faults` must inject at least one (a declared `lost` or `late` must leave a trace), and a conforming interleaved row that declares `reactions` must run at least one reaction pair, or it is an error (exit 2), not a pass. A suspend port that does not resume within `Blocking.run`'s timeout (10 s) is a `SchedulerHang`, and its continuation resumes once.

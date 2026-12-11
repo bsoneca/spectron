@@ -20,7 +20,7 @@ An adapter author writes two things: a class that drives the code under test (`A
 
 ## The minimum: sequential and fault rows
 
-A `seq` row needs the capability `snapshot`; a `fault` row also `points` and `fault`, also `lose` when its check declares a call `lost` (an answer lost after the call took effect), and also `late` when it declares a call `late` (a call that times out before it takes effect and is made after the command). This is all the adapter has to do for them.
+A `seq` row needs the capability `snapshot`; a `fault` row also `points` and `fault`, also `lose` when its check declares a call `lost` (an answer lost after the call took effect), also `late` when it declares a call `late` (a call that times out before it takes effect and is made after the command), and also `stall` when it declares a call `stall` (a call that never answers: the code must give it up). This is all the adapter has to do for them.
 
 **1. The channel.** Read requests from the file named by `SPECTRON_ADAPTER_REQUESTS` and write replies to the one named by `SPECTRON_ADAPTER_REPLIES`; where they are not set, use stdin and stdout. One line in, one
 line out, flushed. Nothing else goes on the channel. The library opens the pipes in `channel.py`; on stdio it keeps its own copy of the descriptor and points the process's stdout at stderr, so a `print` in the code under
@@ -59,7 +59,7 @@ all that may be observed. The library checks this and turns anything else into a
 `reply` and, as asked, `observe`, `fingerprint` and a new handle (`keep`). Handles are integers the library chooses, unique while live; `release` drops them. A handle that is not held is ignored on release and is
 `not-found` in `from`. `maxItems` in `hello` bounds a window.
 
-**7. Fail an outside call, lose its answer, or make it late.** Wrap each port of the code that reaches the outside:
+**7. Fail an outside call, lose its answer, make it late, or stall it.** Wrap each port of the code that reaches the outside:
 
 ```python
 port = wrap(self.repo, "OrderRepository")
@@ -75,6 +75,11 @@ With the capability `lose` (declare it, and answer `hello` with `spectron-adapte
 With the capability `late` (declare it, and answer `hello` with `spectron-adapter/1.1`) the item may say `{"late": k}`: the k-th call is not made; the wrapper raises the same timeout (`ResponseLost`, or
 what `lost=` gives) before the call, and the command runs on. After the command the adapter makes the call it kept, and only then observes: `await run.land()`, before it reads the state back. A call that
 fails when it lands is swallowed (nothing landed). The calls and `injected` are those of `lose`. A fault row whose check declares a call `late` also needs this.
+
+With the capability `stall` (declare it, and answer `hello` with `spectron-adapter/1.1`) the item may say `{"stall": k, "hangMs": t}`: the k-th call never answers. The wrapper holds it (asyncio: `async` methods only; a
+synchronous port cannot be stalled, and the host answers `unsupported`) until the code's own deadline cancels it (`asyncio.wait_for` or a timeout that cancels the task: `stall: "cancelled"`), or the command returns
+with the call left waiting (`"abandoned"`: `await run.end_stall()` ends it), or `t` milliseconds pass (`"hung"`: the code has no deadline within the time it is given). The host answers `stall`, and `leaked: true` when
+a task of the command did not leave. The calls and `injected` are those of `fail`. A fault row whose check declares a call `stall` also needs this. `cancel-fixed-deadline` is the stand-in that gives each call 20 ms.
 
 **8. Errors.** A request that cannot be served is `{"id": n, "error": {"kind": ..., "message": ...}}`: `bad-request` (unreadable, out of range, out of order), `unsupported` (an op or a capability not declared), `not-found`
 (a name or a handle not held). A line that is not a request is answered with `id: null`. The adapter goes on after each.
@@ -130,6 +135,7 @@ prints one line per check:
 ok   fault                  {fail:k}: calls are the dry run's first k and injected the k-th; ...
 ok   lose                   {lose:k}: the k-th call is made and takes its effect, then the code sees it fail: ...
 ok   late                   {late:k}: the k-th call times out before it takes effect and is made after the command, before the world is observed: ...
+ok   stall                  {stall:k,hangMs:t}: the k-th call never answers until the code gives it up: ... (cancelled 3, abandoned 0, hung 0)
 n/a  undeclared             what the adapter does not declare is refused with `unsupported`: ... (every capability the kit probes is declared)
 FAIL observation-typing     every observation is typed: ...: null in row order/1.shipped_at ...
 ```

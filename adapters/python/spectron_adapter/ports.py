@@ -2,7 +2,7 @@
 
 A port is an object the code under test calls to reach the outside (a repository, a gateway, a queue).
 `wrap(port, "Name")` returns an object whose methods report `Name.method` to the command being run, can fail
-the k-th call before it reaches the port, can make the k-th call whole and then lose its answer, can time the k-th out before it takes effect and make it after the command, and can hold the command before it (asyncio: `async` methods only).
+the k-th call before it reaches the port, can make the k-th call whole and then lose its answer, can time the k-th out before it takes effect and make it after the command, can hold the k-th (it never answers: the code's own deadline gives it up, or the run is ended), and can hold the command before it (asyncio: `async` methods only).
 """
 from __future__ import annotations
 
@@ -29,6 +29,14 @@ class GaveUp(Exception):
     """The code gave the command up: the reply `aborted`."""
 
 
+class CallStalled(PortFailure):
+    """What a stalled call raises when the run ended it (the code did not wait for it), or when it was waited for the whole bound without being given up."""
+
+
+class CannotStall(BaseException):
+    """The k-th call was to be stalled, and it is a synchronous port: a call that does not yield cannot be held and given up."""
+
+
 class CannotHold(BaseException):
     """The command was to be held before a call that cannot be held (a synchronous port)."""
 
@@ -36,7 +44,7 @@ class CannotHold(BaseException):
 class Run:
     """What one command being run needs to know about its outside calls."""
 
-    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None, late=None):
+    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None, late=None, stall=None, hang=0.0):
         self.world = world  # callable: the committed world, as a normalized observation
         self.record = record
         self.observe_calls = observe_calls
@@ -44,6 +52,13 @@ class Run:
         self.park = park
         self.lose = lose
         self.late = late
+        self.stall = stall  # the k-th call never answers
+        self.hang = hang  # the longest it is held, in seconds
+        self.stalled = None  # the label of the call held
+        self.ended = None  # how it ended: "cancelled", "abandoned" or "hung"
+        self.leaked = False
+        self._stall_future = None
+        self._stall_task = None
         self.landing = None  # the late call, made by land() after the command
         self.count = 0
         self.calls = []
@@ -67,7 +82,7 @@ class Run:
                 if not pausable:
                     entry["pausable"] = False
             self.calls.append(entry)
-        if self.lose == k or self.late == k:
+        if self.lose == k or self.late == k or self.stall == k:
             self._stopped = True  # the calls reported are the first k
         if self.fail == k:
             self.injected = label
@@ -75,6 +90,8 @@ class Run:
             raise PortFailure("%s failed: injected" % label)
         if self.park == k and not pausable:
             raise CannotHold(label)
+        if self.stall == k and not pausable:
+            raise CannotStall(label)
         return k
 
     def before_sync(self, label):
@@ -106,6 +123,43 @@ class Run:
                 await r
         except Exception:
             pass
+
+    async def hold(self, label, k):
+        """The k-th call never answers. It waits for what ends it: the code's deadline cancelling it (`cancelled`), the run ending it (`abandoned`: the code stopped
+        waiting and left it), or the bound passing (`hung`: the code set no deadline within it)."""
+        if self.stall != k or self.injected is not None:
+            return
+        self.injected = label
+        self.stalled = label
+        self._stall_future = asyncio.get_running_loop().create_future()
+        self._stall_task = asyncio.current_task()
+        try:
+            await asyncio.wait_for(asyncio.shield(self._stall_future), self.hang)
+        except asyncio.CancelledError:
+            self.ended = "cancelled"
+            raise
+        except asyncio.TimeoutError:
+            self.ended = "hung"
+            raise CallStalled("%s never answered: injected, and the bound of %g s passed" % (label, self.hang))
+        except CallStalled:
+            self.ended = "abandoned"
+            raise
+
+    async def end_stall(self):
+        """After the command: a call still held is ended (the code stopped waiting for it and did not cancel it), and the task of it is waited for a moment."""
+        fut, task = self._stall_future, self._stall_task
+        if fut is None:
+            return
+        if not fut.done():
+            fut.set_exception(CallStalled("%s: the run ended while the call was held" % self.stalled))
+            fut.exception()  # told: nobody else waits for it
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            await asyncio.wait([task], timeout=min(max(self.hang, 0.05), 1.0))
+            if not task.done():
+                self.leaked = True
+                task.cancel()
+        if self.ended is None:
+            self.ended = "abandoned"
 
     async def before(self, label):
         k = self._enter(label, True)
@@ -153,6 +207,8 @@ class _Wrapped:
             async def call(*args, **kwargs):
                 run = _active.get()
                 k = await run.before(label) if run is not None else 0
+                if run is not None and run.stall == k:
+                    await run.hold(label, k)
                 if run is not None and run.defers(label, k, lambda: member(*args, **kwargs)):
                     raise self._timed_out(label)
                 result = await member(*args, **kwargs)

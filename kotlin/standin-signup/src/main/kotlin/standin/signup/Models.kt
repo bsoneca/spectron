@@ -53,6 +53,9 @@ interface ContactCheckRepository {
     fun delete(id: UUID): Int
 }
 
+/** What the code's own deadline raises when the send did not answer within [ms]. */
+class SendTimedOut(ms: Long) : RuntimeException("the send did not answer within $ms ms")
+
 interface VerificationPort {
     /**
      * Starts a verification (sends the code); returns its id. [reference] is the signup's id. With an [idempotencyKey] the provider sends

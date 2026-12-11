@@ -250,6 +250,83 @@ class Ports(unittest.IsolatedAsyncioTestCase):
             ports.deactivate(token)
 
 
+class Stalls(unittest.IsolatedAsyncioTestCase):
+    """`{stall:k}`: the k-th call never answers, until the code gives it up, or the run ends it, or the bound passes."""
+
+    async def stalled(self, port, body, hang=0.1, k=1):
+        run = ports.Run(lambda: {}, record=True, stall=k, hang=hang)
+        token = ports.activate(run)
+        try:
+            result = await body(ports.wrap(port, "Repo"))
+        finally:
+            ports.deactivate(token)
+        await run.end_stall()
+        return run, result
+
+    async def test_a_deadline_that_cancels_the_call_is_cancelled_and_the_port_is_untouched(self):
+        repo = Repo()
+
+        async def body(p):
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(p.find(1), 0.01)
+        run, _ = await self.stalled(repo, body)
+        self.assertEqual((run.ended, run.stalled, run.injected, run.leaked), ("cancelled", "Repo.find", "Repo.find", False))
+        self.assertEqual(repo.found, [])
+
+    async def test_no_deadline_is_hung_after_the_bound_and_no_task_is_left(self):
+        repo = Repo()
+
+        async def body(p):
+            with self.assertRaises(ports.CallStalled):
+                await p.find(1)
+        run, _ = await self.stalled(repo, body, hang=0.1)
+        self.assertEqual(run.ended, "hung")
+        self.assertEqual(repo.found, [])
+
+    async def test_a_wait_that_gives_up_without_cancelling_is_abandoned_and_the_call_raises_when_the_run_ends_it(self):
+        repo = Repo()
+        seen = []
+
+        async def body(p):
+            async def call():
+                try:
+                    await p.find(1)
+                except ports.CallStalled as e:
+                    seen.append(e)
+                    raise
+            task = asyncio.ensure_future(call())
+            done, _ = await asyncio.wait([task], timeout=0.01)  # the code stops waiting, and does not cancel
+            self.assertFalse(done)
+            return task
+        run, task = await self.stalled(repo, body, hang=1.0)
+        self.assertEqual((run.ended, run.leaked), ("abandoned", False))
+        self.assertEqual(len(seen), 1)
+        with self.assertRaises(ports.CallStalled):
+            await task
+        self.assertEqual(repo.found, [])
+
+    async def test_a_synchronous_port_cannot_be_stalled(self):
+        run = ports.Run(lambda: {}, record=True, stall=1, hang=0.1)
+        token = ports.activate(run)
+        try:
+            with self.assertRaises(ports.CannotStall):
+                ports.wrap(Repo(), "Repo").sync()
+        finally:
+            ports.deactivate(token)
+
+    async def test_only_the_kth_call_stalls(self):
+        repo = Repo()
+
+        async def body(p):
+            self.assertEqual(await p.find(1), 1)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(p.find(2), 0.01)
+        run, _ = await self.stalled(repo, body, k=2)
+        self.assertEqual(run.ended, "cancelled")
+        self.assertEqual(repo.found, [1])
+        self.assertEqual([c["label"] for c in run.calls], ["Repo.find", "Repo.find"])
+
+
 class Requests(unittest.IsolatedAsyncioTestCase):
     """The protocol loop's answers to single requests (no channel: `handle` takes a line and gives the reply)."""
 
@@ -370,6 +447,23 @@ class HeldRuns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r["injected"], "Port.call")
         self.assertEqual([c["label"] for c in r["calls"]], ["Port.call"])
         self.assertEqual(r["reply"]["kind"], "crashed")
+
+    def stall_item(self, points):
+        return {"op": "steps", "items": [{"from": self.h, "cmd": self.A, "now": 0, "points": points}]}
+
+    async def test_a_stall_item_needs_the_capability_and_hangMs(self):
+        await self.lose_session(["snapshot", "points", "fault", "late"])
+        self.assertEqual((await self.call(self.stall_item({"stall": 1, "hangMs": 10})))["error"]["kind"], "unsupported")
+        await self.lose_session(["snapshot", "points", "fault", "stall"])
+        for bad in ({"stall": 1}, {"stall": 0, "hangMs": 10}, {"stall": 1, "hangMs": 0}, {"stall": 1, "hangMs": "10"}):
+            self.assertEqual((await self.call(self.stall_item(bad)))["error"]["kind"], "bad-request", bad)
+
+    async def test_a_stall_item_with_no_deadline_says_hung_and_names_the_call(self):
+        await self.lose_session(["snapshot", "points", "fault", "stall"])
+        r = (await self.ok(self.stall_item({"stall": 1, "hangMs": 50})))["results"][0]
+        self.assertEqual((r["stall"], r["injected"], r["reply"]["kind"]), ("hung", "Port.call", "crashed"))
+        self.assertEqual([c["label"] for c in r["calls"]], ["Port.call"])
+        self.assertNotIn("leaked", r)
 
     async def test_a_lose_item_makes_the_call_and_names_it_injected(self):
         await self.lose_session(["snapshot", "points", "fault", "lose"])

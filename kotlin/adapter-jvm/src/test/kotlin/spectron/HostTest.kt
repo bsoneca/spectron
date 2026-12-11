@@ -176,6 +176,37 @@ class HostTest {
         assertEquals(false, r.has("injected"), r.toString())
     }
 
+    @Test fun aStallItemNeedsHangMsAndNamesHowTheCallEnded() {
+        val reset = """{"id":2,"op":"reset"}"""
+        val item = { points: String -> """{"id":3,"op":"steps","items":[{"from":"current","cmd":{"advance":1},"variant":"","now":0,"points":$points}]}""" }
+        for (bad in listOf("{\"stall\":1}", "{\"stall\":0,\"hangMs\":10}", "{\"stall\":1,\"hangMs\":0}", "{\"stall\":1,\"hangMs\":\"10\"}")) assertEquals("bad-request", kind(serve(*opened, reset, item(bad))[2]), bad)
+        assertTrue("{\"stall\":k,\"hangMs\":t}" in serve(*opened, reset, item("{\"nope\":1}"))[2]["error"]["message"].asText())
+        // a stall at a call the command never makes stalls nothing
+        val r = serve(*opened, reset, item("{\"stall\":3,\"hangMs\":50}"))[2]["results"][0]
+        assertEquals(false, r.has("injected"), r.toString())
+        assertEquals(false, r.has("stall"), r.toString())
+    }
+
+    @Test fun aStallItemOnTheAdapterThatCannotHoldASuspendCallIsUnsupported() {
+        val out = ByteArrayOutputStream()
+        val host = Host(mapOf("cancel-fixed-suspend" to emptyList()), { name, _ -> adapterByName(name) },
+            ByteArrayInputStream(("""{"id":1,"op":"open","adapter":"cancel-fixed-suspend"}""" + "\n" + """{"id":2,"op":"reset"}""" + "\n" +
+                """{"id":3,"op":"steps","items":[{"from":"current","cmd":{"advance":1},"variant":"","now":0,"points":{"stall":1,"hangMs":50}}]}""" + "\n").toByteArray()), out, stalls = ::stallsOf)
+        assertEquals(0, host.serve())
+        assertEquals("unsupported", kind(mapper.readTree(out.toString(Charsets.UTF_8).lines().filter { it.isNotBlank() }[2])))
+    }
+
+    @Test fun helloListsStallPerAdapter() {
+        val out = ByteArrayOutputStream()
+        val host = Host(mapOf("a" to emptyList(), "b" to emptyList()), { _, _ -> null }, ByteArrayInputStream("""{"id":1,"op":"hello","protocol":"spectron-adapter/1"}""".toByteArray() + "\n".toByteArray()), out, stalls = { it == "a" })
+        assertEquals(0, host.serve())
+        val r = mapper.readTree(out.toString(Charsets.UTF_8).lines().first { it.isNotBlank() })
+        assertTrue(r["adapters"]["a"]["capabilities"].map { it.asText() }.contains("stall"))
+        assertTrue(!r["adapters"]["b"]["capabilities"].map { it.asText() }.contains("stall"))
+        assertEquals("spectron-adapter/1.1", r["protocol"].asText())
+        assertTrue(stallsOf("signup-fixed4") && !stallsOf("cancel-fixed-suspend"))
+    }
+
     @Test fun aKeyThatIsNotA32BitIntegerIsABadRequest() {
         val send = """{"id":2,"op":"steps","items":[{"from":"current","cmd":{"create":{"machine":"order","key":4294967297,"input":{}}},"variant":"","now":0,"points":"none"}]}"""
         assertEquals("bad-request", kind(serve(*opened, send)[1]))

@@ -21,7 +21,10 @@ package spectron
 	//        gave up on it, and it lands anyway, before anything else happens). Judged on the world once it landed, and the only rule is retryable: a reply of
 	//        applied leaves the specification's world; otherwise the same command run again gives the specification's reply and world after ONE application.
 	//        A label is injected each way it declares.
-	faults?: [string]: {after: *"unchanged" | "retryable", lost?: "retryable", late?: "retryable"}
+	// stall (adapter capability `stall`): the call may also never answer (the outside does not reply). The code must give it up by a deadline of
+	//        its own within --hang-ms, and then leave what `after` says (a stalled call never reached the outside). A code that does not give up is a
+	//        difference (STALL). Stalls are tried only once every other fault conforms: each costs the code's deadline in real time.
+	faults?: [string]: {after: *"unchanged" | "retryable", lost?: "retryable", late?: "retryable", stall?: true}
 	// added: an event the outside world sends only in answer to an effect, to the instance that emitted it. An interleaved row also
 	// pairs a command A with such an event, delivered only at the points where the code has already made the effect; only A;B is serial then.
 	reactions?: [...{effect: #Name, event: #Name}]

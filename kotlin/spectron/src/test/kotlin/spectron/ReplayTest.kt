@@ -18,13 +18,14 @@ import kotlin.test.assertTrue
 // One end-to-end test per cheap row of the verdict table. The working directory is the repository root.
 class ReplayTest {
     private val bounds = ReplayBounds(depth = 99, prefix = 3, suffix = 2)
-    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList(), aborts: Set<String> = emptySet()) =
-        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, faultRules = faults, reactions = reactions, aborts = aborts)
+    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList(), aborts: Set<String> = emptySet(), hangMs: Long = 2000) =
+        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, scheduler = Scheduler(hangMs), faultRules = faults, reactions = reactions, aborts = aborts)
 
     private val v2 = "flows/signup/v2.json"
     private val startFails = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE))
     private val startLoses = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE, lost = true))
     private val startLate = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE, lost = true, late = true))
+    private val startStalls = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE, lost = true, late = true, stall = true))
     private val verifyAnswersSend = listOf(Reaction("send_code", "verify"))
 
     private fun text(r: Replay, mode: String, f: Failure?) = ReplayReport.text(r, mode, "spec", f)
@@ -216,6 +217,51 @@ class ReplayTest {
         assertTrue(r.stats.late > 0 && r.stats.lateTold.contains("VerificationPort.dispatchCode") && r.stats.lost > 0)
         val t = text(r, "fault", null)
         assertTrue("faults injected: ${r.stats.faults}; lost responses injected: ${r.stats.lost}; late effects injected: ${r.stats.late}; retries: ${r.stats.retries}\n" in t, t)
+    }
+
+    @Test fun aSendWithNoDeadlineOfItsOwnIsAStallAndEveryOtherFaultConforms() {
+        val fixed3 = { SignupAdapter("signup-fixed3", Rules.V2_FIXED3) }
+        assertNull(replay(fixed3(), v2, faults = startLate).faults()) // fail, lose and late conform
+        val r = replay(fixed3(), v2, faults = startStalls, hangMs = 200)
+        val f = assertIs<FaultFailure>(r.faults())
+        assertEquals("hung", f.stall)
+        val t = text(r, "fault", f)
+        assertTrue("(VerificationPort.dispatchCode) never answered (injected: the call stalled)" in t, t)
+        assertTrue("STALL: the code did not give up on the call within 200 ms (--hang-ms)" in t, t)
+        assertTrue("must hold (check.cue faults): stall (the code gives up on a call that never answers by a deadline of its own)" in t, t)
+        assertTrue("code reply" !in t && "Difference" !in t, t)
+    }
+
+    @Test fun aSendDeadlineThatKeepsTheClaimLeavesAPendingCheckWithNoCode() {
+        val r = replay(SignupAdapter("signup-keepclaim", Rules.V2_KEEPCLAIM), v2, faults = startStalls, hangMs = 500)
+        val f = assertIs<FaultFailure>(r.faults())
+        assertEquals("cancelled", f.stall)
+        val t = text(r, "fault", f)
+        assertTrue("never answered (injected: the call stalled), and the code gave up on it by its own deadline: it cancelled the call" in t, t)
+        assertTrue("must hold after (check.cue faults): stall, then retryable" in t, t)
+        assertTrue("retry reply: refused (the request already has a check)" in t, t)
+        assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 0" in t, t)
+    }
+
+    @Test fun aSendDeadlineThatTakesTheClaimBackConformsAndTheStallsAreCountedApart() {
+        val r = replay(SignupAdapter("signup-fixed4", Rules.V2_FIXED4), v2, faults = startStalls, hangMs = 500)
+        assertNull(r.faults())
+        assertTrue(r.stats.stalls > 0 && r.stats.stallPass)
+        val t = text(r, "fault", null)
+        assertTrue("; stalls injected: ${r.stats.stalls}; retries: ${r.stats.retries}\n" in t, t)
+        // the stall pass does not count the states again: the pass before it counts what a run without stalls counts
+        val without = replay(SignupAdapter("signup-fixed4", Rules.V2_FIXED4), v2, faults = startLate)
+        assertNull(without.faults())
+        assertEquals(without.stats.states, r.stats.states)
+    }
+
+    @Test fun aCodeThatDiffersBeforeTheStallPassIsReportedAsItWasWithoutStalls() {
+        val a = replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, faults = startStalls)
+        val b = replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, faults = startLate)
+        val fa = assertIs<FaultFailure>(a.faults())
+        val fb = assertIs<FaultFailure>(b.faults())
+        assertEquals(text(a, "fault", fa), text(b, "fault", fb))
+        assertEquals(0, a.stats.stalls)
     }
 
     @Test fun theV1CodeThatSendsBeforeItSavesIsSafeWhenTheSendFailsAndNotWhenItsAnswerIsLost() {

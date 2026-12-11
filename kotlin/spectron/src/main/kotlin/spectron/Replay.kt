@@ -32,9 +32,10 @@ enum class PairKind { NO_SERIAL_ORDER, REPLIES_ONLY, HANG, SUFFIX, STAYS }
 /**
  * What an outside call that may fail must leave behind: nothing (`unchanged`), or a state the same command can be run again from (`retryable`).
  * With `lost` the call may also be made, take its effect and have its answer lost; with `late` it may also time out before it takes effect and take it
- * after the command; the only rule for either is retryable.
+ * after the command; the only rule for either is retryable. With `stall` it may also never answer, until the code gives it up by its own deadline, and is then judged
+ * by `after` as a failure before the call is.
  */
-data class FaultRule(val after: After, val lost: Boolean = false, val late: Boolean = false) { enum class After { UNCHANGED, RETRYABLE } }
+data class FaultRule(val after: After, val lost: Boolean = false, val late: Boolean = false, val stall: Boolean = false) { enum class After { UNCHANGED, RETRYABLE } }
 
 /** An event the outside world sends only in answer to an effect, to the instance that emitted it. */
 data class Reaction(val effect: String, val event: String)
@@ -59,6 +60,9 @@ data class FaultFailure(
     val lost: Boolean = false,
     /** The k-th call timed out before it took effect and took it after the command (the third kind of fault): `rule` is then retryable. */
     val late: Boolean = false,
+    /** The k-th call never answered: how it ended ("cancelled", "abandoned" or "hung": the code gave it up by no deadline within [bound] ms); `rule` is then the label's own. */
+    val stall: String? = null,
+    val bound: Long = 0,
 ) : Failure
 
 class Stats {
@@ -74,6 +78,8 @@ class Stats {
     val lostTold = HashSet<String>() // fault mode: labels with a lost answer that left a world other than the failure before the call left
     var late = 0L            // fault mode: outside calls that timed out and took effect after the command
     val lateTold = HashSet<String>() // fault mode: labels with a late effect that left a world other than the failure before the call left
+    var stalls = 0L          // fault mode: outside calls held unanswered until the code gave them up
+    var stallPass = false    // fault mode: the second pass (the stalls) ran
     var retries = 0L         // fault mode: commands run again after a failure
     var reactionPairs = 0L   // (A, B) pairs where B answers an effect of A
     var reactionRuns = 0L    // reaction pairs x points (only those where A's effect was already made)
@@ -102,6 +108,12 @@ class Replay(
 
     /** Fault mode: some label is declared lost. */
     val losesDeclared: Boolean get() = faultRules.values.any { it.lost }
+
+    /** Fault mode: some label is declared stalled. */
+    val stallsDeclared: Boolean get() = faultRules.values.any { it.stall }
+
+    /** Whether the search counts its states and commands (the stall pass walks the same states again and does not). */
+    private var counting = true
 
     /** Fault mode: some label is declared late. */
     val latesDeclared: Boolean get() = faultRules.values.any { it.late }
@@ -139,7 +151,7 @@ class Replay(
         fun mark(key: Pair<Long, Long>, remaining: Int): Boolean {
             val prev = seen[key]
             if (prev != null && prev >= remaining) return false
-            if (prev == null) { if (suffix) stats.suffixStates++ else stats.states++ }
+            if (prev == null && counting) { if (suffix) stats.suffixStates++ else stats.states++ }
             seen[key] = remaining
             return true
         }
@@ -156,7 +168,7 @@ class Replay(
                 adapter.restore(e.snap)
                 val step = Act(cmd, variant)
                 val reply = adapter.apply(cmd, e.world.now.toInt(), variant, Points.NONE)
-                stats.commands++
+                if (counting) stats.commands++
                 val out = kernel.commit(e.world, cmd)
                 val expected = if (out.applied) out.world.project(exclude) else before
                 if (!matches(reply, out) || expected != adapter.observe().project(exclude)) return SeqFailure(pathOf(e.idx) + step)
@@ -227,6 +239,15 @@ class Replay(
                 val one = quiet.size == 1
                 throw ReplayError("late effects are declared for ${quiet.joinToString(", ") { "\"$it\"" }} (check.cue faults late), and no late call of ${if (one) "that label" else "those labels"} left a world other than the one the same call failing before it reached the outside left: the late effect is not seen (it has none the adapter observes, the outside refuses it once the code gave up, or the adapter does not make the call after the command), so the row proves nothing about a late effect")
             }
+            // the stalls come last, once every other fault conforms: each costs the code's deadline in real time, and a report that differs above stays what it was
+            if (stallsDeclared) {
+                stats.stallPass = true
+                counting = false
+                try {
+                    adapter.reset()
+                    return bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.prefix, emptyList(), HashMap(), false) { w, s, path -> stallsAt(w, s, path) }
+                } finally { counting = true }
+            }
         }
         return failure
     }
@@ -253,24 +274,64 @@ class Replay(
                 stats.injected.merge(label, 1L, Long::plus)
                 val observed = adapter.observe().project(exclude)
                 val failObserved = observed
-                when (rule.after) {
-                    FaultRule.After.UNCHANGED -> {
-                        val want = if (reply is Reply.Applied) specAfter else before
-                        // a reply of applied is the code's claim that the command took effect: the specification must apply it too
-                        if (observed != want || (reply is Reply.Applied && !out.applied)) return FaultFailure(prefix, act, k, label, rule, reply, null, want, observed, afterReply = reply is Reply.Applied && !out.applied)
-                    }
-                    FaultRule.After.RETRYABLE -> {
-                        // a caller told "applied" never retries: that reply must already leave the specification's world
-                        if (reply is Reply.Applied && (!out.applied || observed != specAfter)) return FaultFailure(prefix, act, k, label, rule, reply, null, specAfter, observed, afterReply = true)
-                        stats.retries++
-                        val retry = adapter.apply(cmd, now, variant, Points.NONE)
-                        stats.commands++
-                        val seen = adapter.observe().project(exclude)
-                        if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen)
-                    }
-                }
+                afterFailure(prefix, act, now, k, label, rule, reply, observed, out, specAfter, before, null)?.let { return it }
                 if (rule.lost) unreturned(false, snap, prefix, act, now, k, label, failObserved, out, specAfter)?.let { return it }
                 if (rule.late) unreturned(true, snap, prefix, act, now, k, label, failObserved, out, specAfter)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * What must hold after the k-th call failed before it reached the outside, or never answered and was given up (`stall` says how): the label's own rule,
+     * `unchanged` or `retryable` (the same command run again). Null when it holds.
+     */
+    private fun afterFailure(prefix: List<Act>, act: Act, now: Int, k: Int, label: String, rule: FaultRule, reply: Reply, observed: Projection, out: Outcome, specAfter: Projection, before: Projection, stall: String?): FaultFailure? {
+        when (rule.after) {
+            FaultRule.After.UNCHANGED -> {
+                val want = if (reply is Reply.Applied) specAfter else before
+                // a reply of applied is the code's claim that the command took effect: the specification must apply it too
+                if (observed != want || (reply is Reply.Applied && !out.applied)) return FaultFailure(prefix, act, k, label, rule, reply, null, want, observed, afterReply = reply is Reply.Applied && !out.applied, stall = stall, bound = scheduler.waitMs)
+            }
+            FaultRule.After.RETRYABLE -> {
+                // a caller told "applied" never retries: that reply must already leave the specification's world
+                if (reply is Reply.Applied && (!out.applied || observed != specAfter)) return FaultFailure(prefix, act, k, label, rule, reply, null, specAfter, observed, afterReply = true, stall = stall, bound = scheduler.waitMs)
+                stats.retries++
+                val retry = adapter.apply(act.cmd, now, act.variant, Points.NONE)
+                stats.commands++
+                val seen = adapter.observe().project(exclude)
+                if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen, stall = stall, bound = scheduler.waitMs)
+            }
+        }
+        return null
+    }
+
+    /** Stall pass: every command at every state, with each declared label's call held unanswered until the code gives it up by its own deadline. */
+    private fun stallsAt(world: World, snap: Any, prefix: List<Act>): Failure? {
+        val now = world.now.toInt()
+        val before = world.project(exclude)
+        for (cmd in kernel.enabledCommands(world)) for (variant in adapter.variants(cmd)) {
+            val act = Act(cmd, variant)
+            val labels = ArrayList<String>()
+            adapter.restore(snap)
+            adapter.apply(cmd, now, variant) { labels += it }
+            val out = kernel.commit(world, cmd)
+            val specAfter = if (out.applied) out.world.project(exclude) else before
+            for ((i, label) in labels.withIndex()) {
+                val rule = faultRules[label]?.takeIf { it.stall } ?: continue
+                val k = i + 1
+                adapter.restore(snap)
+                val p = StallAt(k, scheduler.waitMs)
+                val reply = try { adapter.apply(cmd, now, variant, p) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
+                p.end()
+                if (p.refused) throw ReplayError("${p.stalled}: a suspend call cannot be stalled by this adapter (it cannot see a coroutine's cancellation)")
+                if (p.stalled == null) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+                if (p.leaked) throw ReplayError("the code kept running after its stalled call was ended (${cmd.describe()}, call $k $label): it wrote, or could write, after the run was given up, so nothing more is run on it")
+                stats.stalls++
+                val ending = (p.ended ?: StallAt.Ended.HUNG).name.lowercase()
+                if (ending == "hung") return FaultFailure(prefix, act, k, label, rule, reply, null, before, before, stall = "hung", bound = scheduler.waitMs)
+                val observed = adapter.observe().project(exclude)
+                afterFailure(prefix, act, now, k, label, rule, reply, observed, out, specAfter, before, ending)?.let { return it }
             }
         }
         return null

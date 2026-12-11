@@ -95,6 +95,15 @@ class EdgeCasesTest {
         assertTrue("lost responses are declared for \"OrderRepository.findById\" (check.cue faults lost)" in message && "proves nothing about a lost response" in message, message)
     }
 
+    @Test fun aStallRuleThatIsNotTrueIsRefusedWhenTheCheckIsRead() {
+        val json = { v: String -> """{"flow":"f","spec":"s","replay":{"depth":1},"faults":{"P.m":{"after":"retryable","stall":$v}},"expect":{}}""" }
+        for ((raw, shown) in listOf("false" to "false", "\"retryable\"" to "retryable")) {
+            val message = assertFailsWith<ReplayError> { FlowCheck.parse(json(raw)) }.message!!
+            assertTrue("faults.P.m.stall: $shown is not true (a stalled call never reached the outside" in message, message)
+        }
+        assertEquals(true, FlowCheck.parse(json("true")).faults.getValue("P.m").stall)
+    }
+
     @Test fun aLateEffectOfACallWithNoObservedEffectProvesNothingAboutALateEffect() {
         val r = cancelReplay(CancelAdapter("cancel-fixed", true), faults = mapOf("OrderRepository.findById" to FaultRule(FaultRule.After.UNCHANGED, late = true)))
         val message = assertFailsWith<ReplayError> { r.faults() }.message!!

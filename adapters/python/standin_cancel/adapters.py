@@ -35,10 +35,11 @@ def arrow(event):
 
 
 class CancelAdapter(Adapter):
-    def __init__(self, guard_transient, env_writer=ATOMIC, suspend=False):
+    def __init__(self, guard_transient, env_writer=ATOMIC, suspend=False, deadline=None):
         self.guard_transient = guard_transient
         self.env_writer = env_writer
         self.suspend = suspend
+        self.deadline = deadline  # seconds the code gives each call of its port, else none
         self.reset()
 
     def reset(self):
@@ -96,7 +97,7 @@ class CancelAdapter(Adapter):
             port = wrap(svc.HoppingOrderRepository(self.repo), "SuspendOrderRepository")
         else:
             port = wrap(self.repo, "OrderRepository")
-        outcome = await svc.CancelOrderUseCase(port, svc.CancelRecorder(port, self.guard_transient)).handle(body["key"], cancel)
+        outcome = await svc.CancelOrderUseCase(port, svc.CancelRecorder(port, self.guard_transient, self.deadline), self.deadline).handle(body["key"], cancel)
         if outcome == svc.NOTHING_TO_WRITE:
             raise Refused("nothing to write")
         if outcome == svc.LOST_RACE:
@@ -118,10 +119,14 @@ class CancelAdapter(Adapter):
         return ";".join(out)
 
 
-CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "pause", "fingerprint", "batch", "variants", "changes"]
+CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "stall", "pause", "fingerprint", "batch", "variants", "changes"]
 
 
-def _cancel(guard_transient, env_writer=ATOMIC, suspend=False):
+# The deadline of the stand-in that has one: short, so a stalled call costs a replay little.
+DEADLINE = 0.02
+
+
+def _cancel(guard_transient, env_writer=ATOMIC, suspend=False, deadline=None):
     flags = ["guardTransient"] + ([] if env_writer == ATOMIC else ["conditionalWrite"])
 
     def make(flip):
@@ -129,7 +134,7 @@ def _cancel(guard_transient, env_writer=ATOMIC, suspend=False):
         writer = env_writer
         if flip == "conditionalWrite":
             writer = READ_THEN_WRITE if env_writer == CONDITIONAL else CONDITIONAL
-        return CancelAdapter(guard, writer, suspend)
+        return CancelAdapter(guard, writer, suspend, deadline)
     return flags, make
 
 
@@ -140,5 +145,6 @@ def served():
         "cancel-fixed-env-rw": _cancel(True, READ_THEN_WRITE),   # the other writers read, then write what the row holds
         "cancel-fixed-env-cas": _cancel(True, CONDITIONAL),      # the other writers write only if the row is as they read it
         "cancel-fixed-suspend": _cancel(True, suspend=True),     # the same cancel behind a port that really suspends
+        "cancel-fixed-deadline": _cancel(True, suspend=True, deadline=DEADLINE),  # ... and a deadline of its own on each call, given up by cancelling it
     }
     return [Served(name, make, CAPABILITIES, flags) for name, (flags, make) in sorted(builds.items())]

@@ -18,6 +18,8 @@ export type FlowCheck = {
   lost: Set<string>;
   /** outside call labels that may also time out before they take effect, and take it after the command (check.cue faults: late). */
   late: Set<string>;
+  /** outside call labels that may also never answer, until the code gives them up by its own deadline (check.cue faults: stall). */
+  stall: Set<string>;
   reactions: { effect: string; event: string }[];
   /** env events whose writer may give up on a lost race. */
   aborts: Set<string>;
@@ -52,6 +54,7 @@ export function parseCheck(text: string, source: string): FlowCheck {
   const faults = new Map<string, FaultAfter>();
   const lost = new Set<string>();
   const late = new Set<string>();
+  const stall = new Set<string>();
   for (const [label, v] of Object.entries<Json>(n.faults ?? {})) {
     const after = v?.after ?? "unchanged";
     if (after !== "unchanged" && after !== "retryable") fail(`faults.${label}.after: ${after} is neither unchanged nor retryable`);
@@ -60,6 +63,11 @@ export function parseCheck(text: string, source: string): FlowCheck {
     if (l === "retryable") lost.add(label);
     else if (l !== undefined) {
       fail(`faults.${label}.lost: ${l} is not retryable (the call took effect, so the world is never the one before the command: retryable is the only rule for a lost answer)`);
+    }
+    const st = v?.stall;
+    if (st === true) stall.add(label);
+    else if (st !== undefined) {
+      fail(`faults.${label}.stall: ${st} is not true (a stalled call never reached the outside: it is judged by the label's after, once the code gave it up)`);
     }
     const t = v?.late;
     if (t === "retryable") late.add(label);
@@ -77,6 +85,7 @@ export function parseCheck(text: string, source: string): FlowCheck {
     faults,
     lost,
     late,
+    stall,
     reactions,
     aborts: new Set<string>((n.aborts ?? []).map(String)),
     unpausable: new Set<string>((n.unpausable ?? []).map(String)),

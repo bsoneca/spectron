@@ -26,6 +26,9 @@ export type FaultFailure = {
   lost?: boolean;
   /** The call timed out before it took effect and took it after the command (the third kind of fault): `after` is then retryable. */
   late?: boolean;
+  /** The call never answered: how it ended (`hung`: the code gave it up by no deadline within `bound` ms). `after` is then the label's own. */
+  stall?: "cancelled" | "abandoned" | "hung";
+  bound?: number;
 };
 /** NO_SERIAL_ORDER: the observed world is no serial order's; REPLIES_ONLY: it is, but a reply is not; HANG: a command made no progress; SUFFIX: the pair conforms, a sequential continuation does not; STAYS: a row sat in a `stays` state while A was parked and A's write then took it out. */
 export type PairKind = "NO_SERIAL_ORDER" | "REPLIES_ONLY" | "HANG" | "SUFFIX" | "STAYS";
@@ -64,6 +67,10 @@ export class Stats {
   late = 0;
   /** Labels with a late effect that left a world other than the one the same call failing before it reached the outside left. */
   lateTold = new Set<string>();
+  /** Calls held unanswered until the code gave them up. */
+  stalls = 0;
+  /** The second pass (the stalls) ran. */
+  stallPass = false;
   retries = 0;
   /** Injections by label. */
   injected = new Map<string, number>();
@@ -318,7 +325,7 @@ export class Replay {
     readonly exclude: Map<string, Set<string>>,
     readonly bounds: ReplayBounds,
     protected readonly faultRules: Map<string, FaultAfter> = new Map(),
-    protected readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null; /** the labels whose answer may also be lost after the call took effect */ lost?: Set<string>; /** the labels whose call may also time out and take effect after the command */ late?: Set<string> } = { batch: true, variants: true, fingerprint: true },
+    protected readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null; /** the labels whose answer may also be lost after the call took effect */ lost?: Set<string>; /** the labels whose call may also time out and take effect after the command */ late?: Set<string>; /** the labels whose call may also never answer */ stall?: Set<string> } = { batch: true, variants: true, fingerprint: true },
   ) {
     this.kernel = new Kernel(program);
     // the items a request carries: what the adapter says it takes, and one when it does not batch
@@ -382,7 +389,7 @@ export class Replay {
     const mark = (key: string, remaining: number): boolean => {
       const prev = seen.get(key);
       if (prev !== undefined && prev >= remaining) return false;
-      if (prev === undefined) { if (suffix) this.stats.suffixStates++; else this.stats.states++; }
+      if (prev === undefined && this.counting) { if (suffix) this.stats.suffixStates++; else this.stats.states++; }
       seen.set(key, remaining);
       return true;
     };
@@ -414,7 +421,7 @@ export class Replay {
       for (let i = 0; i < win.planned.length; i++) {
         const { entry: e, act } = win.planned[i];
         const r = res[i];
-        this.stats.commands++;
+        if (this.counting) this.stats.commands++;
         const out = this.kernel.commit(e.world, act.cmd);
         const expected = out.applied ? out.world : e.world;
         if (!matches(r.reply, out) || !worldMatches(this.program, expected, r.observe!, this.exclude, step)) {
@@ -499,6 +506,15 @@ export class Replay {
   /** Whether a lost answer is declared for some label. */
   get losesDeclared(): boolean { return this.lost.size > 0; }
 
+  /** The labels declared stalled (check.cue faults: stall). */
+  protected get stall(): Set<string> { return this.caps.stall ?? new Set(); }
+
+  /** Whether a stall is declared for some label. */
+  get stallsDeclared(): boolean { return this.stall.size > 0; }
+
+  /** Whether the search counts its states and commands (the stall pass walks the same states again and does not). */
+  protected counting = true;
+
   /** The labels declared late (check.cue faults: late). */
   protected get late(): Set<string> { return this.caps.late ?? new Set(); }
 
@@ -529,6 +545,15 @@ export class Replay {
       if (quiet.length > 0) {
         const one = quiet.length === 1;
         throw new ReplayError(`late effects are declared for ${quiet.map((l) => JSON.stringify(l)).join(", ")} (check.cue faults late), and no late call of ${one ? "that label" : "those labels"} left a world other than the one the same call failing before it reached the outside left: the late effect is not seen (it has none the adapter observes, the outside refuses it once the code gave up, or the adapter does not make the call after the command), so the row proves nothing about a late effect`);
+      }
+      // the stalls come last, once every other fault conforms: each costs the code's deadline in real time, and a report that differs above stays what it was
+      if (this.stallsDeclared) {
+        this.stats.stallPass = true;
+        this.counting = false;
+        try {
+          const again = await this.start(step);
+          return await this.bfs(this.kernel.initialWorld(), again.snap, again.fp, this.bounds.prefix, new Map(), (w, s, path) => this.stallsAt(w, s, path), step);
+        } finally { this.counting = true; }
       }
     }
     return failure;
@@ -581,27 +606,72 @@ export class Replay {
         this.stats.injected.set(p.label, (this.stats.injected.get(p.label) ?? 0) + 1);
         const observed = projectObserved(r.observe!, this.exclude, `${step}, failing call ${p.k}`);
         const failObserved = observed;
-        if (p.after === "unchanged") {
-          const want = r.reply.kind === "applied" ? specAfter : before;
-          // a reply of applied is the code's claim that the command took effect: the specification must apply it too
-          if (!observed.same(want) || (r.reply.kind === "applied" && !out.applied)) {
-            return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: want, observed, afterReply: r.reply.kind === "applied" && !out.applied };
-          }
-        } else {
-          // a caller told "applied" never retries: that reply must already leave the specification's world
-          if (r.reply.kind === "applied" && (!out.applied || !observed.same(specAfter))) {
-            return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true };
-          }
-          this.stats.retries++;
-          const rr = res[p.at + 1];
-          this.stats.commands++;
-          const seen = projectObserved(rr.observe!, this.exclude, `${step}, retry after failing call ${p.k}`);
-          if (!matches(rr.reply, out) || !seen.same(specAfter)) {
-            return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false };
-          }
-        }
+        const f = await this.afterFailure(prefix, act, p, r, observed, out, specAfter, before, async () => res[p.at + 1], step, `failing call ${p.k}`, undefined);
+        if (f !== null) return f;
         if (p.lost) { const f = this.judgeUnreturned("lost", res, p.loseAt, p, act, dry[a].calls!, prefix, out, specAfter, failObserved, step); if (f !== null) return f; }
         if (p.late) { const f = this.judgeUnreturned("late", res, p.lateAt, p, act, dry[a].calls!, prefix, out, specAfter, failObserved, step); if (f !== null) return f; }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * What must hold after the k-th call failed before it reached the outside, or never answered and was given up (`stall` says how): the label's own rule,
+   * `unchanged` or `retryable` (the same command run again, which `retry` fetches). Null when it holds.
+   */
+  private async afterFailure(
+    prefix: Act[], act: Act, p: { k: number; label: string; after: FaultAfter }, r: StepResult, observed: Projection, out: Outcome, specAfter: Projection, before: Projection,
+    retry: () => Promise<StepResult>, step: string, what: string, stall: "cancelled" | "abandoned" | undefined,
+  ): Promise<FaultFailure | null> {
+    const extra = stall === undefined ? {} : { stall, bound: this.client.hangMs };
+    if (p.after === "unchanged") {
+      const want = r.reply.kind === "applied" ? specAfter : before;
+      // a reply of applied is the code's claim that the command took effect: the specification must apply it too
+      if (!observed.same(want) || (r.reply.kind === "applied" && !out.applied)) {
+        return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: want, observed, afterReply: r.reply.kind === "applied" && !out.applied, ...extra };
+      }
+    } else {
+      // a caller told "applied" never retries: that reply must already leave the specification's world
+      if (r.reply.kind === "applied" && (!out.applied || !observed.same(specAfter))) {
+        return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true, ...extra };
+      }
+      this.stats.retries++;
+      const rr = await retry();
+      this.stats.commands++;
+      const seen = projectObserved(rr.observe!, this.exclude, `${step}, retry after ${what}`);
+      if (!matches(rr.reply, out) || !seen.same(specAfter)) {
+        return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false, ...extra };
+      }
+    }
+    return null;
+  }
+
+  /** Stall pass: every command at every state, with each declared label's call held unanswered until the code gives it up by its own deadline. */
+  private async stallsAt(world: World, snap: Handle, prefix: Act[]): Promise<Failure | null> {
+    const step = "fault injection, stalls";
+    const now = world.now;
+    const before = project(world, this.exclude);
+    const acts = await this.acts(world, step);
+    const dry = await this.run(acts.map(({ act, wire }) => this.item(snap, wire, act.variant, now, "record", false, false)), `${step}, dry runs`);
+    for (let a = 0; a < acts.length; a++) {
+      const { act, wire } = acts[a];
+      const out = this.kernel.commit(world, act.cmd);
+      const specAfter = out.applied ? project(out.world, this.exclude) : before;
+      for (const [i, label] of dry[a].calls!.entries()) {
+        const after = this.faultRules.get(label);
+        if (after === undefined || !this.stall.has(label)) continue;
+        const p = { k: i + 1, label, after };
+        // a stall item goes alone in its request, and its retry in the next
+        const [r] = await this.run([this.item(snap, wire, act.variant, now, { stall: i + 1 }, true, false)], `${step}, stalled call ${p.k}`);
+        this.checkInjected(r, act, p, dry[a].calls!, step, `stalled calls`, "stalled");
+        if (r.leaked === true) throw new ReplayError(`the code kept running after its stalled call was ended (${describeCmd(act.cmd)}, call ${p.k} ${label}): it wrote, or could write, after the run was given up, so nothing more is run on it`);
+        this.stats.stalls++;
+        if (r.stall === "hung") {
+          return { k: "fault", prefix, act, call: p.k, label, after, reply: r.reply, retry: null, expected: before, observed: before, afterReply: false, stall: "hung", bound: this.client.hangMs };
+        }
+        const observed = projectObserved(r.observe!, this.exclude, `${step}, stalled call ${p.k}`);
+        const f = await this.afterFailure(prefix, act, p, r, observed, out, specAfter, before, async () => (await this.run([this.item("current", wire, act.variant, now, "none", true, false)], `${step}, retry`))[0], step, `stalled call ${p.k}`, r.stall as "cancelled" | "abandoned");
+        if (f !== null) return f;
       }
     }
     return null;
@@ -636,7 +706,7 @@ export class Replay {
   }
 
   /** What an item with a call made to fail (or its answer lost) must report: the call that was, and the first k calls the dry run's. */
-  private checkInjected(r: StepResult, act: Act, p: { k: number; label: string }, dryCalls: string[], step: string, items: string, how: "failed" | "lost" | "late") {
+  private checkInjected(r: StepResult, act: Act, p: { k: number; label: string }, dryCalls: string[], step: string, items: string, how: "failed" | "lost" | "late" | "stalled") {
     if (r.injected === undefined) {
       throw new ReplayError(`the command ${describeCmd(act.cmd)} made fewer outside calls than in its dry run (it did not reach its call ${p.k}): the code is nondeterministic, so the replay cannot say anything`);
     }
@@ -644,9 +714,10 @@ export class Replay {
     // the calls the code made while its call k failed are its own: the first k are the dry run's, and the k-th is the one that failed
     const made = r.calls!;
     if (made.length < p.k || made.slice(0, p.k).some((l, i) => l !== dryCalls[i])) {
-      const with_ = how === "failed" ? `its call ${p.k} failed` : how === "late" ? `its call ${p.k} timed out before it took effect` : `the answer of its call ${p.k} lost`;
+      const with_ = how === "failed" ? `its call ${p.k} failed` : how === "late" ? `its call ${p.k} timed out before it took effect` : how === "stalled" ? `its call ${p.k} stalled` : `the answer of its call ${p.k} lost`;
       const tail = how === "failed" ? "the failed call included (the call fails inside the code's port, and the command runs on from there)"
         : how === "late" ? "the late call included (the call times out inside the code's port, the command runs on, and the call is made after the command)"
+        : how === "stalled" ? "the stalled call included (the call is held inside the code's port until the code gives it up)"
         : "the lost call included (the call is made whole inside the code's port, its answer is lost, and the command runs on from there)";
       throw new AdapterError(`${step}, ${items}: the adapter reports for the command ${describeCmd(act.cmd)} with ${with_} the outside calls [${made.join(", ")}], and its dry run made [${dryCalls.join(", ")}]: the first ${p.k} must be the same, ${tail}`);
     }
@@ -786,7 +857,7 @@ export async function replayText(r: Replay, mode: "seq" | "fault", specPath: str
     `, replay depth ${mode === "seq" ? rb.depth : `${rb.prefix} prefix`}`);
   if (r.exclude.size > 0) out.push(`not compared: ${[...r.exclude].map(([m, f]) => `${m}.${[...f].join(",")}`).join("; ")}`);
   const s = r.stats;
-  out.push(mode === "seq" ? `product states visited: ${s.states}; commands replayed: ${s.commands}` : `product states visited: ${s.states}; commands replayed: ${s.commands}; faults injected: ${s.faults}; ${r.losesDeclared ? `lost responses injected: ${s.lost}; ` : ""}${r.latesDeclared ? `late effects injected: ${s.late}; ` : ""}retries: ${s.retries}`);
+  out.push(mode === "seq" ? `product states visited: ${s.states}; commands replayed: ${s.commands}` : `product states visited: ${s.states}; commands replayed: ${s.commands}; faults injected: ${s.faults}; ${r.losesDeclared ? `lost responses injected: ${s.lost}; ` : ""}${r.latesDeclared ? `late effects injected: ${s.late}; ` : ""}${s.stallPass ? `stalls injected: ${s.stalls}; ` : ""}retries: ${s.retries}`);
   out.push("");
   if (failure === null) out.push("Verdict: CONFORMS (no difference within the bounds)");
   else if (failure.k === "seq") await sequentialText(out, r, failure);
@@ -821,9 +892,15 @@ async function faultText(out: string[], r: Replay, f: FaultFailure) {
   out.push(`world after the prefix: ${worldLine(r.program, pre.world)}`);
   out.push("");
   out.push(`command: ${describeCmd(f.act.cmd)}${variantText(f.act)}`);
-  out.push(`its ${ordinal(f.call)} outside call (${f.label}) ${f.late === true ? "timed out before it took effect, and took effect after the command (injected)" : f.lost === true ? "took effect, and its answer was lost (injected)" : "failed before it reached the outside (injected)"}`);
+  if (f.stall === "hung") {
+    out.push(`its ${ordinal(f.call)} outside call (${f.label}) never answered (injected: the call stalled)`);
+    out.push(`STALL: the code did not give up on the call within ${f.bound} ms (--hang-ms): it sets no deadline on it, or one longer than that, so a caller waits for as long as the outside does not answer`);
+    out.push("must hold (check.cue faults): stall (the code gives up on a call that never answers by a deadline of its own)");
+    return;
+  }
+  out.push(`its ${ordinal(f.call)} outside call (${f.label}) ${f.stall !== undefined ? `never answered (injected: the call stalled), and the code gave up on it by its own deadline: ${f.stall === "cancelled" ? "it cancelled the call" : "it left the call waiting, and the outside ended it after the command"}` : f.late === true ? "timed out before it took effect, and took effect after the command (injected)" : f.lost === true ? "took effect, and its answer was lost (injected)" : "failed before it reached the outside (injected)"}`);
   out.push(`code reply: ${showReply(f.reply)}`);
-  out.push("must hold after (check.cue faults): " + (f.late === true
+  out.push("must hold after (check.cue faults): " + (f.stall !== undefined ? "stall, then " : "") + (f.late === true
     ? "late: retryable (the call took effect after the code gave up on it; the same command, run again, gives the specification's reply and world after one application: its effect is not made twice)"
     : f.lost === true
     ? "lost: retryable (the call took effect; the same command, run again, gives the specification's reply and world after one application: its effect is not made twice)"
