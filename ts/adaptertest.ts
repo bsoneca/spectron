@@ -7,7 +7,7 @@
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
-import { AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, hangTooLong, splitCommand } from "./adapter.ts";
+import { AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ENV_PARENT, hangTooLong, splitCommand } from "./adapter.ts";
 import { applyChanges, canonText, digestOf } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
@@ -760,7 +760,8 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const dir = Deno.makeTempDirSync({ prefix: "spectron-kit-" });
     try {
       const quoted = splitCommand(opt.adapterCmd).map((a) => `'${a.replaceAll("'", `'\\''`)}'`).join(" ");
-      const script = `${quoted} & echo $! > '${dir}/pid'; wait`;
+      // sh stands in for the tool, so it names itself as the adapter's parent (the tool does the same with its own pid); else the adapter would watch this kit's pid, which stays alive
+      const script = `${ENV_PARENT}=$$; export ${ENV_PARENT}; ${quoted} & echo $! > '${dir}/pid'; wait`;
       if (opt.channel === "stdio") throw new Na("on stdio the adapter ends with its input: the check is for the pipes channel");
       const w = keepWire(await Wire.start("sh", opt.channel, timeoutMs, () => ["sh", "-c", script]));
       await hello(w);
