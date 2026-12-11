@@ -50,7 +50,10 @@ class Host(
          * (On a named-pipe channel the host sees no end of input when the tool dies: the tool holds both ends.)
          */
         fun exitWithParent() {
-            val parent = ProcessHandle.current().parent().orElse(null) ?: return
+            // SPECTRON_ADAPTER_PARENT is the tool's own pid: read at once it still names a tool that was killed before this point, where the current parent is already init.
+            val hint = System.getenv("SPECTRON_ADAPTER_PARENT")?.toLongOrNull()
+            val parent = (if (hint != null) ProcessHandle.of(hint).orElse(null) else ProcessHandle.current().parent().orElse(null))
+            if (parent == null || !parent.isAlive) { if (hint != null) Runtime.getRuntime().halt(1) else return }
             parent.onExit().thenRun { Runtime.getRuntime().halt(1) }
         }
     }
