@@ -111,7 +111,10 @@ class Program(
     rulesOf: Rules? = null,
 ) {
     /** Who answers the rule guards: the sidecar when some machine has a rules file (started on the first question), else nobody. A mutant of the program shares its answers. */
-    val answers: Rules = rulesOf ?: if (machines.values.any { it.rules != null }) DenoRules { this } else NoRules
+    val answers: Rules = rulesOf ?: if (machines.values.any { it.rules != null }) DenoRules({ this }) else NoRules
+
+    /** Ends the rules sidecar, if one was started (a program with no rule guard has none). */
+    fun close() { (answers as? DenoRules)?.stop() }
 
     fun machine(name: String) = machines[name] ?: error("no machine $name")
     val now0: Long get() = bounds.clock.firstOrNull() ?: 0L

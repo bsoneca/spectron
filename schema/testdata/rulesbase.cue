@@ -8,6 +8,7 @@ rulesknobs: {
 	guard:     *"rule" | "spec" | "both" | "neither"
 	field:     *"n" | string          // the context field the rule reads
 	readEvent: *"size" | string       // the payload field the rule reads
+	ruleName:  *"isBig" | string     // the rules file's function the guard is
 }
 
 rbase: #FlowMachine & {
@@ -36,7 +37,7 @@ rbase: #FlowMachine & {
 	guards: isBig: {
 		note: "big"
 		if rulesknobs.guard == "rule" || rulesknobs.guard == "both" {
-			rule: "isBig"
+			rule: rulesknobs.ruleName
 			uses: {fields: [rulesknobs.field], event: [rulesknobs.readEvent]}
 		}
 		if rulesknobs.guard == "spec" || rulesknobs.guard == "both" {spec: {cmp: [">", "$event.size", 1]}}

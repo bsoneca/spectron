@@ -3,7 +3,7 @@ bounds: 1 instances; replay depth as the rows, interleaved prefix as the rows + 
 rows, cheapest first: spec-cancel-rules, trace-cancel-rules-good, trace-cancel-rules-bad, trace-cancel-rules-late-boundary, trace-cancel-rules-early, trace-cancel-rules-overwrite, trace-cancel-rules-env-declared, trace-cancel-rules-own-overwrite, trace-cancel-rules-own-stays, trace-cancel-rules-unrecorded-write, trace-cancel-rules-wrong-payload, trace-cancel-rules-owned-move, trace-cancel-rules-unowned, seq-cancel-rules-v1, seq-cancel-rules-fixed, inter-cancel-rules-fixed-env-rw, inter-cancel-rules-fixed-env-cas, inter-cancel-rules-v1, inter-cancel-rules-fixed
 
 specification mutants: 52; killed without the code (checks 1 and 3): 17; killed: 52; surviving: 0
-mutations that do not apply (no mutant, so neither a kill nor a survivor): flip-cmp isPermanent: not applicable: rules guard; flip-cmp isLate: not applicable: rules guard
+mutations that do not apply: comparison mutants (flip-cmp) cannot be made for rule guards (neither a kill nor a survivor)
 
   mutant                                                                      | first row that kills it
   drop-guard order.pending.cancel#0 (isPermanent)                             | trace-cancel-rules-unowned

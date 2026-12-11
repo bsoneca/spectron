@@ -73,7 +73,7 @@ class RulesTest {
         val ids = Mutate.all(p).map { it.id }
         assertEquals(10, ids.count { it.startsWith("flip-guard") })
         assertEquals(0, ids.count { it.startsWith("flip-cmp") })
-        assertEquals(listOf("flip-cmp isPermanent: not applicable: rules guard", "flip-cmp isLate: not applicable: rules guard"), Mutate.notApplicable(p))
+        assertEquals(listOf("comparison mutants (flip-cmp) cannot be made for rule guards"), Mutate.notApplicable(p))
         assertEquals(emptyList(), Mutate.notApplicable(cancel))
         val flipped = Mutate.all(p).first { it.id == "flip-guard order.shipped.cancel#0 (isLate)" }.program
         assertSame(p.answers, flipped.answers)
@@ -168,5 +168,105 @@ class RulesTest {
         var left = 100
         while (sidecar.isAlive && left-- > 0) Thread.sleep(50)
         assertTrue(!sidecar.isAlive, "the sidecar $pid outlived the kernel that started it")
+    }
+
+    // ---- a sidecar that fails stays failed, and no answer is taken for another question's
+
+    /** A stand-in for the sidecar (schema/testdata/sidecars/<name>.sh): it answers the `permanent` of each question and echoes its id. */
+    private fun standIn(name: String) = listOf("sh", "schema/testdata/sidecars/$name.sh")
+
+    private fun permanent(rules: Rules, p: Program, value: Boolean) =
+        rules.verdict(p.machine("order").guards.getValue("isPermanent").spec as Spec.RuleS, "cancel", emptyMap(), mapOf("permanent" to value), 0)
+
+    private fun runs(command: List<String>, ask: (DenoRules, Program) -> Unit) {
+        val p = Program.parse(text, rulesProgram)
+        val rules = DenoRules({ p }, command)
+        try { ask(rules, p) } finally { rules.stop() }
+    }
+
+    @Test fun aLineThatIsNotJsonBeforeTheFirstAnswerFailsTheSidecarForGood() {
+        // the first question gets a stray line and then its answer: the stray line is an error, and the late answer is never taken for the next question's
+        runs(standIn("stray")) { rules, p ->
+            val first = assertFailsWith<RulesError> { permanent(rules, p, true) }
+            assertTrue("not JSON" in first.message!!, first.message)
+            for (v in listOf(false, true, false)) {
+                val e = assertFailsWith<RulesError> { permanent(rules, p, v) }
+                assertTrue("failed earlier" in e.message!! && "order.isPermanent" in e.message!!, e.message)
+            }
+            assertEquals(1L, rules.stats.questions)
+        }
+    }
+
+    @Test fun anAnswerOfAnotherQuestionIsNeverTakenForThisOne() {
+        runs(standIn("other-id")) { rules, p ->
+            val e = assertFailsWith<RulesError> { permanent(rules, p, false) }
+            assertTrue("another question" in e.message!!, e.message)
+            assertFailsWith<RulesError> { permanent(rules, p, false) }
+            assertFailsWith<RulesError> { permanent(rules, p, true) }
+            assertEquals(1L, rules.stats.questions)
+        }
+    }
+
+    @Test fun aSidecarThatAnswersItsOwnQuestionsAnswersThem() {
+        runs(standIn("honest")) { rules, p ->
+            assertEquals(true, permanent(rules, p, true))
+            assertEquals(false, permanent(rules, p, false))
+            assertEquals(true, permanent(rules, p, true))
+            assertEquals(RulesStats(3, 2), rules.stats)
+        }
+    }
+
+    @Test fun aSidecarThatEndsIsDeadAndNeverStartedAgain() {
+        runs(standIn("ends")) { rules, p ->
+            assertTrue("ended" in assertFailsWith<RulesError> { permanent(rules, p, true) }.message!!)
+            assertTrue("failed earlier" in assertFailsWith<RulesError> { permanent(rules, p, false) }.message!!)
+        }
+    }
+
+    // ---- a rule that reads the clock
+
+    /** The rules program with its JSON edited: `file` is the rules file, `clockRule` whether isPermanent reads the clock, `clock` the program's instants, `rename` isPermanent's rule name. */
+    private fun edited(file: String = "flows/cancel-rules/rules.js", clockRule: Boolean = false, clock: List<Long> = listOf(0), rename: String? = null): String {
+        val root = ObjectMapper().readTree(text) as ObjectNode
+        val order = root["machines"]["order"] as ObjectNode
+        order.put("rules", file)
+        val rule = order["setup"]["guards"]["isPermanent"]["rule"] as ObjectNode
+        rule.put("clock", clockRule)
+        if (rename != null) rule.put("name", rename)
+        (root["bounds"]["clock"] as com.fasterxml.jackson.databind.node.ArrayNode).removeAll().also { a -> clock.forEach { a.add(it) } }
+        return root.toString()
+    }
+
+    private val clockText get() = edited("schema/testdata/rules/clock.js", clockRule = true, clock = listOf(1, 3))
+
+    @Test fun theClockEntersTheCacheKeyOfARuleThatReadsIt() {
+        val p = Program.parse(clockText, "edited")
+        val rule = p.machine("order").guards.getValue("isPermanent").spec as Spec.RuleS
+        assertTrue(rule.clock)
+        try {
+            assertEquals(true, p.answers.verdict(rule, "cancel", emptyMap(), mapOf("permanent" to false), 3))
+            assertEquals(false, p.answers.verdict(rule, "cancel", emptyMap(), mapOf("permanent" to false), 1))
+            assertEquals(true, p.answers.verdict(rule, "cancel", emptyMap(), mapOf("permanent" to false), 3))
+            assertEquals(RulesStats(3, 2), p.answers.stats)
+        } finally { p.close() }
+    }
+
+    @Test fun aRuleThatReadsTheClockMakesTheTableTakeEveryInstant() {
+        val p = Program.parse(clockText, "edited")
+        try {
+            val table = Table.build(p)
+            assertEquals(setOf(1L, 3L), table.lines.map { it.now }.toSet())
+        } finally { p.close() }
+        // a rule that does not read it: the table is taken at the first instant only
+        val q = Program.parse(edited(clock = listOf(1, 3)), "edited")
+        try { assertEquals(setOf(1L), Table.build(q).lines.map { it.now }.toSet()) } finally { q.close() }
+    }
+
+    @Test fun aRuleNamedLikeTheFilesWholeStateFunctionsIsRefused() {
+        val p = Program.parse(edited("schema/testdata/rules/invariant.js", rename = "invariant"), "edited")
+        try {
+            val e = assertFailsWith<RulesError> { Explorer(p).run() }
+            assertTrue("invariant is the rules file's whole-state function, not a rule" in e.message!!, e.message)
+        } finally { p.close() }
     }
 }

@@ -145,6 +145,8 @@ negatives=(
   "bad-rule-field|rbase.checks.ruleFieldsAreContextFields.0: undefined field: nosuch"
   "bad-rule-event|rbase.checks.ruleEventReadsAreCarried.0: undefined field: nosuch"
   "bad-rule-file-name|rbase.rules: invalid value \"rules.txt\" (out of bound"
+  "bad-rule-name-invariant|rbase.guards.isBig.rule: conflicting values \"isBig\" and \"invariant\""
+  "bad-rule-name-project|rbase.guards.isBig.rule: conflicting values \"isBig\" and \"project\""
 )
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue; echo "ok   schema/testdata/base.cue (the valid base of the cases below)"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/flowbase.cue; echo "ok   schema/testdata/flowbase.cue (the valid base of the bad-flow-* cases)"
@@ -171,8 +173,11 @@ echo "ok   flows/*/check.json are current (the file SpectronSuite reads)"
 # ---- 2, 3, 4
 t_inner="$(now)"
 echo "== 2. unit tests of every module, and the run classpath (one Gradle start)"
-(cd kotlin && ./gradlew --max-workers=2 --console=plain test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
+(cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
 grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or tests"; exit 1; }
+# the tests that ran on this run (cleanTest forces them): the count is the XML reports' own
+unit_tests="$(cat kotlin/*/build/test-results/test/*.xml | grep -o '<testsuite [^>]*tests="[0-9]*"' | sed 's/.*tests="\([0-9]*\)"/\1/' | paste -sd+ - | bc)"
+echo "unit tests run: $unit_tests"
 CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
@@ -227,6 +232,11 @@ else echo "FAIL: trace-cancel-rules-late-boundary does not fail on a rule that i
 code=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed --spec "$work/late-gt.json" --mode seq --check flows/cancel-rules/check.json >"$work/late-gt.seq.txt" 2>/dev/null || code=$?
 if [[ "$code" == 1 ]] && grep -qF "Difference: command 2: specification refused, code applied" "$work/late-gt.seq.txt"; then echo "ok   seq-cancel-rules-fixed fails on a rule that is wrong at the boundary (exit 1, the specification refuses the late cancel the code takes)"
 else echo "FAIL: seq-cancel-rules-fixed does not fail on a rule that is wrong at the boundary (exit $code)"; tail -5 "$work/late-gt.seq.txt"; exit 1; fi
+# a rule written the natural way is true on an absent value, where the data flow's guard is false: the code-side rows tell it
+rules_variant natural
+code=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed --spec "$work/natural.json" --mode seq --check flows/cancel-rules/check.json >"$work/natural.seq.txt" 2>/dev/null || code=$?
+if [[ "$code" == 1 ]] && grep -qF "<- the replies differ" "$work/natural.seq.txt"; then echo "ok   seq-cancel-rules-fixed fails on a rule that is true on an absent value (exit 1, the specification takes the cancel the code refuses)"
+else echo "FAIL: seq-cancel-rules-fixed does not fail on a rule that is true on an absent value (exit $code)"; tail -5 "$work/natural.seq.txt"; exit 1; fi
 # a rule that throws, answers a number, is missing, reaches for the host's clock or reads a payload field it did not declare: exit 2, the guard named, and nothing left running
 for pair in "throws|guard isLate of order|the rule threw" "non-boolean|guard isLate of order|must return a boolean" "missing|rule order.isLate|mecha missing function isLate" "reaches|reaches.js|mecha rules reach Date" "undeclared-read|guard isPermanent of order|reads canceled_at outside its contract"; do
   IFS='|' read -r file guard why <<<"$pair"
@@ -299,9 +309,9 @@ for flow in "${flows[@]}"; do
 done
 echo
 echo "== the cancel flow written with rules is the data flow's twin: the same verdicts, the same counts"
-# every row of flows/cancel-rules has a twin in flows/cancel (the same name without "-rules"; the two suspend rows, the same code behind another door, have none here).
+# every row of flows/cancel-rules has a twin in flows/cancel (the same name without "-rules") and every row of flows/cancel has one here, but its two suspend rows (the same code behind another door).
 # The row's check, adapter, exit status and report lines it must contain are the twin's, and its report is the twin's byte for byte once the flow's name is taken out
-# (the spec row's one line about the guards, and the gaps row's two flip-cmp mutants, which a rule has no comparison for, are the differences, and are pinned in the rows).
+# (the spec row's one line about the guards, and the gaps row's comparison mutants, which a rule has none of, are the differences; the gaps row's counts are compared with those mutants taken out).
 twin_norm() { sed -e 's/cancel-rules/cancel/g' -e 's/cancel_rules/cancel/g' "$1"; }
 twin_fail=0
 for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel-rules/check.json); do
@@ -311,10 +321,22 @@ for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel-rules/check.json); 
   if [[ "$mine" != "$theirs" ]]; then echo "FAIL: $name is not the twin of $twin: $mine / $theirs"; twin_fail=$((twin_fail + 1)); continue; fi
   case "$name" in
     spec-*) a="$(twin_norm "out/$name.txt" | grep -v '^Guards: ')"; b="$(grep -v '^Guards: ' "out/$twin.txt")" ;;
-    gaps-*) a="$(twin_norm "out/$name.txt" | grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply')"; b="$(grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply' "out/$twin.txt")" ;;
+    gaps-*)
+      a="$(twin_norm "out/$name.txt" | grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply')"; b="$(grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply' "out/$twin.txt")"
+      # the counts: the data side's, less its comparison mutants (killed, killed without the code, surviving), are the rules side's; the report says once why the comparison mutants are missing
+      count_re='s/^specification mutants: \([0-9]*\); killed without the code (checks 1 and 3): \([0-9]*\); killed: \([0-9]*\); surviving: \([0-9]*\)$/\1 \2 \3 \4/p'
+      read -r dn dw dk ds < <(sed -n "$count_re" "out/$twin.txt"); read -r rn rw rk rs < <(sed -n "$count_re" "out/$name.txt")
+      ck="$(grep -c '^  flip-cmp .* | ' "out/$twin.txt" || true)"; cw="$(grep -c '^  flip-cmp .* | \(spec\|trace\)-' "out/$twin.txt" || true)"; cs="$(grep -c '^  flip-cmp [^|]*$' "out/$twin.txt" || true)"
+      if [[ "$((dn - ck - cs)) $((dw - cw)) $((dk - ck)) $((ds - cs))" != "$rn $rw $rk $rs" ]]; then echo "FAIL: the mutant counts of $name ($rn/$rw/$rk/$rs: mutants, killed without the code, killed, surviving) are not $twin's ($dn/$dw/$dk/$ds) less its $((ck + cs)) comparison mutants"; twin_fail=$((twin_fail + 1)); continue; fi
+      grep -qF 'comparison mutants (flip-cmp) cannot be made for rule guards' "out/$name.txt" || { echo "FAIL: $name does not say that comparison mutants cannot be made for rule guards"; twin_fail=$((twin_fail + 1)); continue; } ;;
     *) a="$(twin_norm "out/$name.txt")"; b="$(cat "out/$twin.txt")" ;;
   esac
   if [[ "$a" == "$b" ]]; then echo "ok   $name = $twin"; else echo "FAIL: the report of $name differs from $twin's:"; diff <(echo "$a") <(echo "$b") | head -10; twin_fail=$((twin_fail + 1)); fi
+done
+# and the other way: every row of the data flow has a rules twin, but the two suspend rows (the same code behind another door), named here
+for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel/check.json); do
+  case "$name" in *-suspend) continue ;; esac
+  jq -e --arg n "${name/cancel/cancel-rules}" '.expect | has($n)' flows/cancel-rules/check.json >/dev/null || { echo "FAIL: $name has no twin ${name/cancel/cancel-rules} in flows/cancel-rules"; twin_fail=$((twin_fail + 1)); }
 done
 failed=$((failed + twin_fail))
 echo

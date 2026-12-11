@@ -36,7 +36,7 @@ import (
 // A guard written as a rule: `rule` names a function of the machine's rules file; `uses` is everything it reads (the rest of its context, and the event's
 // other payload fields, are not handed to it).
 #FlowRuleGuard: close({
-	rule: #Ident
+	rule: #Ident & !="project" & !="invariant" // those two are the rules file's whole-state functions, never a guard
 	uses: close({
 		// context fields (an optional field that is absent reads as -9007199254740991, `Number.MIN_SAFE_INTEGER`)
 		fields: [...#Name] | *[]

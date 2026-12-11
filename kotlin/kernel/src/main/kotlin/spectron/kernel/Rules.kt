@@ -35,8 +35,13 @@ data class RulesStats(val asked: Long, val questions: Long)
  * The sidecar's rules: one `deno run` process per kernel run (started on the first question, never for a program with no rule), a JSON line each way,
  * every answer cached by (rule, the declared fields, the declared payload fields, the time when the rule reads it). The process ends when its stdin
  * closes, which is when this JVM ends, however it ends (a shutdown hook closes it too).
+ *
+ * A sidecar that fails (it does not answer in time, ends, sends what is not JSON, answers another question than the one asked, or refuses its
+ * initialisation) is dead for good: it is never restarted, and every later question is an error, so no answer of another question can be taken for
+ * this one. Each question carries an id that the reply echoes. (A rule that throws is the rule's error, not the sidecar's: it goes on.)
+ * `command` replaces the sidecar's command line (for a stand-in in a test).
  */
-class DenoRules(private val program: () -> Program) : Rules {
+class DenoRules(private val program: () -> Program, private val command: List<String>? = null) : Rules {
     private val mapper = ObjectMapper()
     private val lock = Any()
     private var process: Process? = null
@@ -44,6 +49,8 @@ class DenoRules(private val program: () -> Program) : Rules {
     private val lines = LinkedBlockingQueue<String>()
     private val stderrTail = ArrayDeque<String>()
     private val cache = HashMap<String, HashMap<List<Any?>, Boolean>>()
+    private var dead: String? = null
+    private var seq = 0L
     private var asked = 0L
     private var questions = 0L
 
@@ -54,6 +61,7 @@ class DenoRules(private val program: () -> Program) : Rules {
 
     override fun verdict(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean = synchronized(lock) {
         asked++
+        dead?.let { throw RulesError("${rule.id}: the rules sidecar failed earlier ($it) and is not asked again") }
         val key = ArrayList<Any?>(rule.fields.size + rule.event.size + 2)
         key += event
         for (f in rule.fields) key += fields[f]
@@ -73,25 +81,35 @@ class DenoRules(private val program: () -> Program) : Rules {
             "op" to "ask", "machine" to rule.machine, "rule" to rule.rule, "on" to event,
             "fields" to rule.fields.associateWith { fields[it] }, "event" to rule.event.associateWith { payload[it] }, "now" to now,
         )
-        val reply = exchange(mapper.writeValueAsString(q), 60, rule.id)
+        val reply = exchange(q, 60, rule.id)
         reply["error"]?.let { throw RulesError(it.asText()) }
         val v = reply["verdict"] ?: throw RulesError("${rule.id}: the sidecar answered neither a verdict nor an error: $reply")
         if (!v.isBoolean) throw RulesError("${rule.id}: the sidecar's verdict is not a boolean: $v")
         return v.asBoolean()
     }
 
-    private fun exchange(line: String, seconds: Long, what: String) = try {
-        val w = out ?: throw RulesError("$what: the rules sidecar is not running")
-        w.write(line); w.write("\n"); w.flush()
-        val text = lines.poll(seconds, TimeUnit.SECONDS)
-        when {
-            text == null -> { stop(); throw RulesError("$what: the rules sidecar did not answer in $seconds s") }
-            text == EOF -> { val why = tail(); stop(); throw RulesError("$what: the rules sidecar ended without answering$why") }
+    /** The sidecar has failed: it ends, and nothing is asked of it again. */
+    private fun fail(what: String, why: String): Nothing {
+        dead = why; stop()
+        throw RulesError("$what: $why")
+    }
+
+    private fun exchange(question: LinkedHashMap<String, Any?>, seconds: Long, what: String): com.fasterxml.jackson.databind.JsonNode {
+        val id = ++seq
+        question["id"] = id
+        val text = try {
+            val w = out ?: throw RulesError("$what: the rules sidecar is not running")
+            w.write(mapper.writeValueAsString(question)); w.write("\n"); w.flush()
+            lines.poll(seconds, TimeUnit.SECONDS)
+        } catch (e: java.io.IOException) {
+            fail(what, "the rules sidecar ended: ${e.message}${tail()}")
         }
-        try { mapper.readTree(text) } catch (e: Exception) { stop(); throw RulesError("$what: the rules sidecar sent a line that is not JSON: $text") }
-    } catch (e: java.io.IOException) {
-        val why = tail(); stop()
-        throw RulesError("$what: the rules sidecar ended: ${e.message}$why")
+        if (text == null) fail(what, "the rules sidecar did not answer in $seconds s")
+        if (text == EOF) fail(what, "the rules sidecar ended without answering${tail()}")
+        val reply = try { mapper.readTree(text) } catch (e: Exception) { fail(what, "the rules sidecar sent a line that is not JSON: $text") }
+        val got = reply?.get("id")
+        if (got == null || !got.isIntegralNumber || got.asLong() != id) fail(what, "the rules sidecar answered another question than the one asked (id $id): $text")
+        return reply
     }
 
     private fun tail(): String {
@@ -106,14 +124,15 @@ class DenoRules(private val program: () -> Program) : Rules {
         val files = p.machines.values.mapNotNull { it.rules }.distinct()
         val dir = System.getenv("SPECTRON_DENO_DIR") ?: "deno"
         val deno = System.getenv("DENO") ?: "deno"
-        if (!java.nio.file.Files.exists(java.nio.file.Path.of(dir, "rules.ts"))) throw RulesError("the rules sidecar $dir/rules.ts is not there: run from the repository root (SPECTRON_DENO_DIR names the folder)")
-        val cmd = mutableListOf(
+        if (command == null && !java.nio.file.Files.exists(java.nio.file.Path.of(dir, "rules.ts"))) throw RulesError("the rules sidecar $dir/rules.ts is not there: run from the repository root (SPECTRON_DENO_DIR names the folder)")
+        val cmd = command?.toMutableList() ?: mutableListOf(
             deno, "run", "--frozen", "--config", "$dir/deno.json", "--allow-import=raw.githubusercontent.com", "--allow-env=LOCKDOWN_*",
             "--allow-read=${files.joinToString(",")}", "$dir/rules.ts",
         )
-        System.getenv("SPECTRON_RULES_TAG")?.let { cmd += listOf("--tag", it) }
+        if (command == null) System.getenv("SPECTRON_RULES_TAG")?.let { cmd += listOf("--tag", it) }
         val proc = try { ProcessBuilder(cmd).start() } catch (e: java.io.IOException) { throw RulesError("cannot start the rules sidecar ($deno): ${e.message}") }
         process = proc
+        starts.incrementAndGet()
         out = OutputStreamWriter(proc.outputStream, StandardCharsets.UTF_8)
         // the readers are daemon threads: they end with the process
         Thread({
@@ -124,8 +143,8 @@ class DenoRules(private val program: () -> Program) : Rules {
             try { BufferedReader(InputStreamReader(proc.errorStream, StandardCharsets.UTF_8)).forEachLine { synchronized(stderrTail) { stderrTail.addLast(it); while (stderrTail.size > 40) stderrTail.removeFirst() } } } catch (_: java.io.IOException) {}
         }, "spectron-rules-err").also { it.isDaemon = true }.start()
         Runtime.getRuntime().addShutdownHook(Thread({ stop() }, "spectron-rules-stop"))
-        val reply = exchange(mapper.writeValueAsString(linkedMapOf("op" to "init", "machines" to describe(p))), 600, "rules")
-        reply["error"]?.let { stop(); throw RulesError(it.asText()) }
+        val reply = exchange(linkedMapOf("op" to "init", "machines" to describe(p)), 600, "rules")
+        reply["error"]?.let { dead = it.asText(); stop(); throw RulesError(it.asText()) }
     }
 
     /** What the sidecar needs of each machine that has a rules file: the file, the types, and each rule with the events it is taken on. */
@@ -159,7 +178,12 @@ class DenoRules(private val program: () -> Program) : Rules {
         try { if (!p.waitFor(1, TimeUnit.SECONDS)) { p.destroy(); if (!p.waitFor(2, TimeUnit.SECONDS)) p.destroyForcibly() } } catch (_: InterruptedException) { p.destroyForcibly() }
     }
 
-    private companion object { const val EOF = "\u0000end of the sidecar's output" }
+    companion object {
+        private const val EOF = "\u0000end of the sidecar's output"
+
+        /** How many sidecars this JVM has started (for tests of how many a suite starts). */
+        val starts = java.util.concurrent.atomic.AtomicInteger()
+    }
 }
 
 /** The rule a spec is (a guard that is a rule is a `RuleS`, or its negation: the flipped guard of a mutant). */

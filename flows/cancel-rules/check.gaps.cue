@@ -14,7 +14,7 @@ check: {
 		check: "gaps", program: "flows/cancel-rules/cancel-rules.json", exit: 0
 		contains: [
 			"specification mutants: 52; killed without the code (checks 1 and 3): 17; killed: 52; surviving: 0",
-			"mutations that do not apply (no mutant, so neither a kill nor a survivor): flip-cmp isPermanent: not applicable: rules guard; flip-cmp isLate: not applicable: rules guard",
+			"mutations that do not apply: comparison mutants (flip-cmp) cannot be made for rule guards (neither a kill nor a survivor)",
 			"surviving mutants (no row kills them): none",
 			"code mutants of cancel-fixed-env-cas: 2; surviving: 0",
 			"fingerprint of cancel-fixed: no divergence (360 pairs of states compared, d=2)",

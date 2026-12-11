@@ -4,11 +4,12 @@
 //
 // One process per kernel run, JSON lines on stdin and stdout. It exits when its stdin closes, so it never outlives the kernel that started it.
 //
+// Each line the kernel sends carries an "id"; the reply carries the same one.
 //   -> {"op":"init","machines":{<machine>:{"file":<path>,"context":{<field>:"int"|"bool"|"int?"},"events":{<event>:{"tier":"outside"|"inside"|"env","payload":{<field>:<type>}}},
 //        "rules":{<id>:{"name":<function>,"fields":[...],"event":[...],"clock":<bool>,"on":[<event>...]}}}}}
-//   <- {"ok":true}  |  {"error":<text>}
+//   <- {"id":<id>,"ok":true}  |  {"id":<id>,"error":<text>}
 //   -> {"op":"ask","machine":<machine>,"rule":<id>,"fields":{<field>:<value|null>},"event":{<payload field>:<value|null>},"on":<event>,"now":<hours>}
-//   <- {"verdict":true|false}  |  {"error":<text>}
+//   <- {"id":<id>,"verdict":true|false}  |  {"id":<id>,"error":<text>}
 //
 // A rule is a function of the author's rules file, which is a pronto rules file: a function body that returns the rules. It is run as pronto runs a machine's
 // guard: the file is compiled by pronto's `compileMechaReducer` (Jessie's restrictions, the contract of what the rule reads, the fuel) into a one-arrow machine,
@@ -32,6 +33,7 @@ const ABSENT = -9007199254740991;
 const INT = { type: "integer", min: -9007199254740991, max: 9007199254740991 };
 const BOOL = { type: "boolean" };
 const FALSE = "rule_false";
+const RESERVED = ["project", "invariant"];
 
 const shape = (t: string) => (t === "bool" ? BOOL : INT);
 const given = (t: string, v: Json) => (v === null || v === undefined ? (t === "bool" ? false : ABSENT) : v);
@@ -43,6 +45,8 @@ async function init(machines: Record<string, Json>) {
   for (const [machine, m] of Object.entries<Json>(machines)) {
     const authored = await Deno.readTextFile(m.file);
     // the author's file, as a function body that returns the rules; the state's invariant and projection are not about a guard's fragment
+    // the wrapper below supplies `project` and `invariant`: a rule of either name would be replaced by it, so it is refused
+    for (const [id, r] of Object.entries<Json>(m.rules)) if (RESERVED.includes(r.name)) throw new Error(`rule ${machine}.${id}: ${r.name} is the rules file's whole-state function, not a rule`);
     const source = `const authored = (() => {\n${authored}\n})();\nreturn {...authored, project: () => ({}), invariant: () => true};`;
     for (const [id, r] of Object.entries<Json>(m.rules)) {
       const label = `${machine}.${id}`;
@@ -105,13 +109,16 @@ const enc = new TextEncoder();
 const say = (o: Json) => Deno.stdout.write(enc.encode(JSON.stringify(o) + "\n"));
 
 async function handle(line: string) {
+  // every reply carries the id of the question it answers, so the kernel can tell it from any other
+  let id: Json = null;
   try {
     const q = JSON.parse(line);
-    if (q.op === "init") { await init(q.machines); await say({ ok: true }); }
-    else if (q.op === "ask") await say({ verdict: ask(q) });
+    id = q.id ?? null;
+    if (q.op === "init") { await init(q.machines); await say({ id, ok: true }); }
+    else if (q.op === "ask") await say({ id, verdict: ask(q) });
     else throw new Error(`unknown op ${q.op}`);
   } catch (e) {
-    await say({ error: e instanceof Error ? e.message : String(e) });
+    await say({ id, error: e instanceof Error ? e.message : String(e) });
   }
 }
 

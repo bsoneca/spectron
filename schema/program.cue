@@ -68,7 +68,7 @@ package spectron
 // `event` the payload fields it reads, `clock` whether it reads the step's time (`_time`, the program's hours). It reads nothing else: a rule is handed
 // exactly these, so what it cannot see is `undefined`, and the kernel asks it once per distinct (declared fields, declared payload, time).
 #Rule: close({
-	name:   #Ident
+	name:   #Ident & !="project" & !="invariant"
 	fields: [...#Name]
 	event:  [...#Name]
 	clock:  bool
