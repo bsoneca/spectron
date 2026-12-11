@@ -26,7 +26,8 @@
 //  --reconcile        a code that, after a call timed out, looks at the provider: a lost answer (`{lose:k}`) shows it the effect, so it finishes (reply applied, the effect once, nothing
 //                     left for a retry to repeat); a late call (`{late:k}`) shows it nothing yet, so it gives up as it does for a failure and the effect lands after it
 //  --abort-log f      each `abort` received is written to the file f (a case proves the tool sent it)
-//  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants)
+//  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants); `sites` and `lines` declare the code file fake/code.ts: the k-th call of a command is
+//                     made at line k of it, in the function named by its label's port, and a command ran the lines 1 to its calls + 1 of it
 //  --max-items n      the most items the adapter says it takes in one steps    --item-timeout ms   the time it says an item takes      --slow-item ms   what an item really takes
 //  --mode m,m         how it misbehaves; the default is none:
 //    handshake:  bad-version, not-protocol, truncated-hello, junk-before, other-name, bad-program-echo, minor (speaks 1.2), extras (unknown fields, capabilities, error kinds), sources
@@ -41,6 +42,7 @@
 //                blocked and still is after A ended: hung B), kept-running (with --lock: the hung reply says a thread was leaked), deadlock-silent (B never answers),
 //                start-hung (start replies hung, with its run), start-hung-no-run (the same without the run), resume-wrong-label (the calls after resume begin with another call),
 //                noise-held (the world a held run shows differs from the dry run's in the field id), resume-stale-world (the world before the first call after resume is the world before B ran), no-abort-echo (abort's reply names no run)
+//    code:       bad-site (a call's site names a file the adapter did not declare in code), bad-lines (the ranges of lines are not merged)
 //    changes:    wrong-changes (with the capability `changes`: the outbox entries added are left out of the changes, and the rows are right), wrong-digest (the digest is of another world)
 //    lose:       lose-skip-call (on {lose:k} it behaves as a failure before the call: the effect never lands), lose-twice (the lost call's effect lands twice)
 //    late:       late-skip-call (on {late:k} the call is never made after the command: the effect never lands), late-twice (the late call's effect lands twice)
@@ -71,6 +73,10 @@ const fault = opt("--fault") ?? "clean";
 const variants = list("--variants");
 const caps = opt("--caps") !== undefined ? list("--caps") : ["snapshot", "points", "fault", "fingerprint", "batch", "variants"];
 const kernel = new Kernel(program);
+const CODE = "fake/code.ts";
+const hasCode = caps.includes("sites") || caps.includes("lines");
+/** The lines a command ran, with `n` outside calls: 1 to n + 1 of the one code file. */
+const linesFor = (n: number) => ({ [CODE]: mode("bad-lines") ? [[3, 4], [4, 6]] : [[1, n + 1]] });
 
 let world: World = kernel.initialWorld();
 const snaps = new Map<number, World>();
@@ -81,7 +87,7 @@ let observes = 0;
 let opened = false;
 let stepsSeen = 0;
 /** The command held at an outside call: the world before it ran, the world after (what it computed), its reply and what it is. */
-let held: { run: number; origin: unknown; cmd: Cmd; variant: string; base: World; end: World; reply: Reply; k: number; labels: string[]; b: { cmd: Cmd; variant: string } | null; shown: World } | null = null;
+let held: { run: number; origin: unknown; cmd: Cmd; variant: string; base: World; end: World; reply: Reply; k: number; labels: string[]; b: { cmd: Cmd; variant: string; lines?: boolean } | null; shown: World } | null = null;
 /** What the code showed after the last item, and what each kept handle showed: what an observation of changes is relative to. */
 let lastObs: Observed | null = null;
 const handleObs = new Map<number, Observed>();
@@ -210,9 +216,10 @@ function hello(id: number, req: Record<string, unknown>) {
   const entry: Record<string, unknown> = { capabilities: mode("extras") ? [...caps, "teleport"] : caps, mutants: ["m1"] };
   if (opt("--max-items")) entry.maxItems = Number(opt("--max-items"));
   if (opt("--item-timeout")) entry.itemTimeoutMs = Number(opt("--item-timeout"));
+  if (hasCode) entry.code = { [CODE]: "c".repeat(64) };
   if (mode("sources")) entry.sources = { "fake_adapter.ts": "a".repeat(64), "kernel.ts": "b".repeat(64) };
   const reply: Record<string, unknown> = {
-    id, protocol: mode("minor") ? "spectron-adapter/1.2" : caps.includes("lose") || caps.includes("late") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
+    id, protocol: mode("minor") ? "spectron-adapter/1.2" : hasCode ? "spectron-adapter/1.2" : caps.includes("lose") || caps.includes("late") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
     adapters: { [mode("other-name") ? "something-else" : name]: entry }, program: mode("bad-program-echo") ? "f".repeat(64) : req.program,
   };
   if (mode("extras")) { reply.futureField = { anything: [1, 2, 3] }; reply.tool = "echo"; }
@@ -225,7 +232,7 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
   if (held !== null && args.includes("--lock")) {
     // B needs what A holds: it makes no progress, and ends after A
     const item = req.items[0];
-    held.b = { cmd: cmdOf(item.cmd as never), variant: (item.variant as string) ?? "" };
+    held.b = { cmd: cmdOf(item.cmd as never), variant: (item.variant as string) ?? "", lines: item.lines === true };
     return say({ id, blocked: { afterMs: 40 } });
   }
   if (mode("garbage") && stepsSeen === 1) return say("this is not a protocol line");
@@ -268,9 +275,11 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
         const c: Record<string, unknown> = { label };
         if (item.observeCalls === true) c.observe = observeWorld(args.includes("--early-effects") && i >= 1 ? world : before);
         if (noPause.has(label)) c.pausable = false;
+        if (item.sites === true && caps.includes("sites")) c.site = { file: mode("bad-site") ? "elsewhere.ts" : CODE, line: i + 1, function: label.split(".")[0] };
         return c;
       });
     }
+    if (item.lines === true && caps.includes("lines")) res.lines = linesFor(record?.length ?? calls.length);
     if (r.injected !== undefined) res.injected = r.injected;
     const base = from === "current" ? lastObs : handleObs.get(from as number) ?? null;
     let seen: Observed | null = null;
@@ -334,10 +343,12 @@ function start(id: number, req: { run: number; from: unknown; cmd: never; varian
   if (mode("noise-held")) shown = { ...shown, rows: new Map([...shown.rows].map(([r, row]) => [r, { ...row, fields: new Map(row.fields).set("id", ((row.fields.get("id") as number) ?? 0) + 100) }])) };
   held.shown = shown;
   const label = record[mode("wrong-point") ? req.park % record.length : req.park - 1];
-  say({ id, run: req.run, parked: { label, call: req.park }, observe: observeWorld(shown) });
+  const parked: Record<string, unknown> = { label, call: req.park };
+  if ((req as { lines?: boolean }).lines === true && caps.includes("lines")) parked.lines = linesFor(req.park - 1);
+  say({ id, run: req.run, parked, observe: observeWorld(shown) });
 }
 
-function resume(id: number, req: { run: number; observe?: boolean; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean }) {
+function resume(id: number, req: { run: number; observe?: boolean; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean; sites?: boolean; lines?: boolean }) {
   const h = held;
   if (h === null) return say({ id, error: { kind: "not-found", message: "no run is held" } });
   held = null;
@@ -356,13 +367,15 @@ function resume(id: number, req: { run: number; observe?: boolean; fingerprint?:
   } else reply = apply(h.cmd, h.variant, null, 0).reply;
   const res: Record<string, unknown> = { reply };
   // a command that was blocked ends after A
-  if (h.b !== null) res.b = { reply: apply(h.b.cmd, h.b.variant, null, 0).reply };
+  if (h.b !== null) res.b = { reply: apply(h.b.cmd, h.b.variant, null, 0).reply, ...(h.b.lines && caps.includes("lines") ? { lines: linesFor(0) } : {}) };
+  if (req.lines === true && caps.includes("lines")) res.lines = linesFor(h.labels.length - h.k + 1);
   const seen = observeWorld(mode("same-observation") ? mid : world) as Observed;
   if (req.observe !== false) res.observe = seen;
   lastObs = req.observe !== false ? seen : null;
   if (req.observeCalls === true) {
     const from = mode("resume-wrong-label") ? h.k : h.k - 1;
-    res.calls = h.labels.slice(from).map((label, i) => ({ label, observe: observeWorld(i === 0 ? (mode("resume-stale-world") ? h.base : mid) : world) }));
+    res.calls = h.labels.slice(from).map((label, i) => ({ label, observe: observeWorld(i === 0 ? (mode("resume-stale-world") ? h.base : mid) : world),
+      ...(req.sites === true && caps.includes("sites") ? { site: { file: CODE, line: from + i + 1, function: label.split(".")[0] } } : {}) }));
   }
   if (req.fingerprint === true) res.fingerprint = worldKey(program, world);
   if (req.keep === true) { snaps.set(nextSnap, world); res.snap = nextSnap++; if (req.observe !== false) handleObs.set(res.snap as number, seen); }

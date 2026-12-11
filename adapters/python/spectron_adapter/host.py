@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 
+from . import lines as codelines
 from . import ports
 from .api import ProtocolError
 from .canon import digest
@@ -136,7 +138,9 @@ def reply_of_exception(e):
 
 
 class Held:
-    def __init__(self, number, origin, run, task, hang):
+    def __init__(self, number, origin, run, task, hang, holder=None):
+        self.holder = holder  # where the lines A runs are written, when the run is traced
+        self.tracing = holder is not None
         self.number = number
         self.origin = origin  # the handle A was started from, or "current"
         self.run = run
@@ -152,6 +156,9 @@ class Session:
         self.implementation = implementation
         self.sources = sources
         self.max_items = max_items
+        self.code = {}  # name -> {absolute path: (the path told to the tool, sha-256)}
+        for name, sv in self.served.items():
+            self.code[name] = self._code_of(name, sv)
         self.program = None
         self.hello_done = False
         self.spec = None
@@ -161,6 +168,34 @@ class Session:
         self.current_world = None
         self.held = None
         self.leftovers = []
+
+    @staticmethod
+    def _code_of(name, sv):
+        """The files of the code under test, as the tool is told of them: paths relative to the working directory. A file outside it is not declared."""
+        out = {}
+        cwd = os.path.realpath(os.getcwd())
+        for path in sv.code:
+            real = os.path.realpath(path)
+            rel = os.path.relpath(real, cwd)
+            if rel.startswith("..") or os.path.isabs(rel):
+                sys.stderr.write("spectron adapter %s: the code file %s is outside the working directory %s: code, sites and lines are not declared for it\n" % (name, path, cwd))
+                return {}
+            with open(real, "rb") as f:
+                out[os.path.abspath(path)] = (rel.replace(os.sep, "/"), hashlib.sha256(f.read()).hexdigest())
+            out[real] = out[os.path.abspath(path)]
+        return out
+
+    def _sites_map(self, item):
+        """What a run needs to name a call's place: the files declared, when the item asks and the adapter declares sites."""
+        if item.get("sites") is True and "sites" in self.spec.capabilities and self.code.get(self.spec.name):
+            return {a: rel for a, (rel, _) in self.code[self.spec.name].items()}
+        return None
+
+    def _lines_map(self, req):
+        """{absolute path: told path} of the files whose lines are asked for, when the request asks and the adapter declares lines."""
+        if req.get("lines") is True and "lines" in self.spec.capabilities and self.code.get(self.spec.name):
+            return {a: rel for a, (rel, _) in self.code[self.spec.name].items()}
+        return None
 
     # ---- the loop
 
@@ -310,11 +345,23 @@ class Session:
             run = Run(self._world, record=True, observe_calls=bool(item.get("observeCalls")),
                       fail=points.get("fail") if isinstance(points, dict) else None,
                       lose=points.get("lose") if isinstance(points, dict) else None,
-                      late=points.get("late") if isinstance(points, dict) else None)
-        reply = await self._execute(run, cmd, variant)
-        if run is not None:
-            await run.land()  # a late call is made now: after the command, before anything is observed
+                      late=points.get("late") if isinstance(points, dict) else None, sites=self._sites_map(item))
+        files = self._lines_map(item)
+        holder = codelines.Holder() if files else None
+        if holder is not None:
+            codelines.enable(files)
+            token = codelines.use(holder)
+        try:
+            reply = await self._execute(run, cmd, variant)
+            if run is not None:
+                await run.land()  # a late call is made now: after the command, before anything is observed
+        finally:
+            if holder is not None:
+                codelines.release(token)
+                codelines.disable()
         res = {"reply": reply}
+        if holder is not None:
+            res["lines"] = codelines.ranges(holder.cut())
         if run is not None:
             res["calls"] = run.calls
             if run.injected is not None:
@@ -327,8 +374,16 @@ class Session:
         if tasks:
             await asyncio.wait(tasks, timeout=seconds)
 
+    @staticmethod
+    def _stop_lines(held):
+        """The run is over (finished, hung or given up): its tracing ends with it."""
+        if held.tracing:
+            held.tracing = False
+            codelines.disable()
+
     async def _unwind(self, held):
         """Give up a run: A leaves its call, then B; return True when something could not be ended."""
+        self._stop_lines(held)
         tasks = [held.task, held.b_task]
         for t in tasks:
             if t is not None and not t.done():
@@ -350,14 +405,20 @@ class Session:
         self.program = req.get("program")
         self.hello_done = True
         adapters = {}
+        declared = False
         for name, s in self.served.items():
-            entry = {"capabilities": s.capabilities, "mutants": s.mutants}
+            code = {rel: d for rel, d in self.code[name].values()}
+            caps = [c for c in s.capabilities if code or c not in ("sites", "lines")]
+            entry = {"capabilities": caps, "mutants": s.mutants}
+            if code:
+                entry["code"] = code
+                declared = declared or any(c in ("sites", "lines") for c in caps)
             if self.sources:
                 entry["sources"] = self.sources
             if self.max_items:
                 entry["maxItems"] = self.max_items
             adapters[name] = entry
-        reply = {"protocol": "spectron-adapter/1.1", "implementation": self.implementation, "adapters": adapters}
+        reply = {"protocol": "spectron-adapter/1.2" if declared else "spectron-adapter/1.1", "implementation": self.implementation, "adapters": adapters}
         if self.program is not None:
             reply["program"] = self.program
         return reply
@@ -483,19 +544,34 @@ class Session:
         hang = hang_ms / 1000.0
         self._restore(frm, "start")
         self.inst.set_clock(now)
-        run = Run(self._world, park=park)
+        run = Run(self._world, park=park, sites=self._sites_map(req))
+        files = self._lines_map(req)
+        holder = codelines.Holder() if files else None
+        if holder is not None:
+            codelines.enable(files)
+            token = codelines.use(holder)
+        # the task copies the context now: it writes to its own holder whatever the requests that come while it is held do
         task = asyncio.ensure_future(self._execute(run, cmd, variant))
+        if holder is not None:
+            codelines.release(token)
         started = time.monotonic()
         await asyncio.wait([task, run.parked_future], timeout=hang, return_when=asyncio.FIRST_COMPLETED)
         if run.parked_future.done() and not task.done():
             label, call, world = run.parked
-            self.held = Held(number, frm, run, task, hang)
+            self.held = Held(number, frm, run, task, hang, holder)
             self.current_world = world
-            return {"run": number, "parked": {"label": label, "call": call}, "observe": world}
+            parked = {"label": label, "call": call}
+            if holder is not None:
+                parked["lines"] = codelines.ranges(holder.cut())
+            return {"run": number, "parked": parked, "observe": world}
         if task.done():
             reply = task.result()
-            return {"run": number, "finished": {"reply": reply, "calls": run.count}}
-        held = Held(number, frm, run, task, hang)
+            finished = {"reply": reply, "calls": run.count}
+            if holder is not None:
+                finished["lines"] = codelines.ranges(holder.cut())
+                codelines.disable()
+            return {"run": number, "finished": finished}
+        held = Held(number, frm, run, task, hang, holder)
         leaked = await self._unwind(held)
         return {"run": number, "hung": {"who": "A", "afterMs": int((time.monotonic() - started) * 1000), "leaked": leaked}}
 
@@ -509,8 +585,11 @@ class Session:
             label, _, parked_world = run.parked
             # the world before the held call: the one B left, or, when B is blocked (it waits for what A holds), the one A was held in
             run.calls = [{"label": label, "observe": parked_world if held.b_task is not None else self._world()}]
+            if held.run.parked_site is not None and req.get("sites") is True:
+                run.calls[0]["site"] = held.run.parked_site
             run.observe_calls = True
             run.record = True
+        run.sites = self._sites_map(req)
         started = time.monotonic()
         run.resume_future.set_result(None)
         await self._wait([held.task], held.hang)
@@ -519,6 +598,8 @@ class Session:
             leaked = await self._unwind(held)
             return {"run": held.number, "hung": {"who": "A", "afterMs": int((time.monotonic() - started) * 1000), "leaked": leaked}}
         reply = held.task.result()
+        after = codelines.ranges(held.holder.cut()) if held.holder is not None else None
+        self._stop_lines(held)
         b = None
         if held.b_task is not None:
             started_b = time.monotonic()
@@ -526,8 +607,13 @@ class Session:
             if not held.b_task.done():
                 leaked = await self._unwind(held)
                 return {"run": held.number, "hung": {"who": "B", "afterMs": int((time.monotonic() - started_b) * 1000), "leaked": leaked}}
-            b = {"reply": held.b_task.result()["reply"]}
+            done = held.b_task.result()
+            b = {"reply": done["reply"]}
+            if "lines" in done:
+                b["lines"] = done["lines"]
         res = {"reply": reply}
+        if after is not None:
+            res["lines"] = after
         if req.get("observeCalls"):
             res["calls"] = run.calls
         self._observe_into(res, observe, bool(req.get("keep")), bool(req.get("fingerprint")))

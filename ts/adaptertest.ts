@@ -7,7 +7,7 @@
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
-import { AdapterError, ChildTransport, splitCommand } from "./adapter.ts";
+import { AdapterError, ChildTransport, goodCodePath, splitCommand } from "./adapter.ts";
 import { applyChanges, canonText, digestOf, outLine } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
@@ -150,7 +150,7 @@ function vectors() {
   if (digestOf({ rows: {}, outbox: [] }) !== "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") throw new Fail("the kit's own digest of the empty world is not the document's");
 }
 
-type Step = { from: number | "current"; act: Act; variant?: string; points?: "none" | "record" | { fail: number } | { lose: number } | { late: number }; observe?: false | "changes"; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean };
+type Step = { from: number | "current"; act: Act; variant?: string; points?: "none" | "record" | { fail: number } | { lose: number } | { late: number }; observe?: false | "changes"; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean; sites?: boolean; lines?: boolean };
 
 export type Options = {
   adapterCmd: string; adapter: string | null; channel: "pipes" | "stdio"; programText: string; programName: string; timeoutMs: number; hangMs: number; only: string[];
@@ -226,6 +226,8 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (s.fingerprint) it.fingerprint = true;
     if (s.keep) it.keep = true;
     if (s.observeCalls) it.observeCalls = true;
+    if (s.sites) it.sites = true;
+    if (s.lines) it.lines = true;
     return it;
   };
   const wantReply = (r: unknown, where: string) => {
@@ -290,6 +292,10 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
       if (!isRec(a) || !Array.isArray(a.capabilities) || !a.capabilities.every((c) => typeof c === "string" && c !== "")) throw new Fail(`adapter ${n}: capabilities is not a list of names`);
       if (a.mutants !== undefined && !(Array.isArray(a.mutants) && a.mutants.every((c) => typeof c === "string"))) throw new Fail(`adapter ${n}: mutants is not a list of names`);
       if (a.sources !== undefined && !(isRec(a.sources) && Object.values(a.sources).every((d) => typeof d === "string" && /^[0-9a-f]{64}$/.test(d)))) throw new Fail(`adapter ${n}: sources is not {name: sha-256 in hex}`);
+      if (a.code !== undefined) {
+        if (!(isRec(a.code) && Object.values(a.code).every((d) => typeof d === "string" && /^[0-9a-f]{64}$/.test(d)))) throw new Fail(`adapter ${n}: code is not {path: sha-256 in hex}`);
+        for (const f of Object.keys(a.code)) if (!goodCodePath(f)) throw new Fail(`adapter ${n}: the code path ${JSON.stringify(f)} is not relative to the working directory (names between /, no .. and no empty name)`);
+      }
       for (const f of ["maxItems", "itemTimeoutMs"]) if (a[f] !== undefined && !(Number.isSafeInteger(a[f]) && (a[f] as number) >= 1)) throw new Fail(`adapter ${n}: ${f} is a whole number of 1 or more`);
     }
     const names = Object.keys(r.adapters);
@@ -637,6 +643,73 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (t.parked === undefined) throw new Fail(`a start after a finished one: ${JSON.stringify(t).slice(0, 120)}`);
     const a = await wire.call("abort", { run: 3 });
     if (a.ok !== true || a.run !== 3) throw new Fail(`abort is answered ${JSON.stringify(a)}, expected {run: 3, ok: true}`);
+  });
+  // ---- the code under test: where its calls were made (sites) and what ran (lines)
+  const codeFiles = (): Set<string> => new Set(isRec(info.code) ? Object.keys(info.code) : []);
+  const needCode = (what: string) => { if (codeFiles().size === 0) throw new Warn(`${what} is declared and no code is: the tool treats it as absent`); };
+  const sitesOf = (r: Rec, where: string): (Rec | null)[] => (r.calls as Rec[]).map((c, i) => {
+    if (c.site === undefined) return null;
+    const st = c.site;
+    if (!isRec(st) || typeof st.file !== "string" || !Number.isSafeInteger(st.line) || (st.line as number) < 1 || typeof st.function !== "string") throw new Fail(`${where}: call ${i + 1}: site is not {file, line (1 or more), function}: ${JSON.stringify(st)}`);
+    if (!codeFiles().has(st.file)) throw new Fail(`${where}: call ${i + 1}: the site names ${JSON.stringify(st.file)}, which is not a file of code`);
+    return st;
+  });
+  const linesOf = (v: unknown, where: string): Rec => {
+    if (!isRec(v)) throw new Fail(`${where}: lines is not {file: [[from, to], ...]}: ${JSON.stringify(v)}`);
+    const names = Object.keys(v);
+    if (JSON.stringify(names) !== JSON.stringify([...names].sort())) throw new Fail(`${where}: the files of lines are not sorted`);
+    for (const [f, rs] of Object.entries(v)) {
+      if (!codeFiles().has(f)) throw new Fail(`${where}: lines names ${JSON.stringify(f)}, which is not a file of code`);
+      if (!Array.isArray(rs)) throw new Fail(`${where}: the lines of ${f} are not a list of ranges`);
+      let last = 0;
+      for (const r of rs) {
+        if (!Array.isArray(r) || r.length !== 2 || !r.every((n) => Number.isSafeInteger(n) && n >= 1) || r[0] > r[1]) throw new Fail(`${where}: ${f}: a range is [from, to] with 1 <= from <= to: ${JSON.stringify(r)}`);
+        if (r[0] <= last + 1 && last !== 0) throw new Fail(`${where}: ${f}: the ranges are not sorted and merged (${last} then ${r[0]})`);
+        last = r[1];
+      }
+    }
+    return v;
+  };
+  add("sites", "sites: with sites true each call of a record run carries site {file, line, function} in a file of code (or none), the same each time; without it none does", ["points", "sites"], async () => {
+    needCode("sites");
+    await discover();
+    if (callsFrom === null) throw noCalls();
+    const c = callsFrom as { from: number; act: Act; calls: Rec[] };
+    const [a] = await steps(wire, [{ from: c.from, act: c.act, points: "record", sites: true, observe: false }]);
+    const [b] = await steps(wire, [{ from: c.from, act: c.act, points: "record", sites: true, observe: false }]);
+    const sa = sitesOf(a, "sites"), sb = sitesOf(b, "sites again");
+    if (JSON.stringify(sa) !== JSON.stringify(sb)) throw new Fail(`the same run gave the sites ${JSON.stringify(sa)} and then ${JSON.stringify(sb)}`);
+    if (JSON.stringify((a.calls as Rec[]).map((x) => x.label)) !== JSON.stringify(c.calls.map((x) => x.label))) throw new Fail("a run that asks for sites makes other calls than the dry run");
+    const [none] = await steps(wire, [{ from: c.from, act: c.act, points: "record", observe: false }]);
+    if ((none.calls as Rec[]).some((x) => x.site !== undefined)) throw new Fail("a call carries a site, and the item did not ask for sites");
+  });
+  add("lines", "lines: with lines true the result carries the lines of the code files that ran, sorted and merged, the same each time; a held run answers them in its three segments", ["lines"], async () => {
+    needCode("lines");
+    await discover();
+    if (callsFrom === null) throw noCalls();
+    const c = callsFrom as { from: number; act: Act; calls: Rec[] };
+    const [a] = await steps(wire, [{ from: c.from, act: c.act, lines: true, observe: false }]);
+    const [b] = await steps(wire, [{ from: c.from, act: c.act, lines: true, observe: false }]);
+    const la = linesOf(a.lines, "lines"), lb = linesOf(b.lines, "lines again");
+    if (JSON.stringify(la) !== JSON.stringify(lb)) throw new Fail(`the same run gave the lines ${JSON.stringify(la)} and then ${JSON.stringify(lb)}`);
+    if (Object.keys(la).length === 0) throw new Fail("a command that makes outside calls ran no line of the code files: the adapter's lines are empty");
+    const [none] = await steps(wire, [{ from: c.from, act: c.act, observe: false }]);
+    if (none.lines !== undefined) throw new Fail("a result carries lines, and the item did not ask for them");
+    if (!caps.has("pause") || !caps.has("points")) return;
+    const k = c.calls.findIndex((x) => x.pausable !== false) + 1;
+    if (k === 0) return;
+    const run = 20;
+    const s = await wire.call("start", { ...startOf(run, c, k), lines: true });
+    if (!isRec(s.parked)) throw new Fail(`start: ${JSON.stringify(s).slice(0, 140)}`);
+    linesOf(s.parked.lines, "parked.lines");
+    const bItem = itemOf({ from: "current", act: (another as { act: Act }).act, lines: true });
+    const bb = await wire.call("steps", { items: [bItem] });
+    if (bb.blocked === undefined) linesOf(((bb.results as Rec[])[0]).lines, "B's lines");
+    const r = await wire.call("resume", { run, lines: true });
+    if (!isRec(r.finished)) throw new Fail(`resume: ${JSON.stringify(r).slice(0, 140)}`);
+    const after = linesOf(r.finished.lines, "resume lines");
+   
+    if (bb.blocked !== undefined) { if (!isRec(r.finished.b)) throw new Fail("B was blocked and resume carries no b"); linesOf((r.finished.b as Rec).lines, "b.lines"); }
   });
   add("pause-held", "while a run is held reset, open, a second start, a steps of two items and release of its handle are `bad-request`; observe works", ["points", "pause"], async () => {
     const { c, k } = await heldPair();

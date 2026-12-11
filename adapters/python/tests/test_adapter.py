@@ -387,5 +387,125 @@ class HeldRuns(unittest.IsolatedAsyncioTestCase):
         await self.ok({"op": "abort", "run": 1})
 
 
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+SERVICE = "adapters/python/standin_cancel/service.py"
+
+
+def line_of(text):
+    """The line of the stand-in service that holds `text` (the first one): what a site must name."""
+    with open(os.path.join(ROOT, SERVICE)) as f:
+        for n, line in enumerate(f, 1):
+            if text in line:
+                return n
+    raise AssertionError(text)
+
+
+class Sites(unittest.IsolatedAsyncioTestCase):
+    """Call sites (capability sites) of the cancel stand-in, which declares its service as its code."""
+
+    async def asyncSetUp(self):
+        from standin_cancel import served
+        self.cwd = os.getcwd()
+        os.chdir(ROOT)
+        self.session = Session(None, served(), "test 0")
+        self.next_id = 0
+        self.hello = await self.ok({"op": "hello", "protocol": "spectron-adapter/1"})
+        await self.ok({"op": "open", "adapter": "cancel-v1"})
+        self.h = (await self.ok({"op": "reset"}))["snap"]
+
+    async def asyncTearDown(self):
+        os.chdir(self.cwd)
+
+    async def call(self, req):
+        self.next_id += 1
+        reply, _ = await self.session.handle((json.dumps(dict(req, id=self.next_id)) + "\n").encode())
+        return reply
+
+    async def ok(self, req):
+        reply = await self.call(req)
+        self.assertNotIn("error", reply)
+        return reply
+
+    def item(self, cmd, **more):
+        return dict({"from": self.h, "cmd": cmd, "now": 0, "points": "record"}, **more)
+
+    CREATE = {"create": {"machine": "order", "key": 1, "input": {}, "state": "pending"}}
+    CREATE_2 = {"create": {"machine": "order", "key": 2, "input": {}, "state": "pending"}}
+    CANCEL = {"send": {"machine": "order", "key": 1, "event": "cancel", "payload": {"permanent": False, "canceled_at": 5}}}
+
+    async def cancelled_from(self):
+        r = (await self.ok({"op": "steps", "items": [dict(self.item(self.CREATE), keep=True)]}))["results"][0]
+        return r["snap"]
+
+    async def test_hello_declares_the_code_and_speaks_1_2(self):
+        self.assertEqual(self.hello["protocol"], "spectron-adapter/1.2")
+        a = self.hello["adapters"]["cancel-v1"]
+        self.assertIn("sites", a["capabilities"])
+        self.assertEqual(list(a["code"]), [SERVICE])
+        self.assertRegex(a["code"][SERVICE], "^[0-9a-f]{64}$")
+
+    async def test_an_item_that_asks_gets_the_site_of_each_call(self):
+        h = await self.cancelled_from()
+        r = (await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL), **{"from": h, "sites": True})]}))["results"][0]
+        update = [c for c in r["calls"] if c["label"] == "OrderRepository.update"][0]
+        self.assertEqual(update["site"], {"file": SERVICE, "line": line_of("self.repository.update(order.id, CANCELING)"), "function": "_persist"})
+        find = r["calls"][0]
+        self.assertEqual(find["label"], "OrderRepository.findById")
+        self.assertEqual(find["site"]["line"], line_of("order = await self.repository.findById(order_id)"))
+
+    async def test_an_item_that_does_not_ask_gets_no_site(self):
+        h = await self.cancelled_from()
+        r = (await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL), **{"from": h})]}))["results"][0]
+        self.assertTrue(all("site" not in c for c in r["calls"]))
+
+    async def test_a_resumed_run_names_the_sites_of_the_calls_after_the_park(self):
+        h = await self.cancelled_from()
+        await self.ok({"op": "start", "run": 1, "from": h, "cmd": self.CANCEL, "now": 0, "park": 1, "hangMs": 500})
+        r = await self.ok({"op": "resume", "run": 1, "observeCalls": True, "sites": True})
+        calls = r["finished"]["calls"]
+        self.assertEqual(calls[0]["label"], "OrderRepository.findById")
+        self.assertTrue(all("site" in c for c in calls[1:]))
+        self.assertEqual(calls[1]["site"]["file"], SERVICE)
+
+    def covers(self, lines, n):
+        return any(a <= n <= b for a, b in lines.get(SERVICE, []))
+
+    async def test_lines_of_an_item_are_the_lines_that_ran_and_only_when_asked(self):
+        h = await self.cancelled_from()
+        r = (await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL, points="none"), **{"from": h, "lines": True})]}))["results"][0]
+        self.assertEqual(list(r["lines"]), [SERVICE])
+        self.assertTrue(self.covers(r["lines"], line_of("self.repository.update(order.id, CANCELING)")))
+        for a, b in r["lines"][SERVICE]:
+            self.assertLessEqual(a, b)
+        # sorted and merged: each range starts after the one before it ended, with a gap
+        ends = [b for _, b in r["lines"][SERVICE]]
+        starts = [a for a, _ in r["lines"][SERVICE]]
+        self.assertTrue(all(s > e + 1 for s, e in zip(starts[1:], ends)))
+        again = (await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL, points="none"), **{"from": h, "lines": True})]}))["results"][0]
+        self.assertEqual(again["lines"], r["lines"])
+        none = (await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL, points="none"), **{"from": h})]}))["results"][0]
+        self.assertNotIn("lines", none)
+
+    async def test_a_held_run_splits_its_lines_before_the_park_and_after_the_resume(self):
+        h = await self.cancelled_from()
+        update = line_of("self.repository.update(order.id, CANCELING)")
+        # held before its first call (findById): what ran before is the use case's first lines, and the write comes after the resume
+        parked = await self.ok({"op": "start", "run": 1, "from": h, "cmd": self.CANCEL, "now": 0, "park": 1, "hangMs": 500, "lines": True})
+        self.assertIn("lines", parked["parked"])
+        self.assertFalse(self.covers(parked["parked"]["lines"], update))
+        b = await self.ok({"op": "steps", "items": [{"from": "current", "cmd": self.CREATE_2, "now": 0, "points": "none", "lines": True}]})
+        self.assertIn("lines", b["results"][0])
+        r = await self.ok({"op": "resume", "run": 1, "observeCalls": True, "lines": True})
+        self.assertTrue(self.covers(r["finished"]["lines"], update))
+        self.assertTrue(self.covers(r["finished"]["lines"], line_of("order = await self.repository.findById(order_id)")))
+
+    async def test_lines_that_are_not_asked_for_are_not_traced(self):
+        import sys
+        h = await self.cancelled_from()
+        before = sys.gettrace()
+        await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL, points="none"), **{"from": h, "lines": True})]})
+        self.assertEqual(sys.gettrace(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

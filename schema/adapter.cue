@@ -11,7 +11,7 @@ package spectron
 // a value of a field, a payload entry or an input: an integer or a boolean
 #Value: #Int | bool
 
-// the capabilities this version names are: snapshot, points, pause, fault, lose, late, fingerprint, batch, variants, changes, decide; an adapter may declare others, which the tool ignores
+// the capabilities this version names are: snapshot, points, pause, fault, lose, late, fingerprint, batch, variants, changes, sites, lines, decide; an adapter may declare others, which the tool ignores
 #Capability: string & !=""
 #Version: =~"^spectron-adapter/1(\\.[0-9]+)?$"
 #Sha256: =~"^[0-9a-f]{64}$"
@@ -49,6 +49,10 @@ package spectron
 	keep?: true
 	// with `points: "record"`: each call comes with the world the code holds just before it (`observe`), for the checks of the interleavings
 	observeCalls?: true
+	// capability `sites` (protocol 1.2), with `points` other than "none": each call comes with the place in the code it was made from (`site`)
+	sites?: true
+	// capability `lines` (protocol 1.2): the result carries the lines of the declared code files that ran while the command was answered
+	lines?: true
 }
 #Steps: {id: int, op: "steps", items: [...#Item], release?: [...int], ...}
 #Release: {id: int, op: "release", snaps: [...int], ...}
@@ -66,10 +70,12 @@ package spectron
 	park: int & >=1
 	// the time in milliseconds the adapter waits for a command to make progress (twice it is less than the time a request has)
 	hangMs?: int & >=1
+	// capability `lines` (protocol 1.2): the reply carries the lines A ran up to the call it is held before
+	lines?: true
 	...
 }
 // `observeCalls`: the result carries the calls A makes from the one it was held before on, each with the world just before it; `reply` is reserved for `decide` and not sent by this version
-#Resume: {id: int, op: "resume", run: int, observe?: false, fingerprint?: true, keep?: true, observeCalls?: true, reply?: #Reply, ...}
+#Resume: {id: int, op: "resume", run: int, observe?: false, fingerprint?: true, keep?: true, observeCalls?: true, sites?: true, lines?: true, reply?: #Reply, ...}
 #Abort: {id: int, op: "abort", run: int, ...}
 // reserved: an adapter answers an error of kind `unsupported`, as it does to an op it does not know
 #Reserved: {id: int, op: "decide", ...}
@@ -89,10 +95,18 @@ package spectron
 // what differs from the world the item started from: rows added or changed (in full), refs removed, outbox entries added and removed (a multiset)
 #Changes: {rows: [string]: {state: string, fields: [string]: #Value}, removed: [...string], outboxAdded: [...#OutEntry], outboxRemoved: [...#OutEntry]}
 
+// where in the code under test (a file `code` declared, relative to the adapter's working directory) a call was made from
+#Site: {file: string & !="", line: int & >=1, function: string}
+// the lines of the declared code files that ran: ranges (inclusive, sorted, merged) by file
+#Lines: [string]: [...[int & >=1, int & >=1]]
+
 #Result: {
 	reply: #Reply
-	// with `observeCalls`: `observe` is the world just before the call (the call has not been made); `pausable: false`: the code cannot be held before this call
-	calls?:       [...{label: string, observe?: #Observed, pausable?: bool, ...}]
+	// with `observeCalls`: `observe` is the world just before the call (the call has not been made); `pausable: false`: the code cannot be held before this call;
+	// with `sites`: `site` is where the call was made from
+	calls?:       [...{label: string, observe?: #Observed, pausable?: bool, site?: #Site, ...}]
+	// with `lines`: the lines that ran while the command was answered
+	lines?:       #Lines
 	// the label of the call made to fail, whose answer was lost, or which timed out and took effect late
 	injected?:    string
 	observe?:     #Observed
@@ -118,6 +132,8 @@ package spectron
 		// the most items the adapter takes in one `steps` (the tool sends no more), and the time in milliseconds it needs for one item
 		maxItems?:      int & >=1
 		itemTimeoutMs?: int & >=1
+		// the files of the code under test (protocol 1.2), by path relative to the adapter's working directory, with the SHA-256 of each: what `sites` and `lines` name
+		code?: [string]: #Sha256
 		...
 	}
 	...
@@ -134,10 +150,10 @@ package spectron
 // `run` is the number of the request's run, in every reply to `start` and `resume`
 #HungReply: {id: int, run: int, hung: #Hung, ...}
 // `start` is answered by one of these: the command is held before the call (`observe`: the world the code holds there), or it made fewer calls than park and ended, or #HungReply
-#StartParkedReply: {id: int, run: int, parked: {label: string, call: int & >=1, ...}, observe: #Observed, ...}
-#StartFinishedReply: {id: int, run: int, finished: {reply: #Reply, calls: int & >=0, ...}, ...}
+#StartParkedReply: {id: int, run: int, parked: {label: string, call: int & >=1, lines?: #Lines, ...}, observe: #Observed, ...}
+#StartFinishedReply: {id: int, run: int, finished: {reply: #Reply, calls: int & >=0, lines?: #Lines, ...}, ...}
 // `resume` is answered by this or #HungReply; `b` is B's result when B was blocked and ended after A; `calls` are A's calls from the one it was held before on
-#ResumeReply: {id: int, run: int, finished: #Result & {b?: {reply: #Reply, ...}}, ...}
+#ResumeReply: {id: int, run: int, finished: #Result & {b?: {reply: #Reply, lines?: #Lines, ...}}, ...}
 #AbortReply: {id: int, run: int, ok: true, leaked?: bool, ...}
 // the kinds this version names are: bad-request (a request the adapter cannot read or that is out of range or out of order), unsupported (an op or a capability it has not),
 // not-found (a name or a handle it does not know), internal (its own failure); the tool reads any other kind as an error too, and prints it

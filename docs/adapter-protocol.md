@@ -19,6 +19,9 @@ as though it had. An adapter that skips a command, replays a recording, or repor
 - The report says which adapter answered: its `implementation` and, when it declares `sources`, a digest of them (`Adapter: <implementation>; sources sha256:<digest>`), so that a report
   from a changed adapter is a different report. An adapter declares `sources` as `{"<file name>": "<sha-256 of the file, hex>"}` in its `hello`; the digest is the SHA-256 of the lines
   `<name>\t<sha-256>\n`, sorted by name. An adapter that declares none is reported `sources not declared`.
+- `code`, `sites` and `lines` are the adapter's word like everything else it says: a report that names a line (`@code`, `--html`) names the line the adapter said, in the file whose hash the adapter declared. The tool checks that
+  a `site` names a file of `code`, that a `lines` names only files of `code`, that ranges are sorted, merged, and within the file (`--html`, which reads the files), and that the same request gives the same answer; it cannot
+  tell that the lines ran.
 - The checks the tool can make, it makes, and they are what an adapter must pass: a failed run reports the outside calls its dry run made up to the failed one (see `steps`), the same command
   from the same state gives the same answer, the code starts in the specification's initial world, every value is of the right type, and a lost answer leaves a trace (below). They catch the careless
   adapter, not the dishonest one.
@@ -75,6 +78,8 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   major version is answered with an error of kind `bad-request` (the adapter goes on: a later `hello` of a version it speaks is answered). `spectron-adapter/1.1` adds the capabilities `lose` and `late` and the points `{lose:k}` and `{late:k}`; an adapter
   that declares either replies `spectron-adapter/1.1`. The tool keeps sending `spectron-adapter/1`, and gates on the capability only, never on the minor: a 1.1 adapter that does not declare `lose` answers
   `{lose:k}` with `unsupported` (and `{late:k}` likewise without `late`), a 1.0 adapter would answer `bad-request`, so the tool never sends `{lose:k}` or `{late:k}` without the capability.
+  `spectron-adapter/1.2` adds the `hello` field `code`, the capabilities `sites` and `lines`, the request fields `sites` and `lines`, and the result fields `site` and `lines`; an adapter that declares any of them replies
+  `spectron-adapter/1.2`. The tool still sends `/1`, gates on the capability only, and never sends `sites` or `lines` to an adapter that does not declare them (an adapter ignores a field it does not know in any case).
 - **Values.** Every number in a message is an integer in ±2^53 − 1 written without a fraction or an exponent (`7`, never `7.0`, `7e0`, `"7"`). A field's or a payload's value is an integer or a boolean,
   and nothing else: a string where an integer is observed is not equal to it, and is an error. An absent value (`int?`, `bool?`) is **left out** of `fields` and `payload`, never written as `null`; a `null` there
   is an error. Names (a row's `m/1`, a state, an effect, a label) are strings, compared exactly.
@@ -127,6 +132,11 @@ list, possibly empty) and, optionally, to `sources`, `maxItems` and `itemTimeout
 the mutant `flag`); a process that does not serve that name is exit 2, naming the names it serves. A reply MAY carry `program`, an echo of the one the tool sent; **an echo that differs is refused**
 (the adapter is not serving the program the row is run against). The `hello` is the first request; the adapter answers it before anything else.
 
+**`code` (protocol 1.2), per adapter, optional.** `"code": {"<path>": "<sha-256 of the file, hex>"}` lists the files of the **code under test** (the files a report may point at). A path is relative to the adapter's
+working directory, written with `/`, not absolute, and has no `..` and no empty segment; the tool refuses a `code` that is malformed (exit 2). When the tool starts the adapter it starts it in its own working directory, so a
+path is relative to the directory the tool runs in (with `--adapter-parent` the two directories must be the same: the report reads the files from the tool's own). `sites` or `lines` declared with no `code` is a warning, and
+the capability is treated as absent. The hashes say which version of the code a report points into; the report that prints a line of a file the tool reads (`--html`) checks the file against its hash.
+
 ### Capabilities
 
 An adapter declares what it can do; a row is run only when the adapter declares what the row needs. A row the adapter cannot serve is reported
@@ -142,6 +152,8 @@ An adapter declares what it can do; a row is run only when the adapter declares 
 | `late` | an item's points may be `{late:k}`: the k-th outside call times out before it takes effect, and the adapter makes it after the command (needs `points` and `fault` too) | fault rows whose check declares `late` |
 | `pause` | the code can be held before an outside call while another command runs, and resumed or given up (`start`, `resume`, `abort`) | `inter` |
 | `changes` | an item may ask `"observe":"changes"`: the result carries what differs from the world the item started from, and the digest of the whole world (see The digest of a world) | optional; an adapter without it is never sent `observe: "changes"`: the tool leaves `observe` out and the result carries the whole world |
+| `sites` | with `"sites":true` on an item whose `points` is not `"none"`, or on `resume` (with `observeCalls`), each call of `calls` carries `site`: the innermost frame of the caller that is in a `code` file (`{"file": <a key of code>, "line": <1 or more>, "function": <the adapter's text for the function>}`). A call with no such frame has no `site`. The tool only asks for it in the dry run of a report (`--where`, `--html`) | optional |
+| `lines` | with `"lines":true` on an item, on `start`, on B's step while A is held, or on `resume`, the result carries `lines`: the lines of the `code` files that ran while that command (or, for a held run, that part of it) was answered, `{"<a key of code>": [[from, to], ...]}`, ranges inclusive, sorted and merged, files sorted, `{}` when none. It is a set of lines, not an order | optional |
 | `fingerprint` | the code's own state, as a text, can be asked for: it keeps two states apart that look alike from outside | optional |
 | `batch` | an adapter that serves `steps` with several items | optional; an adapter without it is sent one item at a time |
 | `variants` | the `variants` op: the real inputs behind one command | optional |
@@ -214,6 +226,8 @@ An **item** says: from this state, give the code this command, and tell me this 
 | `observe` | `false` when the world is not wanted after the command; `"changes"` when only what differs from the world the item started from is wanted, with the digest of the whole world (capability `changes`; see The digest of a world); absent: the whole world is |
 | `fingerprint` | `true` when the code's fingerprint after the command is wanted |
 | `keep` | `true` when the state after the command is to be kept: its handle comes back as `snap` |
+| `sites` | `true` (capability `sites`) with `points` other than `"none"`: each call of `calls` comes with `site`, where in the code it was made from |
+| `lines` | `true` (capability `lines`): the result carries `lines`, the lines of the code files that ran while the command was answered |
 | `observeCalls` | `true` with `points: "record"`: each call of `calls` comes with `observe`, the world the code holds just before that call (see `pause`) |
 
 A `create` command makes an instance of a machine (`input` are its starting fields, `state` a start state other than the initial one); `send` is an event from outside the system, `env` an event from the environment (a timer, a
@@ -224,7 +238,8 @@ A **result** is, in the order of the items, one object:
 | field | meaning |
 | --- | --- |
 | `reply` | what the code answered: `{"kind":"applied"}` the command took effect; `{"kind":"refused","why":...}` the code declined it and changed nothing; `{"kind":"aborted","why":...}` the code gave the command up; `{"kind":"crashed","why":...}` the code failed. In sequential replay a command the specification applies must be answered `applied`, and one it refuses `refused`; any other reply (`aborted`, `crashed`) is a difference, reported with its `why`. In fault replay the reply to the failed command is the code's own, except that `applied` claims the command took effect, and the world must then be the specification's |
-| `calls` | the outside calls it made, in order, `[{"label":"Port.method"}]`: present when the item asked for `points`. For a `{"fail":k}`, `{"lose":k}` or `{"late":k}` item they are the calls up to and including the failed (lost, or timed-out) one. With `observeCalls` each carries `observe` (the world just before the call), and `"pausable":false` when the code cannot be held before it (see `pause`) |
+| `calls` | the outside calls it made, in order, `[{"label":"Port.method"}]`: present when the item asked for `points`. For a `{"fail":k}`, `{"lose":k}` or `{"late":k}` item they are the calls up to and including the failed (lost, or timed-out) one. With `observeCalls` each carries `observe` (the world just before the call), and `"pausable":false` when the code cannot be held before it (see `pause`); with `sites`, `site` too |
+| `lines` | with `lines`: `{"<file>": [[from, to], ...]}`, see Capabilities |
 | `injected` | the label of the call that was made to fail, whose answer was lost, or which timed out and took effect late, when the item had `{fail:k}`, `{lose:k}` or `{late:k}` |
 | `observe` | the world after the command: present unless the item said `"observe":false` or `"observe":"changes"` |
 | `changes`, `digest` | with `"observe":"changes"`: what differs from the world the item started from, and the digest of the whole world after the command (see The digest of a world) |
@@ -348,6 +363,10 @@ call (counting from 1) is reached. **Every reply to `start` and to `resume` carr
   dry run, so the code is not deterministic and the replay cannot say anything.
 - `{"run": n, "hung": {"who": "A", "afterMs": t, "leaked": false}}`: A neither reached the call nor ended within `hangMs` (see Hung). The run is over.
 
+**Lines of a held run (capability `lines`).** With `"lines":true` on `start`, `parked` (and `finished`) carries `lines`: the lines A ran **up to the call it is held before**. B's step while A is held, with `"lines":true`, carries
+the lines B ran. `resume` with `"lines":true` carries `lines` in `finished`: the lines A ran **after** it was resumed, and in `finished.b` the lines B ran after A (when B was blocked). The three are disjoint segments of the pair, not
+one set. Tracing ends with the run, a `hung` or an `abort` included.
+
 **Which world.** The world of `parked`, of each call of `calls` and of every `observe` while a run is held is the committed state as another client of the code would read it (see `observe`): the adapter reads it on a
 thread that is not A's, in the same way each time. What A has done and not committed is not in it.
 
@@ -431,7 +450,7 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 1. Open the files named by `SPECTRON_ADAPTER_REQUESTS` (read) and `SPECTRON_ADAPTER_REPLIES` (write) if they are set, else use stdin and stdout. Read a line, answer it with one line, flush after each.
    Print nothing else on the channel; the code under test may log to stderr, and to stdout on pipes (on stdio, point the process's stdout at stderr once the protocol has its own copy of the descriptor).
    End when the tool does (watch your parent: a thread that polls it works even while the code under test blocks the rest of the process), and within two seconds of `bye`.
-2. Answer `hello` with `protocol: "spectron-adapter/1"` (`"spectron-adapter/1.1"` if you declare `lose` or `late`) and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
+2. Answer `hello` with `protocol: "spectron-adapter/1"` (`"spectron-adapter/1.1"` if you declare `lose` or `late`, `"spectron-adapter/1.2"` if you declare `sites` or `lines`) and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
    `itemTimeoutMs` if you have limits. Declare only what you do: `snapshot` and `points` and `fault` for sequential and fault rows, `lose` for fault rows whose check declares `lost`, and `late` for those that declare `late`.
 3. Keep one instance of the code under test. `reset` rebuilds it. A snapshot is any value from which the state can be restored (a copy, an id into a store, a database savepoint): hand out integers.
 4. For each item: restore `from` unless it is `"current"`; set the clock to `now`; run the command through the code's real entry point (the one a service's request would reach), with its outside ports wrapped so that
@@ -456,7 +475,7 @@ without a fraction or an exponent, booleans, no `null`, no string); that `change
 the test vectors of The digest of a world); `steps` batching (up to `maxItems`), `keep`, `release` and `from: "current"`; the `calls` of a dry run and of a `{fail:k}` run (the first k, `injected` the k-th, and, when
 the run says `applied`, the world the same command leaves without the failure); the same of a `{lose:k}` run (check `lose`), and that what it leaves in the outbox beyond the failure before the call is
 what the command adds without a failure (the call was made once), with a warning when a lost answer leaves the world a failure before the call leaves at every call tried; the same of a `{late:k}` run (check `late`: the late call is made once, after the command); the held run (`start`, `observe`, B's `steps`, `resume` with `observeCalls`, `abort`, the errors while a run is held); the error kinds of bad requests; that the adapter ends after `bye`,
-when its input closes, and when the process that started it is killed; and that nothing but protocol lines is on the channel.
+when its input closes, and when the process that started it is killed; and that nothing but protocol lines is on the channel. For an adapter that declares `code`, it checks that every path is well formed, and, for `sites`, that each call of a record run carries a `site` in a file of `code` (or none) and that the same run gives the same sites; for `lines`, that the lines of a run are named files of `code`, sorted and merged, the same for the same run, and that the three segments of a held run (up to the park, after the resume, B's) are each answered.
 
 **What the kit cannot establish.** It talks to the adapter and compares the adapter with itself. It cannot see the code under test, so it cannot tell that the adapter really calls that code: an adapter that
 answers from a recording, skips a command, or reports a dry run's calls for a failed run is consistent with itself, and passes (see Trust). It cannot tell that what the adapter observes is the code's state, that a

@@ -689,5 +689,63 @@
    "nosuch-check",
    "is not a check"
   ]
+ },
+ {
+  "name": "an adapter that declares code, sites and lines passes the kit's checks of them",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,sites,lines"
+  ],
+  "exit": 0,
+  "ok": [
+   "hello",
+   "sites",
+   "lines",
+   "pause-run"
+  ],
+  "contains": [
+   "0 failed"
+  ]
+ },
+ {
+  "name": "a site that names a file the adapter did not declare in code fails the sites check",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a",
+   "--caps",
+   "snapshot,points,fingerprint,batch,variants,sites",
+   "--mode",
+   "bad-site"
+  ],
+  "only": [
+   "sites"
+  ],
+  "exit": 1,
+  "fail": [
+   "sites"
+  ]
+ },
+ {
+  "name": "lines whose ranges are not merged fail the lines check",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a",
+   "--caps",
+   "snapshot,points,fingerprint,batch,variants,lines",
+   "--mode",
+   "bad-lines"
+  ],
+  "only": [
+   "lines"
+  ],
+  "exit": 1,
+  "fail": [
+   "lines"
+  ]
  }
 ]
