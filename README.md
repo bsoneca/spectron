@@ -531,6 +531,7 @@ Done here: suspend ports (`Wrap`, `Blocking`), a one-call suite (`SpectronSuite`
 ```
 README.md               this file
 HOWTO.md                adding a flow: specification, overlay, adapter, traces, running, gaps
+skills/spectron/        SKILL.md: an agent skill that walks an agent through checking a project's code with spectron (which check, writing a flow, running it, using it as a gate)
 LICENSE, NOTICE         GPL-3.0
 run.sh                  every check; exits 0 only when every row holds
 docs/                   adapter-protocol.md (the contract of the adapter protocol), adapters.md (write an adapter, with the Python adapter as the example), transcripts/ (two worked exchanges, regenerated and vetted by run.sh)
