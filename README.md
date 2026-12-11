@@ -46,13 +46,14 @@ Difference: outbox contact_check/1 send_code: specification 1, code 2
 
 ## Quick start
 
-You need [Deno](https://deno.com) 2.9.7, [CUE](https://cuelang.org) v0.18.0 (exactly these versions), a JDK 21,
-`jq` and Python 3.9 or newer. Then:
+You need [CUE](https://cuelang.org) v0.18.0, a JDK 21, `jq` and Python 3.9 or newer. Then:
 
 ```bash
 git clone https://github.com/bsoneca/spectron && cd spectron
 ./run.sh
 ```
+
+`run.sh` downloads the Deno it builds with (2.9.7, checked against a pinned hash) the first time; set `DENO` to use your own.
 
 `run.sh` builds the `spectron` binary into `dist/`, runs every example and every test, and exits 0 only when all
 of them pass. The first run downloads the pinned dependencies (CUE modules, Deno packages, and Gradle with the Kotlin

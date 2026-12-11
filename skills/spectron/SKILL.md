@@ -32,7 +32,7 @@ spectron --version || ls "$SPECTRON_HOME/dist/spectron"
 ```
 
 The binary is `dist/spectron`, built by `"$SPECTRON_HOME/run.sh"`, which also runs the whole suite
-(about 20 minutes) and needs Deno 2.9.7, cue v0.18.0 exactly, a JDK 21, jq and python3 3.9 or newer
+(about 20 minutes) and needs cue v0.18.0 exactly, a JDK 21, jq and python3 3.9 or newer; it fetches Deno 2.9.7 (checked against a pinned hash) itself unless `DENO` names one
 (README.md, "Quick start"). Put the binary on the `PATH` as `spectron`, and rebuild it when you update the
 clone. A run of the binary needs no JVM, no Deno and no network; writing a flow needs cue v0.18.0. Never change spectron from the
 project you are checking: a defect in the tool is reported, not worked around.
