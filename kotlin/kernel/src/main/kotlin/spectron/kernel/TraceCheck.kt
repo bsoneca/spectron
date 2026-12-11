@@ -30,7 +30,7 @@ class Trace(val spec: String?, val covers: Map<String, String>, val rows: List<T
     val snapshot: Boolean get() = covers.isNotEmpty() && covers.values.all { it == "snapshot" }
 }
 
-/** The trace file's text: JSON lines, a header first, then one row per line (the format is in README.md, "The input formats"). Every error names the file, the line and the field. */
+/** The trace file's text: JSON lines, a header first, then one row per line (the format is in flows/README.md, the trace format). Every error names the file, the line and the field. */
 object TraceParser {
     private val mapper = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
     private val MAX = BigInteger.valueOf(9007199254740991L)
