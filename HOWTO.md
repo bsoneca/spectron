@@ -100,11 +100,11 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
 
 ### 4. Traces (optional)
 
-A trace is what a system did, as a JSON-lines file (`flows/<flow>/traces/*.jsonl`). It can come from a program in any language: nothing in the file is specific to the JVM, and `dist/spectron trace <file> [--spec <program.json>] [--out <report>]` checks it. `schema/trace.cue` says what a line is (`#TraceHeader`, `#TraceRow`).
+A trace is what a system did, as a JSON-lines file (`flows/<flow>/traces/*.jsonl`). It can come from a program in any language: nothing in the file is specific to the JVM, and `dist/spectron trace <file> [--spec <program.json>] [--out <report>]` checks it. `schema/trace.cue` says what a line is (`#TraceHeader`, `#TraceRow`). The file is a regular file (the check reads it once, by line, and a pipe such as `/dev/stdin` is refused: write the export to a file first).
 
-**The file.** UTF-8, no byte order mark, one JSON object per line; a line ends with LF, CRLF or CR, the last needs no end, and a blank line is skipped (lines are numbered by their place in the file, blank ones too). The first line may be a header, the others are rows; a header anywhere else is an error.
+**The file.** UTF-8, no byte order mark, one JSON object per line; a line ends with LF, CRLF or CR, the last needs no end, and a blank line is skipped (lines are numbered by their place in the file, blank ones too). The first line may be a header, the others are rows; a header anywhere else is an error. A line that is not valid, a key that is not one of those below, an event, a payload field or a machine the program does not have, and a first line that has the keys of a row but no `machine`, are errors (exit 2) that name the file, the line and the field: a misspelt name is never taken to be a key that is ignored.
 
-**The header** `{"spec": "../cancel.json", "covers": {"order": "all"}}`: `spec` is the program, relative to the trace file (`--spec` wins; one of them is needed); `covers` has one value per machine, and a machine it does not name is `all`; a value is `all`, `own`, `creation` or `snapshot`, and naming a machine the program does not have is an error. With no header every machine is `all`.
+**The header** `{"spec": "../cancel.json", "covers": {"order": "all"}}`: `spec` is the program, relative to the trace file (`--spec` wins; one of them is needed); `covers` has one value per machine, and a machine it does not name is `all`; a value is `all`, `own`, `creation` or `snapshot`, and naming a machine the program does not have is an error. With no header every machine is `all`. Only `spec` and `covers` are header keys.
 
 **A row** is one write of one instance:
 
@@ -114,26 +114,41 @@ A trace is what a system did, as a JSON-lines file (`flows/<flow>/traces/*.jsonl
 | `key` | integer, -2147483648 to 2147483647 | the instance |
 | `from` | string, null or absent | the state before the write; absent or null when the write created the instance |
 | `to` | string | the state after |
-| `at` | integer, within ±(2^53 - 1) | the instant of the write; it never goes back in a trace, and rows of one `tx` share it. Only a snapshot may leave it out |
-| `event` | string, null or absent | the event that caused the write, on the instance it was sent to |
-| `payload` | object of integer, boolean or null, or absent | the event's payload; a payload field the row does not name ranges over its domain |
+| `at` | integer, within ±(2^53 - 1) | the instant of the write, in the program's clock unit (below); it never goes back in a trace, and rows of one `tx` share it. Only a snapshot may leave it out |
+| `event` | string, null or absent | the event that caused the write, on the instance it was sent to; an event the machine does not have is an error |
+| `payload` | object of integer, boolean or null, or absent | the event's payload; a field the event does not have is an error, and a payload with no `event` must be one some event of the machine takes (else the step is a violation); a payload field the row does not name ranges over its domain |
 | `fields` | object of integer, boolean or null, or absent | the fields the row shows after the write; a field left out is unconstrained, `null` says it is absent |
 | `tx` | string, integer or absent | rows with the same `tx` are one transaction (one commit of the specification may move several rows) |
 
-An integer is written with no fraction or exponent (`1.0` and `1e2` are not integers). A key the row does not need (`note`, a request id) is ignored. A field of the wrong kind is an error that names the file, the line and the field: `t.jsonl:7: key must be an integer within ±2^31, and is a string`. Exit 0 the trace conforms, 1 it does not, 2 the file or the program is not usable (a world set capped at 1000 is also 2).
+An integer is written with no fraction or exponent (`1.0` and `1e2` are not integers). A field of the wrong kind is an error that names the file, the line and the field: `t.jsonl:7: key must be an integer within ±2^31, and is a string`.
+
+**Transactions.** Only rows that are next to each other and have the same `tx` are one step; `tx: 1` and `tx: "1"` are the same transaction. A `tx` that comes back after another transaction (within the most recent 100000) would be split in two silently, so it is an error (exit 2): write the rows of a transaction together.
+
+**The clock.** `at` is a whole number of clock units: `at = floor(epoch_ms / bounds.clockMs)`, where `bounds.clockMs` is the program's (one hour, 3600000, when it does not say). The rounding is down, so two writes in the same unit have the same `at`, and writes a unit apart differ by one: a window in the program (`within`, `fresh`) is a count of these units. From a log with an ISO-8601 time: `jq -c '{machine: "order", key: .id, from: .from, to: .to, at: ((.time | fromdateiso8601 * 1000) / 3600000 | floor), event: .event}'` (for `clockMs` 3600000). From SQL: `SELECT 'order' AS machine, id AS "key", old_status AS "from", new_status AS "to", floor(extract(epoch FROM changed_at) * 1000 / 3600000)::bigint AS at FROM order_history ORDER BY changed_at, id` (Postgres; one JSON object per row with `to_json`, or any exporter that writes one object per line). Order the export by time: a row whose `at` is lower than the one before it is an error.
 
 **A snapshot** (`covers` `snapshot` for every machine) is a table read once, one row per instance, with no history: `{"machine": "order", "key": 1, "to": "pending", "fields": {"shipped_at": 1}}`. Keys are 1 to n with no gap, each instance appears once, and the header lists every machine. The check asks whether some world within the bounds shows all the rows: reachable (exit 0, with the shortest commands that make it), not reachable (1, the rows no world shows), or not decided (2: more rows than the bounds allow, a value outside them, or a search cut by `bounds.depth`).
 
-**Exporting.** From a log: one line per state change, with the instance's key, the state it left and the state it entered, the clock value, and (if you log them) the event, its payload and the fields after the write; write the machine's name in `machine`. From a database: one row per write of an audit or history table (or a change feed) maps to one line; `jq -c '{machine: "order", key: .id, from: .old_status, to: .new_status, at: .changed_at_seconds, fields: {shipped_at: .shipped_at}}'` over a JSON export is the whole converter. `at` is in the unit the program's `bounds.clock` uses (a sequence number when the program has no clock). A table read once is a snapshot; split a real table into independent groups first (by the field the flow's reads match on), since the bounds allow few instances.
+**What passes, and what does not.** The check keeps the set of specification worlds the trace so far leaves (at most 1000). Each step is *allowed* (an outside or inside command explains it), *outside flow* (only a declared env arrow does), *not covered* (nothing explains it and the machine's coverage is partial: the row is taken as it is), or a *violation* (exit 1). Four things make a run exit non-zero though no step is a violation, and a run that is only a green exit is not to be trusted without them:
+
+- A trace of no rows is an error (exit 2): an export that found nothing is not a pass. `--allow-empty` says an empty trace is meant.
+- A world set that was capped at 1000 worlds is *not decided* (exit 2, always): leave out less (give the fields the instances were created with) or split the trace.
+- `--strict` fails (exit 1) every step that is *not covered*, and every step that is allowed only for a value the trace left out. `--max-not-covered N` fails a run with more than N steps not covered. (A state a row names that the program's machine does not have is listed by name, with the number of rows, in both reports, and its step is *not covered* under partial coverage: `--strict` fails it, and under complete coverage it is a violation.)
+- A step that is allowed only in the worlds where an input the trace left out had one value is marked `allowed, assuming signup/1.trusted=true` (text and JSON `assumedValues`) and counted: the specification could be satisfied, but only by taking the trace to have held that value.
+
+**The report.** With `--out <file>` the text goes to `<file>`, the JSON to `<file>.json`, and the terminal gets only the verdict line; with no `--out` the text goes to the terminal. The head has the counts (rows, steps, allowed, outside flow, not covered, violations, steps that assumed unrecorded moves, steps allowed only for an assumed value); the JSON has them as `counts`. The steps listed are those that are not plainly allowed (up to 1000; the rest are counted), so a report does not grow with the trace; `--verbose` lists every step (and holds them in memory, so it is for short traces). When the run fails with an error, the report files hold `error: <message>` (a binary that has given up the right to write cannot remove them).
+
+**Exporting.** From a log: one line per state change, with the instance's key, the state it left and the state it entered, the clock value (above), and (if you log them) the event, its payload and the fields after the write; write the machine's name in `machine`. From a database: one row per write of an audit or history table (or a change feed) maps to one line. A table read once is a snapshot; split a real table into independent groups first (by the field the flow's reads match on), since the bounds allow few instances.
 
 **What each `covers` value assumes** (the table with what each may conclude is in `flows/README.md`):
 
-- `all`: the trace holds every write, by anyone. A move the specification does not explain, from a state other than the one tracked, is a write the trace did not record: VIOLATION.
+- `all`: the trace holds every write, by anyone. A move the specification does not explain, from a state other than the one tracked, is a write the trace did not record: VIOLATION; so is a row with a `from` for an instance no row created and `startIn` does not allow.
 - `own`: the trace holds the flow's own writes only. Moves by other writers between two rows are bridged by the program's declared `env` arrows (the report says how many were assumed); a gap that leaves a state the flow owns by no declared arrow is a VIOLATION.
 - `creation`: only that rows exist, with the fields they show: no history is assumed.
 - `snapshot`: above.
 
 Choose the weakest value your exporter can honestly give. A row that names an `event` is judged against the rules with that payload.
+
+A report names the files it reads and writes by the paths it was given, and never quotes the text of the program a header points to (an error names the file and the position).
 
 ### 5. Running
 

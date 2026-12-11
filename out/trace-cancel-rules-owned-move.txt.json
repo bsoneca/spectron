@@ -4,9 +4,27 @@
   "verdict" : "violation",
   "exit" : 1,
   "capped" : false,
+  "counts" : {
+    "rows" : 1,
+    "steps" : 1,
+    "allowed" : 0,
+    "outsideFlow" : 0,
+    "notCovered" : 0,
+    "violations" : 1,
+    "propertiesBroken" : 0,
+    "assumedMoves" : 0,
+    "assumedValues" : 0
+  },
+  "unknownStates" : { },
+  "notAccepted" : [ ],
   "problemAtStep" : 1,
   "property" : null,
   "reason" : "order/7: canceled_after_shipment is owned by the flow (its arrows lead into it), and no declared arrow of any tier moves confirmed to canceled_after_shipment",
+  "listed" : {
+    "all" : false,
+    "steps" : 1,
+    "omitted" : 0
+  },
   "steps" : [ {
     "step" : 1,
     "line" : 2,
@@ -14,6 +32,7 @@
     "verdict" : "VIOLATION",
     "explainedBy" : [ ],
     "assumed" : [ ],
+    "assumedValues" : [ ],
     "worldsBefore" : 2,
     "worldsAfter" : 0
   } ]

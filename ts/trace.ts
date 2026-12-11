@@ -23,6 +23,9 @@ export type TraceRow = {
 };
 
 export const COVERS = ["all", "own", "creation", "snapshot"];
+/** The keys a header and a row may have; any other key is an error (a misspelt key must not be a key that is ignored). */
+export const HEADER_KEYS = ["spec", "covers"];
+export const ROW_KEYS = ["machine", "key", "from", "to", "at", "event", "payload", "fields", "tx"];
 
 export type Header = { spec: string | null; covers: Map<string, string>; line: number };
 /** A snapshot trace: every machine of the header is `snapshot` (each instance once, no history). */
@@ -189,6 +192,7 @@ class Cut {
 
 /** The rows' text of one line, as a header or a row. `snapshot`: the header said so, and `at` may be left out. */
 function row(c: Cut, line: number, o: Map<string, JVal>, snapshot: boolean): TraceRow {
+  for (const k of o.keys()) if (!ROW_KEYS.includes(k)) c.fail(k, `is not a key of a row (${ROW_KEYS.join(", ")})`);
   const machine = c.str(o.get("machine"), "machine");
   const key = c.int(o.get("key"), "key", -(2n ** 31n), 2n ** 31n - 1n, "within ±2^31");
   const fromV = o.get("from");
@@ -351,6 +355,7 @@ export class TraceFile {
 
   private cutHeader(o: Map<string, JVal>, line: number): Header {
     const c = new Cut(`${this.path}:${line}`);
+    for (const k of o.keys()) if (!HEADER_KEYS.includes(k)) throw new TraceParseError(`${this.path}:${line}: ${k} is not a key of a header (${HEADER_KEYS.join(", ")})`);
     const specV = o.get("spec");
     const spec = specV === undefined || specV === null ? null : c.str(specV, "spec");
     const coversV = o.get("covers");
@@ -388,6 +393,8 @@ export class TraceFile {
       if (!(v instanceof Map)) throw new TraceParseError(`${where}: not an object`);
       if (!v.has("machine")) {
         if (!first) throw new TraceParseError(`${where}: a header is only the first line`);
+        // a first line that has the keys of a row but no machine is a row with the machine left out, not a header
+        for (const k of ROW_KEYS) if (v.has(k)) throw new TraceParseError(`${where}: machine is missing`);
         return { header: v, line };
       }
       return row(new Cut(where), line, v, this.snapshot);

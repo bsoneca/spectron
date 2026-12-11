@@ -1,7 +1,7 @@
 // The lines of a trace file (JSON lines, UTF-8, no byte order mark): an optional header as the first line, then one row per write. `spectron trace` reads them as the
 // definitions below say; a line is checked by vetting it as JSON against #TraceHeader (the first line) or #TraceRow (the others), e.g.
 //   cue vet -c -d '#TraceRow' schema/trace.cue row.json
-// A key the definitions do not name is ignored by the tool, and is allowed here (the definitions are open).
+// A key the definitions do not name is an error for the tool, and is refused here (the definitions are closed).
 package spectron
 
 // The range of an integer in a trace: keys are 32-bit, every other integer is exact in a double.
@@ -13,7 +13,6 @@ package spectron
 	spec?: string
 	// what the trace holds, per machine (a machine not named is `all`): see flows/README.md
 	covers?: [string]: "all" | "own" | "creation" | "snapshot"
-	...
 }
 
 #TraceRow: {
@@ -31,5 +30,4 @@ package spectron
 	fields?: null | {[string]: null | bool | #TraceInt}
 	// rows with the same tx are one transaction; they share `at`
 	tx?: null | string | int
-	...
 }

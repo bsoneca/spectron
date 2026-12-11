@@ -2,9 +2,9 @@ Trace check of flows/cancel/traces/own-stays.jsonl
 specification: flows/cancel-app/cancel-app.json (cancel_app, rules v1)
 covers: order=own; coverage: order=partial
 2 rows, 2 steps checked
+steps: 1 allowed, 0 outside flow, 0 not covered, 1 violation; 0 with unrecorded moves assumed, 0 allowed assuming a value the trace left out
 
-  1. t=0  order/7 confirmed -> canceled
-       allowed: send order/7 cancel {permanent=true, canceled_at=0}
+Steps that are not plainly allowed (--verbose lists every step):
   2. t=1  order/7 confirmed -> canceling
        VIOLATION
 

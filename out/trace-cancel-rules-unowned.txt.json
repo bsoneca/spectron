@@ -4,9 +4,27 @@
   "verdict" : "no violation",
   "exit" : 0,
   "capped" : false,
+  "counts" : {
+    "rows" : 2,
+    "steps" : 2,
+    "allowed" : 1,
+    "outsideFlow" : 0,
+    "notCovered" : 1,
+    "violations" : 0,
+    "propertiesBroken" : 0,
+    "assumedMoves" : 0,
+    "assumedValues" : 0
+  },
+  "unknownStates" : { },
+  "notAccepted" : [ ],
   "problemAtStep" : null,
   "property" : null,
   "reason" : null,
+  "listed" : {
+    "all" : false,
+    "steps" : 1,
+    "omitted" : 0
+  },
   "steps" : [ {
     "step" : 1,
     "line" : 2,
@@ -14,15 +32,7 @@
     "verdict" : "not covered",
     "explainedBy" : [ ],
     "assumed" : [ ],
-    "worldsBefore" : 2,
-    "worldsAfter" : 2
-  }, {
-    "step" : 2,
-    "line" : 3,
-    "rows" : [ "order/7 pending -> canceling" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "send order/7 cancel {permanent=false, canceled_at=0}" ],
-    "assumed" : [ ],
+    "assumedValues" : [ ],
     "worldsBefore" : 2,
     "worldsAfter" : 2
   } ]

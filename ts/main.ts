@@ -2,8 +2,9 @@
 //
 //   spectron spec <program.json> [--out <file>]                 check 1; exit 0 every chart check passes and every property holds, 1 one does not
 //   spectron table <program.json> --out <file>                  the table of single-instance arrows (JSON lines); exit 0
-//   spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>]
+//   spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose]
 //                                                               check 3: recorded history (or a table read once) against the specification; exit 0 no violation, 1 a violation
+//                                                               (or, with --strict or --max-not-covered, steps that are not covered), 2 an error, a trace of no rows, or a capped world set
 //   spectron oracle <program.json> [--table <t.jsonl>] [--out <file>]
 //                                                               pronto's runtime asked every question of the table; exit 0 agree, 1 differ
 //   spectron --version
@@ -30,7 +31,7 @@ import { dirname, normalize, relative, resolve, sep } from "node:path";
 
 const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions]
        spectron table <program.json> --out <file> [--permissions]
-       spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--permissions]
+       spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--permissions]
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
        spectron --version
 (replay and gaps run on the JVM kernel today: see README.md)`;
@@ -66,11 +67,14 @@ function shownPath(p: string): string {
   return abs === cwd ? "" : abs.startsWith(cwd + sep) ? relative(cwd, abs) : abs;
 }
 
-/** Check 3: a trace, or a snapshot (a table read once), against a program. The trace is read as a stream, line by line, twice: once for the counts the head of the report states, once to write each step as it is judged. */
+/** Check 3: a trace, or a snapshot (a table read once), against a program. The trace is a regular file, read once, line by line; the report lists the steps that are not plainly allowed. */
 async function trace(args: string[]): Promise<number> {
-  const { positional, options } = parse(args, ["--spec", "--out"], ["--permissions"]);
+  const { positional, options } = parse(args, ["--spec", "--out", "--max-not-covered"], ["--permissions", "--strict", "--verbose", "--allow-empty"]);
   const out = options.get("--out");
   if (out) { removeStale(out); makeParent(out); }
+  const max = options.get("--max-not-covered");
+  if (max !== undefined && !/^[0-9]+$/.test(max)) throw new UsageError(`--max-not-covered needs a number of steps (0 or more), not ${max}`);
+  const opts = { cap: 1000, strict: options.has("--strict"), maxNotCovered: max === undefined ? null : Number(max), allowEmpty: options.has("--allow-empty") };
   let handle: Deno.FsFile;
   try {
     handle = Deno.openSync(positional);
@@ -87,13 +91,19 @@ async function trace(args: string[]): Promise<number> {
   const loaded = loadProgram(given ?? specAbs);
   const files = out ? ReportFiles.open(out, true) : null;
   giveUp("write");
-  const program = await withRules(loaded);
-  giveUp("read");
-  if (options.has("--permissions")) console.error(permissionLine());
-  const sink = files ? files.stream() : new ReportSink(null, null);
-  const code = check3(program, file, specShown, sink);
-  sink.close();
-  return code;
+  try {
+    const program = await withRules(loaded);
+    giveUp("read");
+    if (options.has("--permissions")) console.error(permissionLine());
+    const sink = files ? files.stream() : new ReportSink(null, null);
+    const code = check3(program, file, specShown, sink, opts, options.has("--verbose"));
+    sink.close();
+    return code;
+  } catch (e) {
+    // the report files are open and cannot be removed any more: they say that the run failed, so that no report of an earlier run, and no empty file, stands for this one
+    files?.fail(e instanceof Error ? e.message : String(e));
+    throw e;
+  }
 }
 
 async function main(args: string[]): Promise<number> {

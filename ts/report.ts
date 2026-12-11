@@ -96,49 +96,48 @@ export class ReportFiles {
     this.json?.close();
   }
 
+  /** The run failed: the files say so (they were opened before the process gave up writing, and cannot be removed now). */
+  fail(message: string) {
+    try {
+      put(this.text, `error: ${message}\n`);
+      if (this.json !== null) put(this.json, jsonPretty({ error: message, exit: 2 }) + "\n");
+    } finally {
+      this.text.close();
+      this.json?.close();
+    }
+  }
+
   /** The report in pieces: the text goes to stdout and to the text file, the JSON to the JSON file; a piece is written when enough is held. */
   stream(): ReportSink {
     return new ReportSink(this.text, this.json);
   }
 }
 
-/** A report written as it is made (a long trace's: the steps are never all held). */
+/** A report written in pieces: the text goes to its file, or to stdout when there is none (then the verdict line only goes to stdout); the JSON to its file. */
 export class ReportSink {
-  private text = "";
-  private json = "";
   constructor(private readonly textFile: Deno.FsFile | null, private readonly jsonFile: Deno.FsFile | null) {}
 
   addText(s: string) {
-    this.text += s;
-    if (this.text.length > 1 << 16) this.flushText();
+    if (this.textFile !== null) put(this.textFile, s);
+    else put(Deno.stdout, s);
   }
 
   addJson(s: string) {
-    this.json += s;
-    if (this.json.length > 1 << 16) this.flushJson();
+    if (this.jsonFile !== null) put(this.jsonFile, s);
   }
 
-  private flushText() {
-    const bytes = new TextEncoder().encode(this.text);
-    this.text = "";
-    for (let off = 0; off < bytes.length;) off += Deno.stdout.writeSync(bytes.subarray(off));
-    if (this.textFile !== null) put(this.textFile, bytes);
-  }
-
-  private flushJson() {
-    if (this.jsonFile !== null) put(this.jsonFile, this.json);
-    this.json = "";
+  /** The verdict line, on stdout, when the text went to a file. */
+  verdict(line: string) {
+    if (this.textFile !== null) put(Deno.stdout, line + "\n");
   }
 
   close() {
-    this.flushText();
-    this.flushJson();
     this.textFile?.close();
     this.jsonFile?.close();
   }
 }
 
-function put(file: Deno.FsFile, text: string | Uint8Array) {
+function put(file: { writeSync(p: Uint8Array): number }, text: string | Uint8Array) {
   const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
   for (let off = 0; off < bytes.length;) off += file.writeSync(bytes.subarray(off));
 }

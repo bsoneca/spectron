@@ -38,7 +38,10 @@ for (const c of cases) {
   const bytes: Uint8Array = c.bytes ? Uint8Array.from(c.bytes) : new TextEncoder().encode(c.text ?? c.lines.join(eol) + (c.noFinalEol ? "" : eol));
   Deno.writeFileSync(`${dir}/${name}/t.jsonl`, bytes);
   Deno.writeTextFileSync(`${dir}/${name}/program.json`, programText(c.program) + "\n");
-  list.push(`${dir}/${name}/t.jsonl|${dir}/${name}/program.json|${name}`);
+  // every case is run twice: as the unit case does (every step listed), and as a person would (the steps that are not plainly allowed)
+  const flags = [c.strict ? "--strict" : "", c.maxNotCovered !== undefined ? `--max-not-covered ${c.maxNotCovered}` : "", c.allowEmpty ? "--allow-empty" : ""].filter((x) => x).join(" ");
+  list.push(`${dir}/${name}/t.jsonl|${dir}/${name}/program.json|${name}|${flags} --verbose`);
+  list.push(`${dir}/${name}/t.jsonl|${dir}/${name}/program.json|${name}.brief|${flags}`);
   expect.push(JSON.stringify({ name, case: c.name, exit: c.error ? 2 : c.exit, error: c.error ?? [], steps: c.steps ?? null }));
 }
 Deno.writeTextFileSync(`${dir}/list.txt`, list.join("\n") + "\n");

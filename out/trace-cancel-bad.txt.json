@@ -4,25 +4,35 @@
   "verdict" : "violation",
   "exit" : 1,
   "capped" : false,
+  "counts" : {
+    "rows" : 2,
+    "steps" : 2,
+    "allowed" : 1,
+    "outsideFlow" : 0,
+    "notCovered" : 0,
+    "violations" : 1,
+    "propertiesBroken" : 0,
+    "assumedMoves" : 0,
+    "assumedValues" : 0
+  },
+  "unknownStates" : { },
+  "notAccepted" : [ ],
   "problemAtStep" : 2,
   "property" : "cancel_final",
   "reason" : "order/7 left canceled for canceling, and cancel_final says a canceled or canceled_after_shipment instance stays",
+  "listed" : {
+    "all" : false,
+    "steps" : 1,
+    "omitted" : 0
+  },
   "steps" : [ {
-    "step" : 1,
-    "line" : 2,
-    "rows" : [ "order/7 confirmed -> canceled" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "send order/7 cancel {permanent=true, canceled_at=0}" ],
-    "assumed" : [ ],
-    "worldsBefore" : 2,
-    "worldsAfter" : 2
-  }, {
     "step" : 2,
     "line" : 3,
     "rows" : [ "order/7 canceled -> canceling" ],
     "verdict" : "VIOLATION",
     "explainedBy" : [ ],
     "assumed" : [ ],
+    "assumedValues" : [ ],
     "worldsBefore" : 2,
     "worldsAfter" : 0
   } ]

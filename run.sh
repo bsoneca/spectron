@@ -406,16 +406,32 @@ echo "== the trace verb: the cases of ts/tests/cases/trace.json, and random trac
 "$deno" run -q --frozen --config ts/deno.json --allow-read --allow-write="$work/tcases" ts/tests/expand_trace_cases.ts "$work/tcases" | tee "$work/tcases.out"
 JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/trace_compare.sh "$work/tcases/list.txt" "$work/tcases/out" || { echo "FAIL: the two kernels differ on a trace case"; exit 1; }
 echo "ok   the trace cases give the same exit, text and JSON on both kernels"
-DENO="$deno" JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/trace_differential.sh "$diff_seed" "${trace_diff_programs:-300}" 10 "$work/trace-differential" | tee "$work/trace-differential.out"
-grep -q ' 0 differ$' "$work/trace-differential.out" || { echo "FAIL: the two kernels differ on a random trace"; exit 1; }
+# random traces of generated programs, of a flow with rules, of a flow with reducers, and of a program whose world set is too big to hold: valid ones and corrupted ones, on both kernels
+# (the same exit status and reports); each kind of corruption says how many were not accepted, and the kinds that are always caught, the valid ones and the capped ones are asserted
+DENO="$deno" JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/trace_differential.sh "$diff_seed" "${trace_diff_programs:-300}" 20 "$work/trace-differential" flows/cancel-rules/cancel-rules.json flows/cancel-app/cancel-app.json ts/tests/programs/wide.json | tee "$work/trace-differential.out"
+grep -q ' 0 differ, 0 expectations missed$' "$work/trace-differential.out" || { echo "FAIL: the two kernels differ on a random trace, or a trace was not judged as the generator knows it must be"; exit 1; }
 # a long trace is read as a stream: the memory of the check does not grow with its length (a million lines take about 180 MB and four and a half minutes on a laptop; this run reads a shorter one)
 stream_lines=100000
 awk -v n="$stream_lines" 'BEGIN{ print "{\"covers\":{\"order\":\"all\"}}"; for(i=0;i<n;i++){ k=int(i/2)%4+1; if(i%2==0) printf "{\"machine\":\"order\",\"key\":%d,\"from\":\"pending\",\"to\":\"error\",\"at\":0}\n",k; else printf "{\"machine\":\"order\",\"key\":%d,\"from\":\"error\",\"to\":\"pending\",\"at\":0}\n",k } }' >"$work/long.jsonl"
-/usr/bin/time -l "$spectron" trace "$work/long.jsonl" --spec flows/cancel/cancel.json --out "$work/long.txt" >/dev/null 2>"$work/long.time" || { cat "$work/long.time"; echo "FAIL: the long trace"; exit 1; }
+/usr/bin/time -l "$spectron" trace "$work/long.jsonl" --spec flows/cancel/cancel.json --out "$work/long.txt" >"$work/long.stdout" 2>"$work/long.time" || { cat "$work/long.time"; echo "FAIL: the long trace"; exit 1; }
 rss_mb=$(( $(awk '/maximum resident set size/ {print $1}' "$work/long.time") / 1048576 ))
 (( rss_mb < 400 )) || { echo "FAIL: a trace of $stream_lines lines took $rss_mb MB: it is not read as a stream"; exit 1; }
 grep -q "^$stream_lines rows, $stream_lines steps checked" "$work/long.txt" || { echo "FAIL: the long trace was not all checked"; exit 1; }
 echo "ok   a trace of $stream_lines lines is checked in $rss_mb MB, as a stream"
+# with --out the terminal gets only the verdict line, and the report lists the steps that are not plainly allowed, not every step
+(( $(wc -l <"$work/long.stdout") == 1 )) && grep -q '^Verdict: ' "$work/long.stdout" || { echo "FAIL: with --out the binary says more than its verdict on stdout"; exit 1; }
+{ (( $(wc -l <"$work/long.txt") < 2100 )) && grep -q '^ *\.\.\. 99000 more steps not listed' "$work/long.txt"; } || { echo "FAIL: the report of a long trace lists every step"; exit 1; }
+# an error leaves a report file that says so, never an empty one nor the report of an earlier run
+printf '%s\n' '{"covers":{"order":"all"}}' '{"machine":"order","key":1,"from":"pending","to":"error","at":3}' '{"machine":"order","key":1,"from":"error","to":"pending","at":1}' >"$work/back.jsonl"
+code=0; "$spectron" trace "$work/back.jsonl" --spec flows/cancel/cancel.json --out "$work/back.txt" >/dev/null 2>&1 || code=$?
+[[ "$code" == 2 ]] && grep -q '^error: .*goes back in time' "$work/back.txt" && grep -q '"exit" : 2' "$work/back.txt.json" || { echo "FAIL: a trace that is an error leaves no report that says so (exit $code)"; exit 1; }
+echo "ok   a trace that is an error (exit 2) leaves reports that say so"
+# the program a header points to is never quoted in an error
+printf '%s\n' 'QUOTEDWORD is not a program' >"$work/quote-spec.txt"
+printf '{"spec":"%s","covers":{"order":"all"}}\n' "$work/quote-spec.txt" >"$work/quote.jsonl"
+"$spectron" trace "$work/quote.jsonl" >/dev/null 2>"$work/quote.err" || true
+{ ! grep -q 'QUOTEDWORD' "$work/quote.err" && grep -q 'not JSON' "$work/quote.err"; } || { echo "FAIL: an error quotes the program a header points to"; cat "$work/quote.err"; exit 1; }
+echo "ok   an error does not quote the file a trace header points to"
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0

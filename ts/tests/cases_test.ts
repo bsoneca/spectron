@@ -20,6 +20,7 @@ import { collisionChecks } from "../collision.ts";
 import { pins, versionLine } from "../version.ts";
 import { FileSource, MemorySource, TraceError, TraceFile } from "../trace.ts";
 import { check3 } from "../tracereport.ts";
+import { defaultOptions } from "../tracecheck.ts";
 import type { V } from "../fmt.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -414,7 +415,9 @@ const kinds: Record<string, Run> = {
     const bytes: Uint8Array = c.bytes ? Uint8Array.from(c.bytes) : new TextEncoder().encode(c.text ?? c.lines.join(eol) + (c.noFinalEol ? "" : eol));
     const file = new TraceFile(new MemorySource(bytes), "t.jsonl");
     let text = "", json = "";
-    const run = () => check3(program, file, "spec.json", { addText: (s) => { text += s; }, addJson: (s) => { json += s; } }, c.cap ?? 1000);
+    let shown = "";
+    const opts = { cap: c.cap ?? 1000, strict: c.strict ?? false, maxNotCovered: c.maxNotCovered ?? null, allowEmpty: c.allowEmpty ?? false };
+    const run = () => check3(program, file, "spec.json", { addText: (s) => { text += s; }, addJson: (s) => { json += s; }, verdict: (l) => { shown = l; } }, opts, c.verbose ?? true);
     if (c.error) {
       assert.throws(run, (e: Error) => {
         assert.ok(e instanceof TraceError, `${e}`);
@@ -430,6 +433,8 @@ const kinds: Record<string, Run> = {
     assert.equal(report.exit, exit, "the JSON report's exit");
     if (c.steps) assert.deepEqual(report.steps.map((s: Json) => s.verdict), c.steps, text);
     if (c.verdict) assert.equal(report.verdict, c.verdict);
+    assert.ok(shown.startsWith("Verdict: "), `the verdict line: ${shown}`);
+    if (c.counts) for (const [k, v] of Object.entries(c.counts)) assert.equal(report.counts[k], v, `counts.${k}: ${json}`);
     if (c.rows !== undefined) assert.ok(text.includes(`\n${c.rows} rows, `), `rows: ${text}`);
     for (const s of c.has ?? []) assert.ok(text.includes(s), `the report lacks "${s}":\n${text}`);
     for (const s of c.lacks ?? []) assert.ok(!text.includes(s), `the report has "${s}":\n${text}`);
@@ -443,7 +448,7 @@ const kinds: Record<string, Run> = {
     try {
       const file = new TraceFile(new FileSource(f), c.trace);
       let text = "", json = "";
-      const exit = check3(program, file, c.program, { addText: (s) => { text += s; }, addJson: (s) => { json += s; } });
+      const exit = check3(program, file, c.program, { addText: (s) => { text += s; }, addJson: (s) => { json += s; }, verdict: () => {} }, defaultOptions, c.verbose ?? false);
       assert.equal(exit, c.exit);
       assert.equal(text, Deno.readTextFileSync(c.report), "the text report");
       assert.equal(json, Deno.readTextFileSync(c.report + ".json"), "the JSON report");

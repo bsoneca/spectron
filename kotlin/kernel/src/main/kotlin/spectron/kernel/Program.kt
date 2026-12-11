@@ -137,7 +137,7 @@ class Program(
         fun load(path: Path): Program = parse(Files.readString(path), path.toString())
 
         fun parse(json: String, source: String = ""): Program {
-            val root = try { mapper.readTree(json) } catch (e: Exception) { throw ProgramError("$source: not JSON: ${e.message}") }
+            val root = try { mapper.readTree(json) } catch (e: Exception) { throw ProgramError("$source: not JSON" + ((e as? com.fasterxml.jackson.core.JsonProcessingException)?.location?.let { " at line ${it.lineNr} column ${it.columnNr}" } ?: "")) }
             checkRange(root, "", source)
             try { return build(root, source) } catch (e: ProgramError) { throw e } catch (e: Exception) {
                 throw ProgramError("$source: not a program: ${e.javaClass.simpleName} ${e.message}")

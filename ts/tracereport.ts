@@ -3,7 +3,8 @@
 import { describeCmd } from "./kernel.ts";
 import { jsonPretty } from "./fmt.ts";
 import type { StepResult, TraceSummary } from "./tracecheck.ts";
-import { traceExit } from "./tracecheck.ts";
+import { defaultOptions, notAccepted, traceExit } from "./tracecheck.ts";
+import type { TraceOptions } from "./tracecheck.ts";
 import type { Header, TraceFile } from "./trace.ts";
 import { isSnapshot, showRow, TraceError } from "./trace.ts";
 import type { SnapshotResult } from "./snapshot.ts";
@@ -11,22 +12,47 @@ import { checkSnapshot, snapshotExit, snapshotRow } from "./snapshot.ts";
 import { checkTrace } from "./tracecheck.ts";
 import type { Program } from "./program.ts";
 
+/** The steps a report lists: the ones that are not plainly allowed (every step with --verbose); at most LISTED_MAX of them, the rest are counted. */
+export const LISTED_MAX = 1000;
+export type Listed = { all: boolean; steps: StepResult[]; omitted: number };
+/** Allowed by the rules, with no move of others and no value the trace left out assumed, and no property broken. */
+export const plain = (s: StepResult): boolean => s.verdict === "allowed" && s.assumed.length === 0 && s.assumedValues.length === 0 && s.broken.length === 0;
+
+const plural = (n: number, one: string, many = one + "s"): string => `${n} ${n === 1 ? one : many}`;
+
 export function traceHead(file: string, specShown: string, r: TraceSummary, header: Header): string {
   const p = r.program;
   const names = [...p.machines.keys()];
+  const c = r.counts;
   return `Trace check of ${file}\n` +
     `specification: ${specShown} (${p.name}, rules ${p.rules})\n` +
     `covers: ${names.map((m) => `${m}=${header.covers.get(m) ?? "all"}`).join(", ")}; coverage: ${names.map((m) => `${m}=${p.isComplete(m) ? "complete" : "partial"}`).join(", ")}\n` +
-    `${r.rows} rows, ${r.steps} steps checked${r.capped ? " (a world set was capped)" : ""}\n\n`;
+    `${r.rows} rows, ${r.steps} steps checked${r.capped ? " (a world set was capped)" : ""}\n` +
+    `steps: ${c.allowed} allowed, ${c["outside flow"]} outside flow, ${c["not covered"]} not covered, ${plural(c.VIOLATION, "violation")}; ` +
+    `${r.assumedMoves} with unrecorded moves assumed, ${r.assumedValues} allowed assuming a value the trace left out\n\n`;
 }
 
 export function stepText(s: StepResult): string {
   const by = s.explainedBy.length > 0
     ? ": " + s.explainedBy.slice(0, 3).join(" | ") + (s.explainedBy.length > 3 ? ` (+${s.explainedBy.length - 3} more)` : "")
     : s.note !== null ? `: ${s.note}` : "";
+  const assuming = s.assumedValues.length === 0 ? "" : `, assuming ${s.assumedValues.join(", ")}`;
   const assumed = s.assumed.length === 0 ? "" : `; after ${s.assumed.length} unrecorded move${s.assumed.length === 1 ? "" : "s"} assumed: ${s.assumed.join(", ")}`;
   const broken = s.broken.map((b) => `; the rules allow it, but it breaks property ${b.property}: ${b.detail}`).join("");
-  return `  ${s.n}. t=${s.rows[0].at}  ${s.rows.map(showRow).join("; ")}\n       ${s.verdict}${by}${assumed}${broken}\n`;
+  return `  ${s.n}. t=${s.rows[0].at}  ${s.rows.map(showRow).join("; ")}\n       ${s.verdict}${assuming}${by}${assumed}${broken}\n`;
+}
+
+/** The steps, and the states the specification does not have: between the head and the verdict. */
+export function traceBody(r: TraceSummary, listed: Listed): string {
+  let out = listed.all ? "Every step:\n" : "Steps that are not plainly allowed (--verbose lists every step):\n";
+  if (listed.steps.length === 0) out += "  none\n";
+  for (const s of listed.steps) out += stepText(s);
+  if (listed.omitted > 0) out += `  ... ${plural(listed.omitted, "more step")} not listed (the counts above are of every step)\n`;
+  if (r.unknownStates.size > 0) {
+    out += "\nStates a row names that the specification does not have (a step that names one is not covered when the machine's coverage is partial; --strict fails it):\n";
+    for (const [k, n] of r.unknownStates) out += `  ${k}: ${plural(n, "row")}\n`;
+  }
+  return out;
 }
 
 export function traceTail(r: TraceSummary): string {
@@ -43,42 +69,52 @@ export function traceTail(r: TraceSummary): string {
     out += `Verdict: PROPERTY BROKEN at step ${p.n} (${p.broken.map((b) => b.property).join(", ")})${capNote("finding")}\n`;
     for (const x of p.broken) out += `  ${x.property}: ${x.detail}\n`;
     out += "  The step is allowed by the rules, and the property is broken in every world the trace so far leaves.\n";
+  } else if (r.capped) {
+    out += `Verdict: not decided: a world set was capped at ${r.options.cap} worlds, so the trace is neither accepted nor refused (exit 2)\n`;
   } else {
     const c = r.counts;
-    out += `Verdict: no violation (${r.steps} steps: ${c.allowed} allowed, ${c["outside flow"]} outside flow, ${c["not covered"]} not covered)\n`;
+    const counts = `${r.steps} steps: ${c.allowed} allowed, ${c["outside flow"]} outside flow, ${c["not covered"]} not covered`;
+    const no = notAccepted(r);
+    if (no.length > 0) out += `Verdict: not accepted: ${no.join("; ")} (${counts})\n`;
+    else out += `Verdict: no violation (${counts})\n`;
   }
   return out;
 }
 
-const STEPS = "@@steps@@";
-
-/** The JSON report, cut where the steps go: [the part before, the part after]. */
-function jsonParts(file: string, r: TraceSummary): [string, string] {
+const verdictOf = (r: TraceSummary): string => {
   const p = r.problem;
-  const text = jsonPretty({
+  if (p !== null) return p.verdict === "VIOLATION" ? "violation" : "property broken";
+  return r.capped ? "not decided" : notAccepted(r).length > 0 ? "not accepted" : "no violation";
+};
+
+export function traceJson(file: string, r: TraceSummary, listed: Listed): string {
+  const p = r.problem;
+  const c = r.counts;
+  return jsonPretty({
     trace: file,
     program: r.program.name,
-    verdict: p === null ? "no violation" : p.verdict === "VIOLATION" ? "violation" : "property broken",
+    verdict: verdictOf(r),
     exit: traceExit(r),
     capped: r.capped,
+    counts: {
+      rows: r.rows, steps: r.steps, allowed: c.allowed, outsideFlow: c["outside flow"], notCovered: c["not covered"], violations: c.VIOLATION,
+      propertiesBroken: p !== null && p.verdict !== "VIOLATION" ? 1 : 0, assumedMoves: r.assumedMoves, assumedValues: r.assumedValues,
+    },
+    unknownStates: Object.fromEntries(r.unknownStates),
+    notAccepted: p === null && !r.capped ? notAccepted(r) : [],
     problemAtStep: p?.n ?? null,
     property: p?.property ?? p?.broken[0]?.property ?? null,
     reason: p?.reason ?? p?.broken[0]?.detail ?? null,
-    steps: r.steps === 0 ? [] : STEPS,
+    listed: { all: listed.all, steps: listed.steps.length, omitted: listed.omitted },
+    steps: listed.steps.map(stepObj),
   }) + "\n";
-  if (r.steps === 0) return [text, ""];
-  const i = text.indexOf(`"${STEPS}"`);
-  return [text.slice(0, i) + "[ ", text.slice(i + STEPS.length + 2)];
 }
 
-export const traceJsonHead = (file: string, r: TraceSummary): string => jsonParts(file, r)[0];
-export const traceJsonTail = (file: string, r: TraceSummary): string => (r.steps === 0 ? "" : " ]" + jsonParts(file, r)[1]);
-
-export function stepJson(s: StepResult): string {
-  return jsonPretty({
+export function stepObj(s: StepResult) {
+  return {
     step: s.n, line: s.rows[0].line, rows: s.rows.map(showRow), verdict: s.verdict,
-    explainedBy: s.explainedBy, assumed: s.assumed, worldsBefore: s.worldsBefore, worldsAfter: s.worldsAfter,
-  }, 1);
+    explainedBy: s.explainedBy, assumed: s.assumed, assumedValues: s.assumedValues, worldsBefore: s.worldsBefore, worldsAfter: s.worldsAfter,
+  };
 }
 
 // ---- a snapshot
@@ -118,38 +154,43 @@ export function snapshotJson(file: string, r: SnapshotResult): string {
 }
 
 
-/** Where a report goes: the text (stdout and its file) and the JSON (its file), in pieces. */
+/** Where a report goes: the text (the file, or stdout when there is none), the JSON (its file), and, when the text has a file, the verdict line on stdout. */
 export interface Out {
   addText(s: string): void;
   addJson(s: string): void;
+  verdict(line: string): void;
 }
+
+/** The line of a text report that gives its verdict. */
+export const verdictLine = (text: string): string => text.split("\n").find((l) => l.startsWith("Verdict: ")) ?? "";
 
 /**
  * Check 3 on a file: a snapshot when the header says so, else a trace, and the report written to `out`. The exit status is returned; an error is thrown, and nothing is written.
- * A trace is read twice, by line, never whole: once for the counts the head of the report states (rows, steps, whether a world set was capped), and once to write each step as it is judged.
+ * A trace is read once, line by line, never whole; the report lists the steps that are not plainly allowed (all of them with `verbose`), so it does not grow with the trace.
  */
-export function check3(program: Program, file: TraceFile, specShown: string, out: Out, cap = 1000): number {
+export function check3(program: Program, file: TraceFile, specShown: string, out: Out, options: TraceOptions = defaultOptions, verbose = false): number {
   const header = file.header();
   const name = file.path;
   if (isSnapshot(header)) {
     const rows = [];
     for (let r = file.next(); r !== null; r = file.next()) rows.push(r);
+    if (rows.length === 0 && !options.allowEmpty) throw new TraceError(`${name}: the snapshot has no rows: an export that found nothing is not a pass (--allow-empty says an empty one is meant)`);
     const result = checkSnapshot(program, header, rows, name);
-    out.addText(snapshotText(name, specShown, result));
+    const text = snapshotText(name, specShown, result);
+    out.addText(text);
     out.addJson(snapshotJson(name, result));
+    out.verdict(verdictLine(text));
     return snapshotExit(result);
   }
-  const first = checkTrace(program, file, null, cap);
-  file.rewind();
-  out.addText(traceHead(name, specShown, first, header));
-  out.addJson(traceJsonHead(name, first));
-  let n = 0;
-  const second = checkTrace(program, file, (s) => {
-    out.addText(stepText(s));
-    out.addJson((n++ === 0 ? "" : ", ") + stepJson(s));
-  }, cap);
-  if (second.steps !== first.steps || second.rows !== first.rows) throw new TraceError(`${name}: the trace changed while it was read`);
-  out.addText(traceTail(second));
-  out.addJson(traceJsonTail(name, second));
-  return traceExit(second);
+  const listed: Listed = { all: verbose, steps: [], omitted: 0 };
+  const summary = checkTrace(program, file, (s) => {
+    if (!verbose && plain(s)) return;
+    if (verbose || listed.steps.length < LISTED_MAX) listed.steps.push(s);
+    else listed.omitted++;
+  }, options);
+  const tail = traceTail(summary);
+  out.addText(traceHead(name, specShown, summary, header) + traceBody(summary, listed) + tail);
+  out.addJson(traceJson(name, summary, listed));
+  out.verdict(verdictLine(tail));
+  return traceExit(summary);
 }
