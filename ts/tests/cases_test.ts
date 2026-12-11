@@ -18,6 +18,8 @@ import type { Rules } from "../rules.ts";
 import { buildTable, toJsonLines } from "../table.ts";
 import { collisionChecks } from "../collision.ts";
 import { pins, versionLine } from "../version.ts";
+import { FileSource, MemorySource, TraceError, TraceFile } from "../trace.ts";
+import { check3 } from "../tracereport.ts";
 import type { V } from "../fmt.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -401,6 +403,54 @@ const kinds: Record<string, Run> = {
     assert.equal(got, c.expect);
   },
 
+
+  /**
+   * Check 3 on trace text (`lines`, or `text`, or `bytes`): the exit status, the verdict of each step (a snapshot has none), what the text report has and lacks, and the JSON report
+   * (it must parse). `error` is a trace that is refused: the message names the file and the line. `cap` is the world-set cap.
+   */
+  async trace(c) {
+    const program = await loadWithRules(c.program);
+    const eol = c.eol ?? "\n";
+    const bytes: Uint8Array = c.bytes ? Uint8Array.from(c.bytes) : new TextEncoder().encode(c.text ?? c.lines.join(eol) + (c.noFinalEol ? "" : eol));
+    const file = new TraceFile(new MemorySource(bytes), "t.jsonl");
+    let text = "", json = "";
+    const run = () => check3(program, file, "spec.json", { addText: (s) => { text += s; }, addJson: (s) => { json += s; } }, c.cap ?? 1000);
+    if (c.error) {
+      assert.throws(run, (e: Error) => {
+        assert.ok(e instanceof TraceError, `${e}`);
+        for (const s of c.error) assert.ok(e.message.includes(s), `"${e.message}" lacks "${s}"`);
+        return true;
+      });
+      assert.equal(text + json, "", "an error writes no report");
+      return;
+    }
+    const exit = run();
+    assert.equal(exit, c.exit, text);
+    const report = JSON.parse(json);
+    assert.equal(report.exit, exit, "the JSON report's exit");
+    if (c.steps) assert.deepEqual(report.steps.map((s: Json) => s.verdict), c.steps, text);
+    if (c.verdict) assert.equal(report.verdict, c.verdict);
+    if (c.rows !== undefined) assert.ok(text.includes(`\n${c.rows} rows, `), `rows: ${text}`);
+    for (const s of c.has ?? []) assert.ok(text.includes(s), `the report lacks "${s}":\n${text}`);
+    for (const s of c.lacks ?? []) assert.ok(!text.includes(s), `the report has "${s}":\n${text}`);
+    if (c.worlds) assert.deepEqual(report.steps.map((s: Json) => [s.worldsBefore, s.worldsAfter]), c.worlds);
+  },
+
+  /** A committed trace file read from disk through the same reader as the binary: the report is the committed one, text and JSON. */
+  async traceFile(c) {
+    const program = await loadWithRules(c.program);
+    const f = Deno.openSync(c.trace);
+    try {
+      const file = new TraceFile(new FileSource(f), c.trace);
+      let text = "", json = "";
+      const exit = check3(program, file, c.program, { addText: (s) => { text += s; }, addJson: (s) => { json += s; } });
+      assert.equal(exit, c.exit);
+      assert.equal(text, Deno.readTextFileSync(c.report), "the text report");
+      assert.equal(json, Deno.readTextFileSync(c.report + ".json"), "the JSON report");
+    } finally {
+      f.close();
+    }
+  },
   /** `--version` names the tool and the releases it embeds. */
   async version(c) {
     const line = await versionLine();

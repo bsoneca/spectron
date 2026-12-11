@@ -27,11 +27,12 @@ class SnapshotCheck(private val program: Program, private val trace: Trace) {
 
     fun run(): SnapshotResult {
         val rows = trace.rows
-        for (r in rows) if (r.machine !in program.machines) throw TraceError("line ${r.line}: no machine ${r.machine} in the specification")
+        for (r in rows) if (r.machine !in program.machines) throw TraceError("${trace.path}:${r.line}: no machine ${r.machine} in the specification")
+        for (c in trace.covers.keys) if (c !in program.machines) throw TraceError("${trace.path}:${trace.headerLine}: covers names the machine $c, which is not in the specification")
         // every machine of the program must be named: an unlisted one would be an empty table, and every world with one of its rows would be pruned
-        for (mn in program.machines.keys) if (mn !in trace.covers) throw TraceError("the header's covers does not list the machine $mn: a snapshot names every machine of the specification (one left out would be taken as an empty table)")
+        for (mn in program.machines.keys) if (mn !in trace.covers) throw TraceError("${trace.path}:${trace.headerLine}: the header's covers does not list the machine $mn: a snapshot names every machine of the specification (one left out would be taken as an empty table)")
         val seenRefs = HashSet<Ref>()
-        for (r in rows) if (!seenRefs.add(r.ref)) throw TraceError("line ${r.line}: ${r.ref} appears twice: a snapshot holds each instance once")
+        for (r in rows) if (!seenRefs.add(r.ref)) throw TraceError("${trace.path}:${r.line}: ${r.ref} appears twice: a snapshot holds each instance once")
         // outside-spawned instances are created with the next unused key, up to the bound
         for ((mn, m) in program.machines) {
             val mine = rows.filter { it.machine == mn }

@@ -85,15 +85,61 @@ export class ReportFiles {
   }
 
   write(text: string, json?: Record<string, unknown>) {
+    this.writeRaw(text, json === undefined ? undefined : jsonPretty(json) + "\n");
+  }
+
+  /** The text, and the JSON as the text of its file. */
+  writeRaw(text: string, json?: string) {
     put(this.text, text);
-    if (this.json !== null && json !== undefined) put(this.json, jsonPretty(json) + "\n");
+    if (this.json !== null && json !== undefined) put(this.json, json);
     this.text.close();
     this.json?.close();
   }
+
+  /** The report in pieces: the text goes to stdout and to the text file, the JSON to the JSON file; a piece is written when enough is held. */
+  stream(): ReportSink {
+    return new ReportSink(this.text, this.json);
+  }
 }
 
-function put(file: Deno.FsFile, text: string) {
-  const bytes = new TextEncoder().encode(text);
+/** A report written as it is made (a long trace's: the steps are never all held). */
+export class ReportSink {
+  private text = "";
+  private json = "";
+  constructor(private readonly textFile: Deno.FsFile | null, private readonly jsonFile: Deno.FsFile | null) {}
+
+  addText(s: string) {
+    this.text += s;
+    if (this.text.length > 1 << 16) this.flushText();
+  }
+
+  addJson(s: string) {
+    this.json += s;
+    if (this.json.length > 1 << 16) this.flushJson();
+  }
+
+  private flushText() {
+    const bytes = new TextEncoder().encode(this.text);
+    this.text = "";
+    for (let off = 0; off < bytes.length;) off += Deno.stdout.writeSync(bytes.subarray(off));
+    if (this.textFile !== null) put(this.textFile, bytes);
+  }
+
+  private flushJson() {
+    if (this.jsonFile !== null) put(this.jsonFile, this.json);
+    this.json = "";
+  }
+
+  close() {
+    this.flushText();
+    this.flushJson();
+    this.textFile?.close();
+    this.jsonFile?.close();
+  }
+}
+
+function put(file: Deno.FsFile, text: string | Uint8Array) {
+  const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
   for (let off = 0; off < bytes.length;) off += file.writeSync(bytes.subarray(off));
 }
 

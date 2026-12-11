@@ -1,0 +1,11 @@
+{"name":"chain","rules":"v1","coverage":{"m":"partial"},
+ "machines":{"m":{
+   "config":{"id":"m","initial":"opened","startIn":["opened"],"states":{
+     "opened":{"on":{"send":[{"target":"sent"}]}},
+     "sent":{"on":{"deliver":[{"target":"delivered"}]}},
+     "delivered":{"on":{"ack":[{"target":"acked"}]}},
+     "acked":{}}},
+   "setup":{"types":{"key":"id","context":{"id":"int"},"spawnedBy":"outside","input":[],
+     "events":{"send":{"tier":"outside","payload":{}},"deliver":{"tier":"env","payload":{}},"ack":{"tier":"outside","payload":{}}}},
+     "reads":{},"guards":{},"actions":{}}}},
+ "properties":{},"bounds":{"instances":1,"contacts":[],"clock":[0,1]}}

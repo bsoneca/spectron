@@ -6,6 +6,8 @@ import kotlin.system.exitProcess
 
 // spec <program.json> [--out <file>]            check 1; exit 0 every chart check passes and every property holds, 1 one does not, 2 an error
 // trace <trace.jsonl> [--spec <program.json>] [--out <file>]   check 3; exit 0 no violation, 1 violation, 2 error
+// trace-batch <list> <out dir>                  for run.sh's differential of the two kernels (not for a person): <list> has one `trace|spec|name` per line, each run as `trace` is, in this one JVM;
+//                                               <out dir>/<name>.txt, <name>.txt.json and <name>.exit are written (a trace that is an error leaves <name>.err and exit 2)
 // table <program.json> --out <file>            the table of single-instance arrows (JSON lines) the oracle rows ask pronto's runtime the same questions of; exit 0
 // With --out, the text report goes to <file> and a machine-readable <file>.json beside it.
 
@@ -42,6 +44,24 @@ fun main(args: Array<String>) {
                 print(run.text)
                 write(option(a, "--out"), run.text, run.json)
                 exitProcess(run.exit)
+            }
+            "trace-batch" -> {
+                val dir = Path.of(a[2])
+                Files.createDirectories(dir)
+                for (l in Files.readAllLines(Path.of(a[1]))) {
+                    if (l.isBlank()) continue
+                    val (t, spec, name) = l.split("|")
+                    val out = dir.resolve("$name.txt")
+                    val code = try {
+                        val run = Checks.trace(Path.of(t), Path.of(spec))
+                        Files.writeString(out, run.text)
+                        Files.writeString(Path.of("$out.json"), Json.write(run.json) + "\n")
+                        run.exit
+                    } catch (e: TraceError) { Files.writeString(dir.resolve("$name.err"), "error: ${e.message}\n"); 2
+                    } catch (e: ProgramError) { Files.writeString(dir.resolve("$name.err"), "error: ${e.message}\n"); 2
+                    } catch (e: Throwable) { Files.writeString(dir.resolve("$name.err"), "error: $e\n"); 2 }
+                    Files.writeString(dir.resolve("$name.exit"), "$code\n")
+                }
             }
             "table" -> {
                 val out = option(a, "--out") ?: usage()

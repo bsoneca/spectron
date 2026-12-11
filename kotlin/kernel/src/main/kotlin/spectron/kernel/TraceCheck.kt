@@ -1,7 +1,9 @@
 package spectron.kernel
 
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -23,45 +25,116 @@ data class TraceRow(
     fun show() = "$ref ${from ?: "(new)"} -> $to"
 }
 
-class Trace(val spec: String?, val covers: Map<String, String>, val rows: List<TraceRow>) {
+class Trace(val spec: String?, val covers: Map<String, String>, val rows: List<TraceRow>, val path: String = "", val headerLine: Int = 0) {
     /** A snapshot trace: every machine of the header is `snapshot` (each instance once, no history). */
     val snapshot: Boolean get() = covers.isNotEmpty() && covers.values.all { it == "snapshot" }
 }
 
+/** The trace file's text: JSON lines, a header first, then one row per line (the format is in README.md, "The input formats"). Every error names the file, the line and the field. */
 object TraceParser {
-    private val mapper = ObjectMapper()
+    private val mapper = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+    private val MAX = BigInteger.valueOf(9007199254740991L)
+    private val KEY_LIMIT = BigInteger.valueOf(Int.MAX_VALUE.toLong())
+    private val COVERS = setOf("all", "own", "creation", "snapshot")
 
     fun parse(path: Path): Trace {
-        val lines = Files.readAllLines(path)
+        val lines = try { Files.readAllLines(path) } catch (e: java.nio.charset.CharacterCodingException) { throw TraceError("$path: is not UTF-8 text") }
+        val shown = path.toString()
         var spec: String? = null
         var covers = emptyMap<String, String>()
+        var headerLine = 0
         val rows = mutableListOf<TraceRow>()
         var headerSeen = false
+        var snapshot = false
         for ((i, raw) in lines.withIndex()) {
             if (raw.isBlank()) continue
-            val n = try { mapper.readTree(raw) } catch (e: Exception) { throw TraceError("$path:${i + 1}: not JSON: ${e.message}") }
-            if (!n.isObject) throw TraceError("$path:${i + 1}: not an object")
+            val where = "$shown:${i + 1}"
+            val n = try { mapper.readTree(raw) } catch (e: Exception) { throw TraceError("$where: not JSON: ${e.message}") }
+            if (n == null || !n.isObject) throw TraceError("$where: not an object")
             if (!n.has("machine")) {
-                if (headerSeen || rows.isNotEmpty()) throw TraceError("$path:${i + 1}: a header is only the first line")
+                if (headerSeen || rows.isNotEmpty()) throw TraceError("$where: a header is only the first line")
                 headerSeen = true
-                spec = n["spec"]?.asText()
-                covers = n["covers"]?.fields()?.asSequence()?.associate { it.key to it.value.asText() } ?: emptyMap()
-                for ((m, c) in covers) if (c !in setOf("all", "own", "creation", "snapshot")) throw TraceError("$path:${i + 1}: covers $m must be \"all\", \"own\", \"creation\" or \"snapshot\"")
-                if ("snapshot" in covers.values && covers.values.any { it != "snapshot" }) throw TraceError("$path:${i + 1}: covers \"snapshot\" must be the value of every machine of the header, not mixed with the others")
+                headerLine = i + 1
+                val sp = n["spec"]
+                spec = if (sp == null || sp.isNull) null else if (sp.isTextual) sp.asText() else throw TraceError("$where: spec must be a string, and is ${kind(sp)}")
+                val cv = n["covers"]
+                if (cv != null && !cv.isNull) {
+                    if (!cv.isObject) throw TraceError("$where: covers must be an object, and is ${kind(cv)}")
+                    covers = cv.fields().asSequence().associate { (m, v) ->
+                        if (!v.isTextual || v.asText() !in COVERS) throw TraceError("$where: covers $m must be \"all\", \"own\", \"creation\" or \"snapshot\"")
+                        m to v.asText()
+                    }
+                }
+                if ("snapshot" in covers.values && covers.values.any { it != "snapshot" }) throw TraceError("$where: covers \"snapshot\" must be the value of every machine of the header, not mixed with the others")
+                snapshot = covers.isNotEmpty() && covers.values.all { it == "snapshot" }
                 continue
             }
-            rows += try { row(i + 1, n) } catch (e: TraceError) { throw e } catch (e: Exception) { throw TraceError("$path:${i + 1}: bad row: ${e.message}") }
+            rows += row(where, i + 1, n, snapshot)
         }
-        return Trace(spec, covers, rows)
+        return Trace(spec, covers, rows, shown, headerLine)
     }
 
-    private fun value(n: JsonNode): Any? = when { n.isNull -> null; n.isBoolean -> n.asBoolean(); n.isIntegralNumber -> n.asLong(); else -> throw TraceError("value $n is neither an int nor a bool") }
-    private fun map(n: JsonNode?): Map<String, Any?> = n?.fields()?.asSequence()?.associate { it.key to value(it.value) } ?: emptyMap()
+    /** What a value is, for a message: no text of the file is echoed but an integer out of range. */
+    private fun kind(n: JsonNode): String = when {
+        n.isNull -> "null"
+        n.isBoolean -> "the boolean ${n.asBoolean()}"
+        n.isTextual -> "a string"
+        n.isIntegralNumber -> "the integer ${n.bigIntegerValue()}"
+        n.isNumber -> "a number that is not an integer"
+        n.isArray -> "an array"
+        else -> "an object"
+    }
 
-    private fun row(line: Int, n: JsonNode) = TraceRow(
-        line, n["machine"].asText(), n["key"].asInt(), n["from"]?.takeIf { !it.isNull }?.asText(), n["to"].asText(), n["at"].asLong(),
-        n["event"]?.asText(), map(n["payload"]), map(n["fields"]), n["tx"]?.asText(),
-    )
+    private fun fail(where: String, field: String, what: String): Nothing = throw TraceError("$where: $field $what")
+
+    private fun str(where: String, field: String, n: JsonNode?): String {
+        if (n == null) fail(where, field, "is missing")
+        if (!n.isTextual) fail(where, field, "must be a string, and is ${kind(n)}")
+        return n.asText()
+    }
+
+    private fun int(where: String, field: String, n: JsonNode?, lo: BigInteger, hi: BigInteger, what: String): Long {
+        if (n == null) fail(where, field, "is missing")
+        if (!n.isIntegralNumber) fail(where, field, "must be an integer $what, and is ${kind(n)}")
+        val b = n.bigIntegerValue()
+        if (b < lo || b > hi) fail(where, field, "must be an integer $what, and is $b")
+        return b.toLong()
+    }
+
+    private fun values(where: String, field: String, n: JsonNode?): Map<String, Any?> {
+        if (n == null || n.isNull) return emptyMap()
+        if (!n.isObject) fail(where, field, "must be an object, and is ${kind(n)}")
+        val out = LinkedHashMap<String, Any?>()
+        for ((k, x) in n.fields()) out[k] = when {
+            x.isNull -> null
+            x.isBoolean -> x.asBoolean()
+            x.isIntegralNumber -> int(where, "$field.$k", x, MAX.negate(), MAX, "within ±(2^53 - 1), a boolean or null")
+            else -> fail(where, "$field.$k", "must be an integer, a boolean or null, and is ${kind(x)}")
+        }
+        return out
+    }
+
+    private fun row(where: String, line: Int, n: JsonNode, snapshot: Boolean): TraceRow {
+        val machine = str(where, "machine", n["machine"])
+        val key = int(where, "key", n["key"], KEY_LIMIT.negate().subtract(BigInteger.ONE), KEY_LIMIT, "within ±2^31").toInt()
+        val fromN = n["from"]
+        val from = if (fromN == null || fromN.isNull) null else str(where, "from", fromN)
+        val to = str(where, "to", n["to"])
+        val atN = n["at"]
+        val at = if (snapshot && (atN == null || atN.isNull)) 0L else int(where, "at", atN, MAX.negate(), MAX, "within ±(2^53 - 1)")
+        val evN = n["event"]
+        val event = if (evN == null || evN.isNull) null else str(where, "event", evN)
+        val payload = values(where, "payload", n["payload"])
+        val fields = values(where, "fields", n["fields"])
+        val txN = n["tx"]
+        val tx = when {
+            txN == null || txN.isNull -> null
+            txN.isTextual -> txN.asText()
+            txN.isIntegralNumber -> txN.bigIntegerValue().toString()
+            else -> fail(where, "tx", "must be a string or an integer, and is ${kind(txN)}")
+        }
+        return TraceRow(line, machine, key, from, to, at, event, payload, fields, tx)
+    }
 }
 
 enum class Verdict(val label: String) { ALLOWED("allowed"), OUTSIDE("outside flow"), NOT_COVERED("not covered"), VIOLATION("VIOLATION") }
@@ -94,6 +167,7 @@ class TraceCheck(private val program: Program, private val trace: Trace, private
     private fun covered(machine: String) = trace.covers[machine] ?: "all"
 
     fun run(): TraceResult {
+        for (c in trace.covers.keys) if (c !in program.machines) throw TraceError("${trace.path}:${trace.headerLine}: covers names the machine $c, which is not in the specification")
         var worlds = listOf(kernel.initialWorld())
         var capped = false
         val results = mutableListOf<StepResult>()
@@ -101,10 +175,10 @@ class TraceCheck(private val program: Program, private val trace: Trace, private
         for ((idx, g) in groups().withIndex()) {
             val n = idx + 1
             val at = g[0].at
-            for (r in g) if (r.at != at) throw TraceError("line ${r.line}: rows of one tx must share `at`")
-            if (at < lastAt) throw TraceError("line ${g[0].line}: `at` $at goes back in time (previous $lastAt)")
+            for (r in g) if (r.at != at) throw TraceError("${trace.path}:${r.line}: rows of one tx must share `at`")
+            if (at < lastAt) throw TraceError("${trace.path}:${g[0].line}: `at` $at goes back in time (previous $lastAt)")
             lastAt = at
-            for (r in g) if (r.machine !in program.machines) throw TraceError("line ${r.line}: no machine ${r.machine} in the specification")
+            for (r in g) if (r.machine !in program.machines) throw TraceError("${trace.path}:${r.line}: no machine ${r.machine} in the specification")
 
             var pre = worlds.flatMap { w0 ->
                 val w = if (at > w0.now) kernel.commit(w0, Cmd.Advance(at)).world else w0
@@ -305,7 +379,7 @@ class TraceCheck(private val program: Program, private val trace: Trace, private
 
     /** What the rules do with the row's own event (and payload, when it names one) from the tracked state. */
     private fun rulesGive(pre: List<World>, r: TraceRow): String {
-        val w = pre.first()
+        val w = pre.firstOrNull() ?: throw TraceError("${trace.path}:${r.line}: ${r.ref}: no world of the specification has the instance in ${r.from}, so the rules cannot be asked")
         val outs = candidates(listOf(r)).filter { it !is Cmd.Create }.map { c ->
             val o = kernel.commit(w, c)
             if (o.applied) "${o.world.rows[r.ref]?.state}" else "a refusal (${o.reason})"

@@ -2,13 +2,15 @@
 //
 //   spectron spec <program.json> [--out <file>]                 check 1; exit 0 every chart check passes and every property holds, 1 one does not
 //   spectron table <program.json> --out <file>                  the table of single-instance arrows (JSON lines); exit 0
+//   spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>]
+//                                                               check 3: recorded history (or a table read once) against the specification; exit 0 no violation, 1 a violation
 //   spectron oracle <program.json> [--table <t.jsonl>] [--out <file>]
 //                                                               pronto's runtime asked every question of the table; exit 0 agree, 1 differ
 //   spectron --version
 //
-// `--permissions` (on spec, table and oracle) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read or write.
+// `--permissions` (on spec, table, trace and oracle) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read or write.
 //
-// With --out, a text report goes to <file> and, for `spec`, a machine-readable <file>.json beside it: the only files this command writes.
+// With --out, a text report goes to <file> and, for `spec` and `trace`, a machine-readable <file>.json beside it: the only files this command writes.
 // Exit codes: 0 holds (or agrees), 1 a violation or a difference, 2 an error (a bad input, a rule that fails, a flag it does not know).
 // What it may do shrinks as it goes: a verb opens its report files, then gives up writing, and gives up reading once the program and its rules files are loaded; the
 // rules of the author then run in a process that cannot write and cannot read.
@@ -17,17 +19,21 @@ import { serve } from "./engine.ts";
 import { explore, specExit } from "./explorer.ts";
 import { ProgramError, loadProgram } from "./program.ts";
 import { giveUp, permissionLine } from "./permissions.ts";
-import { makeParent, removeStale, ReportFiles, specJson, specText } from "./report.ts";
+import { makeParent, removeStale, ReportFiles, ReportSink, specJson, specText } from "./report.ts";
 import { RulesError, withRules } from "./rules.ts";
 import { buildTable, toJsonLines } from "./table.ts";
 import { oracle } from "./oracle.ts";
 import { versionLine } from "./version.ts";
+import { FileSource, TraceError, TraceFile } from "./trace.ts";
+import { check3 } from "./tracereport.ts";
+import { dirname, normalize, relative, resolve, sep } from "node:path";
 
 const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions]
        spectron table <program.json> --out <file> [--permissions]
+       spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--permissions]
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
        spectron --version
-(trace, replay and gaps run on the JVM kernel today: see README.md)`;
+(replay and gaps run on the JVM kernel today: see README.md)`;
 
 class UsageError extends Error {}
 
@@ -51,6 +57,43 @@ function parse(args: string[], known: string[], flags: string[] = []): { positio
 async function say(text: string) {
   const bytes = new TextEncoder().encode(text);
   for (let off = 0; off < bytes.length;) off += await Deno.stdout.write(bytes.subarray(off));
+}
+
+/** A path as the user would type it: relative to the working directory when it is inside it. */
+function shownPath(p: string): string {
+  const cwd = Deno.cwd();
+  const abs = resolve(p);
+  return abs === cwd ? "" : abs.startsWith(cwd + sep) ? relative(cwd, abs) : abs;
+}
+
+/** Check 3: a trace, or a snapshot (a table read once), against a program. The trace is read as a stream, line by line, twice: once for the counts the head of the report states, once to write each step as it is judged. */
+async function trace(args: string[]): Promise<number> {
+  const { positional, options } = parse(args, ["--spec", "--out"], ["--permissions"]);
+  const out = options.get("--out");
+  if (out) { removeStale(out); makeParent(out); }
+  let handle: Deno.FsFile;
+  try {
+    handle = Deno.openSync(positional);
+  } catch (e) {
+    throw new TraceError(`${positional}: cannot read the trace: ${e instanceof Error ? e.message : e}`);
+  }
+  const file = new TraceFile(new FileSource(handle), positional.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1"));
+  const header = file.header();
+  const given = options.get("--spec");
+  if (given === undefined && header.spec === null) throw new TraceError("no specification: the trace has no header with \"spec\" and there is no --spec");
+  // the specification is named by --spec, or by the header (a path relative to the trace's folder)
+  const specAbs = given !== undefined ? resolve(given) : normalize(resolve(dirname(resolve(positional)), header.spec!));
+  const specShown = shownPath(specAbs);
+  const loaded = loadProgram(given ?? specAbs);
+  const files = out ? ReportFiles.open(out, true) : null;
+  giveUp("write");
+  const program = await withRules(loaded);
+  giveUp("read");
+  if (options.has("--permissions")) console.error(permissionLine());
+  const sink = files ? files.stream() : new ReportSink(null, null);
+  const code = check3(program, file, specShown, sink);
+  sink.close();
+  return code;
 }
 
 async function main(args: string[]): Promise<number> {
@@ -117,7 +160,8 @@ async function main(args: string[]): Promise<number> {
     if (files) files.write(report); else await say(report);
     return exit;
   }
-  if (["trace", "replay", "gaps"].includes(verb)) {
+  if (verb === "trace") return await trace(rest);
+  if (["replay", "gaps"].includes(verb)) {
     throw new UsageError(`${verb} is not a verb of this binary: it runs on the JVM kernel today (README.md says which checks run where)`);
   }
   if (["check", "explain", "affected", "spec-diff", "gen", "equiv", "adapter-test", "lower"].includes(verb)) {
@@ -132,7 +176,7 @@ try {
 } catch (e) {
   if (e instanceof UsageError) {
     console.error(`error: ${e.message}\n${USAGE}`);
-  } else if (e instanceof ProgramError || e instanceof RulesError) {
+  } else if (e instanceof ProgramError || e instanceof RulesError || e instanceof TraceError) {
     console.error(`error: ${e.message}`);
   } else {
     console.error(`error: ${e instanceof Error ? e.stack ?? e.message : e}`);

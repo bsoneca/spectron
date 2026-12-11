@@ -5,8 +5,9 @@
 #      (this step only CHECKS that: it never overwrites them);
 #   2. the binary (dist/spectron, built once by `deno compile`: the kernel in TypeScript, pronto's released compiler and runtime inside it) and its unit tests;
 #      every Kotlin module's unit tests, built and run once; the binary offline, and writing only its reports;
-#   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps, oracle), its report in out/<row>.txt, timed and asserted. The spec and oracle rows run
-#      on the binary too, and the binary's report must be the JVM kernel's byte for byte (the lines allowed to differ are listed below, with why);
+#   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps, oracle), its report in out/<row>.txt, timed and asserted. The spec, trace and oracle rows run
+#      on the binary too, and the binary's report must be the JVM kernel's byte for byte (the lines allowed to differ are listed below, with why); a trace row's exit status,
+#      text and JSON are the same on both, and the binary gives the same report on two more runs;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
 # Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (`deno` on PATH, or DENO=<the binary>; it builds
@@ -162,6 +163,18 @@ negatives=(
   "bad-reduce-two-writers|dbase.checks.oneWriteAMove.0.writers: invalid value 2 (out of bound <=1)"
   "bad-reduce-unused-file|dbase.checks.rulesFileHasARule.0: incompatible list lengths (0 and 1)"
 )
+# the lines of every committed trace are what schema/trace.cue says a trace line is (the first line may be a header)
+trace_lines=0
+for t in flows/*/traces/*.jsonl; do
+  n=0
+  while IFS= read -r l; do
+    n=$((n + 1)); def='#TraceRow'; [[ "$n" == 1 && "$l" != *'"machine"'* ]] && def='#TraceHeader'
+    printf '%s' "$l" >"$work/trace-line.json"
+    cue vet -c -d "$def" schema/trace.cue "$work/trace-line.json" || { echo "FAIL: $t:$n is not a $def"; exit 1; }
+    trace_lines=$((trace_lines + 1))
+  done <"$t"
+done
+echo "ok   schema/trace.cue: $trace_lines lines of the committed traces"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue; echo "ok   schema/testdata/base.cue (the valid base of the cases below)"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/flowbase.cue; echo "ok   schema/testdata/flowbase.cue (the valid base of the bad-flow-* cases)"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/rulesbase.cue; echo "ok   schema/testdata/rulesbase.cue (the valid base of the bad-rule-* cases)"
@@ -214,15 +227,16 @@ probe="$work/probe"; mkdir -p "$probe/dir"
 "$probe/probe" "$probe/dir" ts/main.ts >"$probe/out" 2>&1 || { cat "$probe/out"; echo "FAIL: a compiled binary does not honour giving up a permission"; exit 1; }
 [[ ! -e "$probe/dir/after.txt" ]] || { echo "FAIL: the probe wrote a file after giving up writing"; exit 1; }
 echo "ok   a compiled binary honours giving up a permission ($(cat "$probe/out"))"
-for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rules/cancel-rules.json" "oracle flows/cancel-rules/cancel-rules.json" "spec flows/cancel-app/cancel-app.json" "oracle flows/cancel-app/cancel-app.json"; do
+for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rules/cancel-rules.json" "oracle flows/cancel-rules/cancel-rules.json" "spec flows/cancel-app/cancel-app.json" "oracle flows/cancel-app/cancel-app.json" \
+            "trace flows/cancel/traces/late-boundary.jsonl --spec flows/cancel-rules/cancel-rules.json" "trace flows/cancel/traces/good.jsonl --spec flows/cancel-app/cancel-app.json" "trace flows/signup/traces/snapshot-reuse.jsonl --spec flows/signup/v1.json"; do
   v="${verb%% *}"; perm_out="$work/permissions-$v"
   # shellcheck disable=SC2086
   "$spectron" $verb --out "$perm_out" --permissions >/dev/null 2>"$work/permissions-$v.err" || { tail "$work/permissions-$v.err"; echo "FAIL: spectron $v --permissions"; exit 1; }
   grep -qx 'may read: no, may write: no' "$work/permissions-$v.err" || { echo "FAIL: spectron $v runs the rules with a permission it should have given up: $(grep '^may ' "$work/permissions-$v.err")"; exit 1; }
 done
-echo "ok   spec, table and oracle run the author's rules with no right to read or write"
+echo "ok   spec, table, trace (a trace and a snapshot) and oracle run the author's rules with no right to read or write"
 # offline, and no other writes: with an empty HOME and DENO_DIR, a network the system refuses (where `sandbox-exec` is there), and file writes refused outside one folder,
-# the binary runs a spec row, a table and an oracle row of a flow with rules (the rules compiled and run in its own process), writes its reports, and nothing else
+# the binary runs a spec row, a table, an oracle row and a trace row of a flow with rules (the rules compiled and run in its own process), writes its reports, and nothing else
 iso="$work/iso"; mkdir -p "$iso/reports" "$iso/home"; iso="$(cd "$iso" && pwd -P)"   # the sandbox names real paths
 stamp="$work/stamp"; touch "$stamp"; sleep 1
 isolated=(env -i PATH=/usr/bin:/bin HOME="$iso/home" DENO_DIR="$iso/home/deno")
@@ -240,7 +254,8 @@ fi
 "${isolated[@]}" "$spectron" spec flows/cancel-rules/cancel-rules.json --out "$iso/reports/spec.txt" >/dev/null 2>"$iso/err" || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$iso/err" | tail; echo "FAIL: the binary does not run isolated"; exit 1; }
 "${isolated[@]}" "$spectron" table flows/cancel-rules/cancel-rules.json --out "$iso/reports/table.jsonl" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (table)"; exit 1; }
 "${isolated[@]}" "$spectron" oracle flows/cancel-rules/cancel-rules.json --out "$iso/reports/oracle.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (oracle)"; exit 1; }
-[[ "$(cd "$iso/reports" && find . -type f | sort | paste -sd' ' -)" == "./oracle.txt ./spec.txt ./spec.txt.json ./table.jsonl" ]] || { echo "FAIL: the binary wrote other files than its reports: $(cd "$iso/reports" && find . | sort | paste -sd' ' -)"; exit 1; }
+"${isolated[@]}" "$spectron" trace flows/cancel/traces/late-boundary.jsonl --spec flows/cancel-rules/cancel-rules.json --out "$iso/reports/trace.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (trace)"; exit 1; }
+[[ "$(cd "$iso/reports" && find . -type f | sort | paste -sd' ' -)" == "./oracle.txt ./spec.txt ./spec.txt.json ./table.jsonl ./trace.txt ./trace.txt.json" ]] || { echo "FAIL: the binary wrote other files than its reports: $(cd "$iso/reports" && find . | sort | paste -sd' ' -)"; exit 1; }
 [[ -z "$(find "$iso/home" -mindepth 1)" ]] || { echo "FAIL: the binary wrote into its HOME or DENO_DIR: $(find "$iso/home" -mindepth 1 | paste -sd' ' -)"; exit 1; }
 [[ -z "$(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*")" ]] || { echo "FAIL: the binary wrote into the repository: $(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*" | head -3 | paste -sd' ' -)"; exit 1; }
 echo "ok   the binary runs with an empty HOME and DENO_DIR and wrote only its reports ($confined)"
@@ -385,6 +400,22 @@ for pair in "clock-past-32-bits|0" "key-past-32-bits|0" "value-past-2-53|2" "ord
 done
 DENO="$deno" JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/differential.sh "$diff_seed" "$diff_count" "$work/differential" | tee "$work/differential.out"
 grep -q ' 0 differ$' "$work/differential.out" || { echo "FAIL: the two kernels differ on a random program"; exit 1; }
+echo "== the trace verb: the cases of ts/tests/cases/trace.json, and random traces, on both kernels"
+# every case of the unit data that the command line can run (a case that sets a world-set cap cannot) is written as files and run on the JVM kernel (one JVM) and the binary; the exit status,
+# the text and the JSON are the same, and a file both refuse gives the same error (the text after "not JSON:" is each parser's own wording, the one allowed difference).
+"$deno" run -q --frozen --config ts/deno.json --allow-read --allow-write="$work/tcases" ts/tests/expand_trace_cases.ts "$work/tcases" | tee "$work/tcases.out"
+JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/trace_compare.sh "$work/tcases/list.txt" "$work/tcases/out" || { echo "FAIL: the two kernels differ on a trace case"; exit 1; }
+echo "ok   the trace cases give the same exit, text and JSON on both kernels"
+DENO="$deno" JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/trace_differential.sh "$diff_seed" "${trace_diff_programs:-300}" 10 "$work/trace-differential" | tee "$work/trace-differential.out"
+grep -q ' 0 differ$' "$work/trace-differential.out" || { echo "FAIL: the two kernels differ on a random trace"; exit 1; }
+# a long trace is read as a stream: the memory of the check does not grow with its length (a million lines take about 180 MB and four and a half minutes on a laptop; this run reads a shorter one)
+stream_lines=100000
+awk -v n="$stream_lines" 'BEGIN{ print "{\"covers\":{\"order\":\"all\"}}"; for(i=0;i<n;i++){ k=int(i/2)%4+1; if(i%2==0) printf "{\"machine\":\"order\",\"key\":%d,\"from\":\"pending\",\"to\":\"error\",\"at\":0}\n",k; else printf "{\"machine\":\"order\",\"key\":%d,\"from\":\"error\",\"to\":\"pending\",\"at\":0}\n",k } }' >"$work/long.jsonl"
+/usr/bin/time -l "$spectron" trace "$work/long.jsonl" --spec flows/cancel/cancel.json --out "$work/long.txt" >/dev/null 2>"$work/long.time" || { cat "$work/long.time"; echo "FAIL: the long trace"; exit 1; }
+rss_mb=$(( $(awk '/maximum resident set size/ {print $1}' "$work/long.time") / 1048576 ))
+(( rss_mb < 400 )) || { echo "FAIL: a trace of $stream_lines lines took $rss_mb MB: it is not read as a stream"; exit 1; }
+grep -q "^$stream_lines rows, $stream_lines steps checked" "$work/long.txt" || { echo "FAIL: the long trace was not all checked"; exit 1; }
+echo "ok   a trace of $stream_lines lines is checked in $rss_mb MB, as a stream"
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0
@@ -415,17 +446,18 @@ for flow in "${flows[@]}"; do
     secs="$(since "$t0" "$t1" 1)"
     problems=()
     bin_secs="-"
-    if [[ "$check" == spec || "$check" == oracle ]]; then
+    if [[ "$check" == spec || "$check" == oracle || "$check" == trace ]]; then
       # the same row on the binary: its exit status and its report (text, and for a spec row the JSON beside it) are the JVM kernel's, byte for byte (but the lines named at port_normalize);
       # an oracle row's table, which the binary makes in its own process, is the JVM kernel's too; the binary's report is the same on two more runs
       mkdir -p "$work/bin"; bout="$work/bin/$name.txt"; rm -f "$bout" "$bout.json"
       bextra=(); while IFS= read -r a; do [[ -z "$a" ]] || bextra+=("$a"); done < <(jq -r '.args[]?' <<<"$row")
-      bin_run() { "$spectron" "$check" "$program" --out "$1" ${bextra[@]+"${bextra[@]}"}; }
+      if [[ "$check" == trace ]]; then bin_run() { "$spectron" trace "$trace" --spec "$program" --out "$1" ${bextra[@]+"${bextra[@]}"}; }
+      else bin_run() { "$spectron" "$check" "$program" --out "$1" ${bextra[@]+"${bextra[@]}"}; }; fi
       b0="$(now)"; bcode=0; bin_run "$bout" >/dev/null 2>"$work/$name.bin.err" || bcode=$?; b1="$(now)"; bin_secs="$(since "$b0" "$b1" 1)"
       if [[ "$bcode" != "$code" ]]; then problems+=("binary: exit $bcode, the JVM kernel's was $code"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.bin.err" | tail -5 >&2 || true
       else
         port_normalize "$name" "$bout" | cmp -s - "$out" || problems+=("binary: the report differs from the JVM kernel's")
-        [[ "$check" == spec ]] && { cmp -s "$bout.json" "$out.json" || problems+=("binary: the JSON report differs from the JVM kernel's"); }
+        [[ "$check" == spec || "$check" == trace ]] && { cmp -s "$bout.json" "$out.json" || problems+=("binary: the JSON report differs from the JVM kernel's"); }
         if [[ "$check" == oracle ]]; then
           "$spectron" table "$program" --out "$work/bin/$name.table" >/dev/null 2>&1 || problems+=("binary: its table failed")
           cmp -s "$work/bin/$name.table" "$last_table" || problems+=("binary: its table differs from the JVM kernel's")
@@ -433,7 +465,7 @@ for flow in "${flows[@]}"; do
         for i in 2 3; do
           bin_run "$work/bin/$name.$i.txt" >/dev/null 2>&1 || true
           cmp -s "$bout" "$work/bin/$name.$i.txt" || problems+=("binary: run $i of the row gave a different report")
-          [[ "$check" == spec ]] && { cmp -s "$bout.json" "$work/bin/$name.$i.txt.json" || problems+=("binary: run $i of the row gave a different JSON report"); }
+          [[ "$check" == spec || "$check" == trace ]] && { cmp -s "$bout.json" "$work/bin/$name.$i.txt.json" || problems+=("binary: run $i of the row gave a different JSON report"); }
         done
       fi
       sum_jvm="$(jq -n --argjson a "$sum_jvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_bin="$(jq -n --argjson a "$sum_bin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
@@ -530,7 +562,7 @@ echo "== 4. the table"
 row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
 printf '%-30s | %-22s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary)"
 printf '%s\n' "${table[@]}"
-echo "spec and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
+echo "spec, trace and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
 echo
 echo "== the binary: size, start, and the heaviest spec row against the JVM kernel's"
 measure() { # <label> <command...>: wall seconds and peak resident memory of one run

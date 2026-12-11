@@ -39,7 +39,7 @@ cue export schema/program.cue schema/check.cue flows/<flow>/check*.cue -e check 
 
 See HOWTO.md, "Adding a flow".
 
-Traces (`flows/*/traces/*.jsonl`): the first line is a header (`spec` relative to the trace file,
+Traces (`flows/*/traces/*.jsonl`; the exact format, how to export one and `schema/trace.cue` are in HOWTO.md, "Traces"): the first line is a header (`spec` relative to the trace file,
 `covers`); each other line is a row `{machine, key, from, to, at, event?, payload?, fields?, tx?}`.
 Rows that share a `tx` are one transaction (one commit of the specification moves several rows). For
 a key first seen with a `from` state, the machine's `startIn` says the row was already there in that
