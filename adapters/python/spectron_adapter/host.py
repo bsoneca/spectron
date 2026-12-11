@@ -89,12 +89,23 @@ def normalize(world):
     return {"rows": rows, "outbox": outbox}
 
 
+def tagged(v):
+    """A value compared with its type: in Python True == 1 and False == 0, and in the protocol a boolean is never an integer."""
+    if isinstance(v, bool):
+        return ("bool", v)
+    if isinstance(v, dict):
+        return ("object", tuple(sorted((k, tagged(x)) for k, x in v.items())))
+    if isinstance(v, (list, tuple)):
+        return ("list", tuple(tagged(x) for x in v))
+    return (type(v).__name__, v)
+
+
 def _entry_key(e):
-    return (e["ref"], e["effect"], tuple(sorted(e["payload"].items())))
+    return (e["ref"], e["effect"], tagged(e["payload"]))
 
 
 def changes_between(old, new):
-    rows = {ref: row for ref, row in new["rows"].items() if old["rows"].get(ref) != row}
+    rows = {ref: row for ref, row in new["rows"].items() if ref not in old["rows"] or tagged(old["rows"][ref]) != tagged(row)}
     removed = sorted(ref for ref in old["rows"] if ref not in new["rows"])
 
     def difference(a, b):
@@ -161,11 +172,15 @@ class Session:
             if line is None:
                 self.channel.close()
             reply, bye = await self.handle(line)
+            if reply is None:
+                continue
             self.channel.send(reply)
             if bye:
                 self.channel.close()
 
     async def handle(self, line):
+        if not line.strip():
+            return None, False  # a blank line is no request, and is not answered
         try:
             req = json.loads(line.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
@@ -432,6 +447,7 @@ class Session:
         return {"ok": True}
 
     def _held_run(self, req):
+        self._need_open()
         number = req.get("run")
         if not is_int(number):
             raise bad("run is an integer")
@@ -477,10 +493,13 @@ class Session:
     async def op_resume(self, req):
         held = self._held_run(req)
         run = held.run
+        if "observe" in req and not isinstance(req["observe"], bool):
+            raise bad("resume's observe is false or absent: the world after a held run is observed in full")
         observe = False if req.get("observe") is False else None
         if req.get("observeCalls"):
-            label, _, _ = run.parked
-            run.calls = [{"label": label, "observe": self._world()}]
+            label, _, parked_world = run.parked
+            # the world before the held call: the one B left, or, when B is blocked (it waits for what A holds), the one A was held in
+            run.calls = [{"label": label, "observe": parked_world if held.b_task is not None else self._world()}]
             run.observe_calls = True
             run.record = True
         started = time.monotonic()
@@ -535,8 +554,11 @@ def sources_of(root, paths):
 
 def serve(served, implementation, sources=None, max_items=None):
     """Serve the protocol on the channel the tool chose, until `bye` or the end of the tool. Does not return."""
+    # the parent is recorded and watched before the channel is opened: opening a named pipe blocks until the tool opens its end, and a tool that dies before
+    # that must not leave the adapter waiting for ever
     channel = Channel()
     channel.watch_parent()
+    channel.open()
     session = Session(channel, served, implementation, sources, max_items)
     try:
         asyncio.run(session.loop())

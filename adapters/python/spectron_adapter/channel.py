@@ -18,6 +18,13 @@ def _die(code=0):
 
 class Channel:
     def __init__(self):
+        self._parent = os.getppid()
+        self._in = None
+        self._out = None
+        self.mode = None
+
+    def open(self):
+        """Open the pipes the tool named, else stdio. Call it after watch_parent: a named pipe's open blocks until the other end is opened."""
         requests = os.environ.get(REQUESTS)
         replies = os.environ.get(REPLIES)
         if requests and replies:
@@ -31,7 +38,6 @@ class Channel:
             self._out = os.dup(1)
             os.dup2(2, 1)
             sys.stdout = sys.stderr
-        self._parent = os.getppid()
 
     def watch_parent(self):
         """Exit when the parent process ends, even while the code under test is running or hung."""

@@ -556,5 +556,138 @@
   "fail": [
    "bye"
   ]
+ },
+ {
+  "name": "an adapter that declares points and makes no outside call fails (it may skip the code)",
+  "kind": "adapterTest",
+  "adapter": [
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "exit": 1,
+  "fail": [
+   "points-record",
+   "observe-calls",
+   "fault",
+   "pause-run",
+   "pause-abort",
+   "bye-held"
+  ],
+  "contains": [
+   "no command of the program made an outside call"
+  ]
+ },
+ {
+  "name": "an adapter that declares pause and can hold no call fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--no-pause",
+   "Port.a,Port.b"
+  ],
+  "exit": 1,
+  "only": [
+   "points-record",
+   "pause-run",
+   "pause-held"
+  ],
+  "fail": [
+   "pause-run",
+   "pause-held"
+  ],
+  "contains": [
+   "pausable false"
+  ]
+ },
+ {
+  "name": "a resume answered hung fails: the kit's commands cannot deadlock",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--lock",
+   "--mode",
+   "deadlock"
+  ],
+  "exit": 1,
+  "only": [
+   "points-record",
+   "pause-run"
+  ],
+  "fail": [
+   "pause-run"
+  ],
+  "contains": [
+   "cannot deadlock",
+   "below hangMs"
+  ]
+ },
+ {
+  "name": "a failed run that says applied and leaves another world fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--fault",
+   "lie"
+  ],
+  "exit": 1,
+  "only": [
+   "points-record",
+   "fault"
+  ],
+  "fail": [
+   "fault"
+  ],
+  "contains": [
+   "applied claims the command took effect"
+  ]
+ },
+ {
+  "name": "an adapter without batch is sent one item a request",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,variants,changes"
+  ],
+  "exit": 0,
+  "ok": [
+   "steps-determinism",
+   "steps-current",
+   "changes",
+   "fault"
+  ],
+  "na": [
+   "batching"
+  ],
+  "contains": [
+   "0 failed"
+  ]
+ },
+ {
+  "name": "a check --only does not know is refused",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "only": [
+   "nosuch-check"
+  ],
+  "error": [
+   "nosuch-check",
+   "is not a check"
+  ]
  }
 ]

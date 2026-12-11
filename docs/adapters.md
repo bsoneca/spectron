@@ -110,7 +110,7 @@ The optional capabilities are `fingerprint` (a text that tells two states apart,
 ## Check it: `spectron adapter-test`
 
 ```
-spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]
+spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
 ```
 
 The kit starts the adapter and runs a scripted session over a program (the built-in one, a four-state chain, or `--program`): the handshake and versions, whether the declared capabilities are honest (what is
@@ -124,7 +124,13 @@ n/a  undeclared             what the adapter does not declare is refused with `u
 FAIL observation-typing     every observation is typed: ...: null in row order/1.shipped_at ...
 ```
 
-Exit 0: every check passed. Exit 1: one failed. Exit 2: the kit could not run.
+`n/a` is only for a capability the adapter does not declare. A capability it declares and the kit cannot exercise is a `FAIL`: `points` when no command of the program makes an outside call, `pause`
+when every call says `pausable: false`, `snapshot` when no two commands take effect one after the other. An adapter that skips the code under test looks like that, and must not pass with its checks n/a.
+A `hung` reply is a `FAIL` too: the kit's commands take no lock, so a pair of them cannot deadlock.
+
+`--only` runs the checks it names, by the ids the output prints, and always `hello`, `open`, `reset` and `steps`, which the others stand on. An id the kit does not have is exit 2.
+
+Exit 0: every check passed. Exit 1: one failed. Exit 2: the kit could not run, or ran no check.
 
 **What it cannot establish.** The kit compares the adapter with itself, not with the code. It cannot tell that the adapter really calls the code under test: an adapter that answers from a recording, skips
 a command, or reports a dry run's calls for a failed run is consistent with itself and passes. It cannot tell that what is observed is the code's state, that a held command is really held at an outside call, or

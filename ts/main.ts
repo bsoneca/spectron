@@ -12,8 +12,9 @@
 //                                                               check 2, sequential, interleaved (one preemption) or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
 //                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run, 3 a row
 //                                                               the adapter cannot run and --skip-unsupported said to skip
-//   spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]
+//   spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
 //                                                               the conformance kit: a scripted session checks the adapter's protocol behaviour, one line a check; exit 0 all pass, 1 a failure, 2 not run
+//                                                               (--only runs the checks named, by the ids it prints, and hello, open, reset and steps always; an id it does not have is exit 2)
 //   spectron --version
 //
 // `--permissions` (on spec, table, trace, oracle and replay) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read, write or start a process.
@@ -47,7 +48,7 @@ const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
        spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
                        [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--permissions]
-       spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]
+       spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
        spectron --version
 (gaps and the oracle's JVM twin run on the JVM kernel today: see README.md)`;
 

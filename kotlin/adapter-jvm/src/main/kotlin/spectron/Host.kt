@@ -385,6 +385,7 @@ class Host(
     private fun resume(req: JsonNode, g: JsonGenerator) {
         val a = current()
         val run = theRun(req)
+        req["observe"]?.let { if (!it.isBoolean) throw BadRequest("resume's observe is false or absent: the world after a held run is observed in full") }
         g.writeNumberField("run", heldId)
         held = null; heldFrom = null
         when (val e = run.resume()) {
@@ -409,6 +410,7 @@ class Host(
 
     /** `abort`: the held A leaves its port with Cancelled: the call it was held before is never made. The code is left as the run left it: the next request is a `reset` or a `from`. */
     private fun abort(req: JsonNode, g: JsonGenerator) {
+        current()
         val run = theRun(req)
         g.writeNumberField("run", heldId)
         held = null; heldFrom = null

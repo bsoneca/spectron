@@ -45,7 +45,8 @@ as though it had. An adapter that skips a command, replays a recording, or repor
 ## Transport
 
 - The adapter and the tool exchange **JSON lines**: one JSON object per line, UTF-8, `\n` ends a line. A line is at most 64 MiB (67108864 characters); a longer one, and bytes that are not UTF-8,
-  are errors of the run (exit 2). A reader MUST read lines of any length up to that, and MUST NOT depend on the bytes of a message arriving in one read.
+  are errors of the run (exit 2). A reader MUST read lines of any length up to that, and MUST NOT depend on the bytes of a message arriving in one read. An adapter ignores a blank
+  line (empty, or only white space) of its input: it is no request, and it is not answered.
 - The tool writes **requests** and reads **replies**. The channel carries **protocol lines only**: a line that is not JSON, or a JSON line with no `id`, is an error of the run, and the message
   names the likely cause (the code under test logs on the channel). Everything an adapter, or the code under test, wants to print goes to **stderr**, in any amount: the tool drains it, keeps
   the last lines, and shows them when the adapter fails.
@@ -343,7 +344,7 @@ and a `release` of the handle the held run was started from (`from`), which the 
 **B's reply** is one of: `{"results": [<result>]}`, B's item run to its end, with `observe` (the world while A is held: the *midpoint*), or `{"blocked": {"afterMs": t}}`: B made no progress for `hangMs` while A was held. A command
 that waits for a lock, a row or a connection A holds is not hung: it is **blocked**, and is left waiting. The tool then sends `resume` (never `abort`); see below. A `hung` is never B's reply to a `steps`.
 
-**`resume`** (`run`, and `observe`, `fingerprint`, `keep` as an item has them, and `observeCalls`) lets A make its call and go on to its end. The reply is `{"run": n, "finished": <result>}` with A's `reply` and what was asked of the
+**`resume`** (`run`, and `observe`, `fingerprint`, `keep` as an item has them, and `observeCalls`; `observe` is `false` or absent, never `"changes"`, which is `bad-request`: the world after a held run is always whole) lets A make its call and go on to its end. The reply is `{"run": n, "finished": <result>}` with A's `reply` and what was asked of the
 world after A. With `observeCalls: true` the result carries `calls`, the outside calls A made **from the one it was held before on**, each with `observe`, the world just before it (the first is the held call, and its world is
 the world B left; the world A was held in, when B was blocked); the tool checks the first label and that world, and that there is at least one call (it does not require the total of the dry run: what B did can change
 the path of A). When B was blocked the result also carries `b: {"reply": <reply>}`: B's reply, B having ended after A (A's `reply` first, B's `b` second), and no `b` otherwise. The reply is `{"run": n, "hung": ...}` when
@@ -425,15 +426,15 @@ ends the adapter, and the run is exit 2.
 
 ## The conformance kit
 
-`spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]` runs a scripted session against the adapter
-and prints one line per check: `ok`, `FAIL` with the message that was wrong, `n/a` for a capability the adapter does not declare, `warn` for what this document calls a warning. Exit 0: every check passed (an `n/a` is not a
-failure, and not a pass). Exit 1: a check failed. Exit 2: the kit could not run (no command, a program it cannot read, an adapter it cannot start). Without `--program` the commands come from a small built-in
+`spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]` runs a scripted session against the adapter
+and prints one line per check: `ok`, `FAIL` with the message that was wrong, `n/a` for a capability the adapter does not declare (one it declares and the kit cannot exercise is a `FAIL`), `warn` for what this document calls a warning. Exit 0: every check passed (an `n/a` is not a
+failure, and not a pass). Exit 1: a check failed. Exit 2: the kit could not run (no command, a program it cannot read, an adapter it cannot start, a check `--only` names that it does not have, or no check run). Without `--program` the commands come from a small built-in
 program (one machine of four states); with it, from that program's own initial world, so the code behind the adapter is the one the program is about.
 
 It checks the handshake and the versions; that the capabilities declared are honest (what is not declared is answered `unsupported`); reset determinism; that every observation is typed (integers within 2^53 − 1 written
 without a fraction or an exponent, booleans, no `null`, no string); that `changes` applied to the world an item started from make the whole world, and that the `digest` is the SHA-256 of that world (the kit has
-the test vectors of The digest of a world); `steps` batching (up to `maxItems`), `keep`, `release` and `from: "current"`; the `calls` of a dry run and of a `{fail:k}` run (the first k, `injected` the k-th, the
-command's world after it); the held run (`start`, `observe`, B's `steps`, `resume` with `observeCalls`, `abort`, the errors while a run is held); the error kinds of bad requests; that the adapter ends after `bye`,
+the test vectors of The digest of a world); `steps` batching (up to `maxItems`), `keep`, `release` and `from: "current"`; the `calls` of a dry run and of a `{fail:k}` run (the first k, `injected` the k-th, and, when
+the run says `applied`, the world the same command leaves without the failure); the held run (`start`, `observe`, B's `steps`, `resume` with `observeCalls`, `abort`, the errors while a run is held); the error kinds of bad requests; that the adapter ends after `bye`,
 when its input closes, and when the process that started it is killed; and that nothing but protocol lines is on the channel.
 
 **What the kit cannot establish.** It talks to the adapter and compares the adapter with itself. It cannot see the code under test, so it cannot tell that the adapter really calls that code: an adapter that

@@ -1,8 +1,10 @@
-"""Unit tests of the adapter library: the digest vectors of docs/adapter-protocol.md, the typing of a world, the changes between two worlds and the ports wrapper.
+"""Unit tests of the adapter library: the digest vectors of docs/adapter-protocol.md, the typing of a world, the changes between two worlds, the ports wrapper and
+the answers to single requests (before open, a blank line, a held run).
 
 Run: python3 -B -m unittest discover -s adapters/python/tests
 """
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -10,8 +12,8 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from spectron_adapter import canon, ports  # noqa: E402
-from spectron_adapter.api import ProtocolError  # noqa: E402
-from spectron_adapter.host import changes_between, normalize  # noqa: E402
+from spectron_adapter.api import Adapter, ProtocolError, Served  # noqa: E402
+from spectron_adapter.host import Session, changes_between, normalize  # noqa: E402
 
 VECTOR = {
     "rows": {"m/2": {"state": "b", "fields": {"n": 5}}, "m/10": {"state": "a", "fields": {"ok": True, "n": -3, "x": None}}},
@@ -65,6 +67,20 @@ class Changes(unittest.TestCase):
     def test_no_change(self):
         w = normalize(VECTOR)
         self.assertEqual(changes_between(w, w), {"rows": {}, "removed": [], "outboxAdded": [], "outboxRemoved": []})
+
+    def test_a_boolean_is_not_an_integer_in_a_row(self):
+        # in Python True == 1 and False == 0: a field that goes from 1 to true, or from 0 to false, is a change
+        for before, after in ((1, True), (0, False), (True, 1)):
+            old = {"rows": {"m/1": {"state": "a", "fields": {"n": before}}}, "outbox": []}
+            new = {"rows": {"m/1": {"state": "a", "fields": {"n": after}}}, "outbox": []}
+            self.assertEqual(changes_between(old, new)["rows"], {"m/1": {"state": "a", "fields": {"n": after}}}, (before, after))
+
+    def test_a_boolean_is_not_an_integer_in_the_outbox(self):
+        old = {"rows": {}, "outbox": [{"ref": "m/1", "effect": "charge", "payload": {"n": 1}}]}
+        new = {"rows": {}, "outbox": [{"ref": "m/1", "effect": "charge", "payload": {"n": True}}]}
+        c = changes_between(old, new)
+        self.assertEqual(c["outboxAdded"], new["outbox"])
+        self.assertEqual(c["outboxRemoved"], old["outbox"])
 
 
 class Repo:
@@ -122,6 +138,102 @@ class Ports(unittest.IsolatedAsyncioTestCase):
                 p.sync()
         finally:
             ports.deactivate(token)
+
+
+class Requests(unittest.IsolatedAsyncioTestCase):
+    """The protocol loop's answers to single requests (no channel: `handle` takes a line and gives the reply)."""
+
+    async def asyncSetUp(self):
+        self.session = Session(None, [], "test 0")
+        reply, _ = await self.session.handle(b'{"id":1,"op":"hello","protocol":"spectron-adapter/1"}\n')
+        self.assertNotIn("error", reply)
+
+    async def test_a_blank_line_is_not_answered(self):
+        for line in (b"\n", b"   \n", b"\r\n", b"\t\n"):
+            reply, bye = await self.session.handle(line)
+            self.assertIsNone(reply, line)
+            self.assertFalse(bye)
+
+    async def test_start_resume_and_abort_before_open_are_bad_requests(self):
+        for op in ('"start","run":1,"from":"current","cmd":{"advance":1},"now":0,"park":1', '"resume","run":1', '"abort","run":1'):
+            reply, _ = await self.session.handle(('{"id":2,"op":%s}\n' % op).encode())
+            self.assertEqual(reply["error"]["kind"], "bad-request", op)
+
+
+class _Port:
+    async def call(self):
+        return None
+
+
+class _Locked(Adapter):
+    """A holds a lock across its outside call; B writes a row, then waits for that lock (it is blocked while A is held)."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.rows = {}
+        self.lock = asyncio.Lock()
+        self.port = ports.wrap(_Port(), "Port")
+
+    def snapshot(self):
+        return dict(self.rows)
+
+    def restore(self, snap):
+        self.rows = dict(snap)
+
+    def set_clock(self, now):
+        pass
+
+    async def run(self, cmd, variant):
+        if cmd["create"]["key"] == 1:
+            async with self.lock:
+                await self.port.call()
+                self.rows["m/1"] = {"state": "a", "fields": {}}
+        else:
+            self.rows["m/2"] = {"state": "partial", "fields": {}}
+            async with self.lock:
+                self.rows["m/2"] = {"state": "b", "fields": {}}
+
+    def world(self):
+        return {"rows": dict(self.rows), "outbox": []}
+
+
+class HeldRuns(unittest.IsolatedAsyncioTestCase):
+    A = {"create": {"machine": "m", "key": 1, "input": {}}}
+    B = {"create": {"machine": "m", "key": 2, "input": {}}}
+
+    async def asyncSetUp(self):
+        self.session = Session(None, [Served("locked", lambda mutant: _Locked(), ["snapshot", "points", "pause"])], "test 0")
+        self.next_id = 0
+        await self.ok({"op": "hello", "protocol": "spectron-adapter/1"})
+        await self.ok({"op": "open", "adapter": "locked"})
+        self.h = (await self.ok({"op": "reset"}))["snap"]
+
+    async def call(self, req):
+        self.next_id += 1
+        reply, _ = await self.session.handle((json.dumps(dict(req, id=self.next_id)) + "\n").encode())
+        return reply
+
+    async def ok(self, req):
+        reply = await self.call(req)
+        self.assertNotIn("error", reply)
+        return reply
+
+    async def test_resume_of_a_blocked_pair_reports_the_world_a_was_held_in(self):
+        held = await self.ok({"op": "start", "run": 1, "from": self.h, "cmd": self.A, "now": 0, "park": 1, "hangMs": 50})
+        b = await self.ok({"op": "steps", "items": [{"from": "current", "cmd": self.B, "now": 0, "points": "none"}]})
+        self.assertIn("blocked", b)
+        r = await self.ok({"op": "resume", "run": 1, "observeCalls": True})
+        # B wrote before it blocked: the first call's world is still the one A was held in (docs/adapter-protocol.md, resume)
+        self.assertEqual(r["finished"]["calls"][0]["observe"], held["observe"])
+        self.assertEqual(r["finished"]["b"]["reply"], {"kind": "applied"})
+
+    async def test_resume_does_not_take_observe_changes(self):
+        await self.ok({"op": "start", "run": 1, "from": self.h, "cmd": self.A, "now": 0, "park": 1, "hangMs": 50})
+        r = await self.call({"op": "resume", "run": 1, "observe": "changes"})
+        self.assertEqual(r["error"]["kind"], "bad-request")
+        await self.ok({"op": "abort", "run": 1})
 
 
 if __name__ == "__main__":

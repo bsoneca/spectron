@@ -344,7 +344,7 @@ async function serve() {
       const id = req.id as number;
       const refuse = (kind: string, message: string) => { say({ id, error: { kind, message } }); };
       if (req.op === "hello" && typeof req.protocol === "string" && !/^spectron-adapter\/1(\.[0-9]+)?$/.test(req.protocol)) { refuse("bad-request", `this adapter speaks spectron-adapter/1, not ${req.protocol}`); continue; }
-      if (["observe", "reset", "steps", "variants", "start"].includes(req.op) && !opened) { refuse("bad-request", `${req.op} before open`); continue; }
+      if (["observe", "reset", "steps", "variants", "start", "resume", "abort"].includes(req.op) && !opened) { refuse("bad-request", `${req.op} before open`); continue; }
       if (held !== null && (req.op === "reset" || req.op === "open")) { refuse("bad-request", `${req.op} while a run is held`); continue; }
       if (held !== null && req.op === "release" && Array.isArray(req.snaps) && req.snaps.includes(held.origin as number)) { refuse("bad-request", "the handle the held run was started from"); continue; }
       if (req.op === "release" && !Array.isArray(req.snaps)) { refuse("bad-request", "snaps is a list"); continue; }
@@ -353,6 +353,8 @@ async function serve() {
         const bad = (m: string) => { refuse("bad-request", m); return true; };
         if (!Array.isArray(items)) { bad("items is a list"); continue; }
         if (held !== null && (items.length !== 1 || items[0].from !== "current" || items[0].points !== "none" || items[0].keep === true) && bad("beside a held run a steps is one item from current, points none, no keep")) continue;
+        // an adapter that does not declare batch is sent one item at a time; this one says so when it is sent more
+        if (held === null && items.length > 1 && !caps.includes("batch") && !args.includes("--lax-caps")) { refuse("unsupported", "batch is not declared: one item a request"); continue; }
         let stop = false;
         for (const [i, it] of items.entries()) {
           const c = it?.cmd as Record<string, { key?: unknown }> | undefined;

@@ -2,8 +2,8 @@
 //
 // A scripted session against the adapter command it is given, with a program for the commands (the one named by --program, else a small built-in one): each check sends
 // requests, reads the replies and says what the protocol requires of them. One line per check: `ok`, `FAIL` with the message, `n/a` for a capability the adapter does not
-// declare, `warn` for what the protocol calls a warning. Exit 0 every check passed, 1 one failed, 2 the kit could not run (no adapter command, a program it cannot read,
-// an adapter that cannot be started).
+// declare (a capability it declares and the kit cannot exercise is a FAIL, never n/a), `warn` for what the protocol calls a warning. Exit 0 every check passed, 1 one failed,
+// 2 the kit could not run (no adapter command, a program it cannot read, an adapter that cannot be started, a check named by --only that does not exist, no check run).
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
@@ -175,6 +175,9 @@ function paths(program: Program): Act[][] {
   return out;
 }
 
+/** The checks every session runs, whatever --only says: the ones the others stand on (the handshake, the adapter opened, a first world, the commands run). */
+export const ALWAYS = ["hello", "open", "reset", "steps"];
+
 type Line = { id: string; status: "ok" | "FAIL" | "n/a" | "warn"; text: string };
 
 export async function adapterTest(opt: Options, say: (line: string) => Promise<void>): Promise<number> {
@@ -194,14 +197,9 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   };
   const all = opt.only.length === 0;
 
-  // ---- the main session
-  let wire: Wire;
-  try {
-    wire = await Wire.start(opt.adapterCmd, opt.channel, timeoutMs);
-  } catch (e) {
-    throw new AdapterError(`cannot start the adapter: ${e instanceof Error ? e.message : e}`);
-  }
-  const wires: Wire[] = [wire];
+  // ---- the main session (started once the checks are known)
+  let wire!: Wire;
+  const wires: Wire[] = [];
   const keepWire = (w: Wire) => { wires.push(w); return w; };
   const caps = new Set<string>();
   let name = "";
@@ -232,13 +230,22 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (!isRec(r) || typeof r.kind !== "string" || !["applied", "refused", "aborted", "crashed"].includes(r.kind)) throw new Fail(`${where}: reply is not {kind: applied|refused|aborted|crashed}: ${JSON.stringify(r)}`);
     if (r.kind !== "applied" && typeof r.why !== "string") throw new Fail(`${where}: a ${r.kind} reply carries its why`);
   };
+  /** The items in one `steps`, or one request an item where the adapter does not declare `batch` (the tool sends it one item at a time); `release` goes with the last. */
+  const send = async (w: Wire, items: Rec[], release?: number[]): Promise<Rec[]> => {
+    const windows = caps.has("batch") || items.length <= 1 ? [items] : items.map((i) => [i]);
+    const out: Rec[] = [];
+    for (const [n, win] of windows.entries()) {
+      const fields: Rec = { items: win };
+      if (release && n === windows.length - 1) fields.release = release;
+      const r = await w.ok("steps", fields);
+      if (!Array.isArray(r.results) || r.results.length !== win.length) throw new Fail(`steps: ${win.length} items, and ${Array.isArray(r.results) ? r.results.length : "no"} results`);
+      out.push(...(r.results as Rec[]));
+    }
+    return out;
+  };
   /** `steps`: the results, checked for their shape against what each item asked. */
   const steps = async (w: Wire, ss: Step[], release?: number[]): Promise<Rec[]> => {
-    const fields: Rec = { items: ss.map(itemOf) };
-    if (release) fields.release = release;
-    const r = await w.ok("steps", fields);
-    if (!Array.isArray(r.results) || r.results.length !== ss.length) throw new Fail(`steps: ${ss.length} items, and ${Array.isArray(r.results) ? r.results.length : "no"} results`);
-    const results = r.results as Rec[];
+    const results = await send(w, ss.map(itemOf), release);
     results.forEach((x, i) => {
       const where = `item ${i}`;
       if (!isRec(x)) throw new Fail(`${where}: the result is not an object`);
@@ -350,7 +357,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
       const [b] = await steps(wire, [{ from, act: l.act, fingerprint: fp }]);
       sameResult(a, b, "two requests");
       const [c, d] = await steps(wire, [{ from, act: l.act, fingerprint: fp }, { from, act: l.act, fingerprint: fp }]);
-      sameResult(a, c, "a request of two items"); sameResult(c, d, "two items of one request");
+      sameResult(a, c, caps.has("batch") ? "a request of two items" : "two requests"); sameResult(c, d, caps.has("batch") ? "two items of one request" : "two requests");
       sameResult(a, l.res, "the first run of the session", ["reply", "observe", "fingerprint"]);
     }
     const l2 = level2[0];
@@ -372,7 +379,11 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   add("snapshot-restore", "a handle restores its state: another command in between does not leave a trace", undefined, async () => {
     const fp = caps.has("fingerprint");
     const pair = level2[0];
-    if (!pair) throw new Na("the program gave no sequence of two commands that took effect");
+    if (!pair) {
+      const why = "the program gave no sequence of two commands that took effect";
+      if (caps.has("snapshot")) throw new Fail(`the adapter declares snapshot, and ${why}: the capability cannot be checked`);
+      throw new Na(why);
+    }
     const a = pair.parent;
     const [r1] = await steps(wire, [{ from: a.snap, act: pair.act, fingerprint: fp }]);
     await steps(wire, [{ from: h0, act: a.act, observe: false }]);       // somewhere else
@@ -389,7 +400,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const e = await wire.ok("steps", { items: [] });
     if (!Array.isArray(e.results) || e.results.length !== 0) throw new Fail(`an empty steps is answered ${JSON.stringify(e).slice(0, 80)}`);
   });
-  add("batching", "a window of items is answered by as many results (the most the adapter's maxItems allows, up to 192)", undefined, async () => {
+  add("batching", "a window of items is answered by as many results (the most the adapter's maxItems allows, up to 192)", ["batch"], async () => {
     const n = Math.min(192, Number.isSafeInteger(info.maxItems) ? (info.maxItems as number) : 192);
     const a = level1[0].act;
     const res = await steps(wire, Array.from({ length: n }, () => ({ from: h0, act: a, observe: false as const })));
@@ -408,10 +419,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (r.ok !== true) throw new Fail(`release of a handle it does not hold is answered ${JSON.stringify(r).slice(0, 80)}, not {ok: true}`);
   });
   add("changes", "observe \"changes\": the changes applied to the world the item started from make the world, and the digest is its SHA-256", ["changes"], async () => {
-    const run = async (ss: Step[]) => {
-      const w = await wire.ok("steps", { items: ss.map(itemOf) });
-      return w.results as Rec[];
-    };
+    const run = (ss: Step[]) => send(wire, ss.map(itemOf));
     const base = level1[0];
     const items: Step[] = [
       { from: h0, act: base.act, observe: "changes", keep: true },
@@ -440,11 +448,15 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
       cur = w;
     });
     // an item that asks for changes where there is no world to be relative to
-    const r = await wire.call("steps", { items: [itemOf({ from: h0, act: base.act, observe: false }), itemOf({ from: "current", act: base.act, observe: "changes" })] });
+    const noWorld = [itemOf({ from: h0, act: base.act, observe: false }), itemOf({ from: "current", act: base.act, observe: "changes" })];
+    if (!caps.has("batch")) await send(wire, [noWorld.shift()!]);
+    const r = await wire.call("steps", { items: noWorld });
     if (!isRec(r.error) || r.error.kind !== "bad-request") throw new Fail(`changes after an item that did not observe is answered ${JSON.stringify(r).slice(0, 120)}, expected a bad-request error`);
   });
 
   // ---- discovery of a command with outside calls, for points, fault and pause
+  /** A capability the adapter declares and the kit cannot exercise is a failure: an adapter that skips the code would otherwise pass with its checks n/a. */
+  const noCalls = () => new Fail("the adapter declares points, and no command of the program made an outside call (the dry run of each reported none): the capability cannot be checked; an adapter that skips the code under test looks like this (give a program whose commands reach a port with --program)");
   const discover = async () => {
     if (callsFrom !== null || !caps.has("points")) return;
     // from the handle each command was run from: level 1 from h0, level 2 from the handle of its first command
@@ -460,7 +472,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   };
   add("points-record", "record: the outside calls come as [{label}], the same each time; with none, no calls", ["points"], async () => {
     await discover();
-    if (callsFrom === null) throw new Na("no command of the program made an outside call");
+    if (callsFrom === null) throw noCalls();
     const c = callsFrom as { from: number; act: Act; calls: Rec[] };
     const dry = c.calls.map((x) => x.label);
     if (!dry.every((l) => typeof l === "string" && l !== "")) throw new Fail("a call has no label");
@@ -471,7 +483,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   });
   add("observe-calls", "observeCalls: each call comes with the world just before it; the first is the world the command started from", ["points"], async () => {
     await discover();
-    if (callsFrom === null) throw new Na("no command of the program made an outside call");
+    if (callsFrom === null) throw noCalls();
     const c = callsFrom as { from: number; act: Act; calls: Rec[]; world: Observed };
     c.calls.forEach((x, i) => {
       world(x.observe, `call ${i + 1}`);
@@ -480,19 +492,24 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const first = c.calls[0].observe as Observed;
     if (!same(first, c.world)) throw new Fail(`the world before the first call is ${show(first)}, and the command started from ${show(c.world)}`);
   });
-  add("fault", "{fail:k}: calls are the dry run's first k and injected the k-th; the command runs on, and a retry from current is answered", ["points", "fault"], async () => {
+  add("fault", "{fail:k}: calls are the dry run's first k and injected the k-th; a run that says applied leaves the world the command leaves without the failure; a retry from current is answered", ["points", "fault"], async () => {
     await discover();
-    if (callsFrom === null) throw new Na("no command of the program made an outside call");
+    if (callsFrom === null) throw noCalls();
     const c = callsFrom as { from: number; act: Act; calls: Rec[] };
     const dry = c.calls.map((x) => x.label as string);
+    const [plain] = await steps(wire, [{ from: c.from, act: c.act }]);
     for (let k = 1; k <= Math.min(dry.length, 4); k++) {
       const [f, retry] = await steps(wire, [{ from: c.from, act: c.act, points: { fail: k } }, { from: "current", act: c.act }]);
       const got = (f.calls as Rec[]).map((x) => x.label);
       if (JSON.stringify(got) !== JSON.stringify(dry.slice(0, k))) throw new Fail(`fail ${k}: the calls are ${JSON.stringify(got)}, the first ${k} of the dry run are ${JSON.stringify(dry.slice(0, k))}`);
       if (f.injected !== dry[k - 1]) throw new Fail(`fail ${k}: injected is ${JSON.stringify(f.injected)}, the ${k}th call is ${dry[k - 1]}`);
+      // a reply of applied is the code's claim that the command took effect: the world after it is the one the command leaves without the failure (what replay compares with the specification's)
+      if ((f.reply as Rec).kind === "applied") {
+        if ((plain.reply as Rec).kind !== "applied") throw new Fail(`fail ${k}: the run says applied, and the same command without the failure is answered ${JSON.stringify(plain.reply)}`);
+        if (!same(f.observe as Observed, plain.observe as Observed)) throw new Fail(`fail ${k}: the run says applied and leaves ${show(f.observe as Observed)}, and the command without the failure leaves ${show(plain.observe as Observed)}: applied claims the command took effect`);
+      }
       wantReply(retry.reply, "the retry");
     }
-    const [plain] = await steps(wire, [{ from: c.from, act: c.act }]);
     const [after] = await steps(wire, [{ from: c.from, act: c.act, points: { fail: 1 } }, { from: c.from, act: c.act }]).then((r) => [r[1]]);
     sameResult(plain, after, "a command after a failed run, from the same handle", ["reply", "observe"]);
   });
@@ -500,11 +517,16 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   // ---- interleavings
   const heldPair = async () => {
     await discover();
-    if (callsFrom === null) throw new Na("no command of the program made an outside call");
+    if (callsFrom === null) throw noCalls();
     const c = callsFrom as { from: number; act: Act; calls: Rec[]; world: Observed };
     const k = c.calls.findIndex((x) => x.pausable !== false) + 1;
-    if (k === 0) throw new Na("the adapter says it cannot hold the command before any of its calls (pausable false)");
+    if (k === 0) throw new Fail(`the adapter declares pause, and says it cannot hold the command before any of its calls (every call of the dry run is pausable false: ${JSON.stringify(c.calls.map((x) => x.label))}): the capability cannot be checked`);
     return { c, k, B: (another as { act: Act } | null)!.act };
+  };
+  /** A `hung` is said after the command made no progress for hangMs: one with an afterMs below it did not wait. */
+  const early = (h: unknown) => {
+    const after = isRec(h) ? h.afterMs : undefined;
+    return Number.isSafeInteger(after) && (after as number) < hangMs ? `; afterMs ${after} is below hangMs ${hangMs}: the adapter did not wait the time it was given` : "";
   };
   const startOf = (run: number, c: { from: number; act: Act }, park: number): Rec => ({
     run, from: c.from, cmd: c.act.cmd, variant: variantOf.get(JSON.stringify(c.act.cmd)) ?? "", now: c.act.now, park, hangMs,
@@ -515,7 +537,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const [bAlone] = await steps(wire, [{ from: c.from, act: B }]);
     const s = await wire.call("start", startOf(1, c, k));
     if (s.run !== 1) throw new Fail(`start answered the run ${JSON.stringify(s.run)}, and the run started is 1`);
-    if (s.hung !== undefined) throw new Fail(`start: A made no progress for ${hangMs} ms (hung): ${JSON.stringify(s.hung)}`);
+    if (s.hung !== undefined) throw new Fail(`start: A made no progress for ${hangMs} ms (hung): ${JSON.stringify(s.hung)}${early(s.hung)}`);
     if (s.finished !== undefined) throw new Fail(`start: A ended before its call ${k} (it made ${JSON.stringify((s.finished as Rec).calls)} calls, the dry run ${dry.length})`);
     if (!isRec(s.parked) || s.parked.label !== dry[k - 1].label || s.parked.call !== k) throw new Fail(`start: parked is ${JSON.stringify(s.parked)}, the ${k}th call of the dry run is ${JSON.stringify(dry[k - 1].label)}`);
     const parked = world(s.observe, "start");
@@ -540,7 +562,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     }
     const r = await wire.call("resume", { run: 1, observeCalls: true, fingerprint: caps.has("fingerprint"), keep: true });
     if (r.run !== 1) throw new Fail(`resume answered the run ${JSON.stringify(r.run)}, and the run is 1`);
-    if (r.hung !== undefined) throw new Na(`the pair hung after resume (${JSON.stringify(r.hung)}): the code deadlocks, which the kit cannot judge`);
+    if (r.hung !== undefined) throw new Fail(`resume is answered hung (${JSON.stringify(r.hung)}${early(r.hung)}), and the kit's program cannot deadlock: the pair it runs takes no lock and waits for nothing`);
     if (!isRec(r.finished)) throw new Fail(`resume is answered ${JSON.stringify(r).slice(0, 120)}, not {run, finished}`);
     const f = r.finished;
     wantReply(f.reply, "A");
@@ -688,13 +710,17 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     await w.ok("bye");
     await w.t.finish(2000);
   }, false);
-  add("before-open", "observe, reset, steps and variants before open are `bad-request`", undefined, async () => {
+  add("before-open", "observe, reset, steps, variants, start, resume and abort before open are `bad-request`", undefined, async () => {
     const w = await fresh();
     await hello(w);
     await w.refused("observe", {}, "bad-request", "observe before open");
     await w.refused("reset", {}, "bad-request", "reset before open");
     await w.refused("steps", { items: [] }, "bad-request", "steps before open");
     if (caps.has("variants")) await w.refused("variants", { cmds: [] }, "bad-request", "variants before open");
+    const a = tree[0][0];
+    await w.refused("start", { run: 1, from: "current", cmd: a.cmd, variant: "", now: a.now, park: 1, hangMs }, "bad-request", "start before open");
+    await w.refused("resume", { run: 1 }, "bad-request", "resume before open");
+    await w.refused("abort", { run: 1 }, "bad-request", "abort before open");
     await w.ok("open", { adapter: name });
     await w.ok("bye");
     await w.t.finish(2000);
@@ -754,7 +780,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const h = r.snap as number;
     // the commands that make a call need their own start: the same path as the discovery
     const c = callsFrom as { from: number; act: Act; calls: Rec[] } | null;
-    if (c === null) throw new Na("no command of the program made an outside call");
+    if (c === null) throw noCalls();
     const path = tree.find((p) => JSON.stringify(p[p.length - 1].cmd) === JSON.stringify(c.act.cmd))!;
     let from = h;
     for (const a of path.slice(0, -1)) {
@@ -768,13 +794,24 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (!ended) throw new Fail("the adapter did not end within 2000 ms of bye with a run held");
   }, false);
 
-    // ---- run
+  // ---- run
+  // --only names checks by id: one the kit does not have is refused (a misspelt id would otherwise pass for nothing), and the session the others stand on always runs
+  const ids = new Set(checks.map((c) => c.id));
+  const unknown = opt.only.filter((id) => !ids.has(id));
+  if (unknown.length > 0) throw new AdapterError(`--only names ${unknown.join(", ")}, which ${unknown.length === 1 ? "is not a check" : "are not checks"} of the kit; the checks are ${[...ids].join(", ")}`);
+  const chosen = new Set([...ALWAYS, ...opt.only]);
+  try {
+    wire = await Wire.start(opt.adapterCmd, opt.channel, timeoutMs);
+  } catch (e) {
+    throw new AdapterError(`cannot start the adapter: ${e instanceof Error ? e.message : e}`);
+  }
+  wires.push(wire);
   await say(`adapter-test: ${opt.adapterCmd}  (channel ${opt.channel}; program ${opt.programName}; spectron ${VERSION})`);
   let lostAt: string | null = null;
   let exit = 0;
   try {
     for (const ch of checks) {
-      if (!all && !opt.only.includes(ch.id)) continue;
+      if (!all && !chosen.has(ch.id)) continue;
       if (ch.main && lostAt !== null) { await emit({ id: ch.id, status: "FAIL", text: `${ch.what}: not run, the session with the adapter ended at ${lostAt}` }); continue; }
       try {
         if (ch.needs) for (const n of ch.needs) needs(n);
@@ -800,6 +837,8 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   }
   if (tally.FAIL > 0) exit = 1;
   await say(`${tally.ok} ok, ${tally.FAIL} failed, ${tally["n/a"]} not applicable, ${tally.warn} warnings`);
+  // a session in which every check was n/a checked nothing: that is not a pass
+  if (tally.ok + tally.FAIL + tally.warn === 0) { await say("no check ran: the kit checked nothing"); exit = 2; }
   await say("what this kit cannot establish:");
   for (const c of CANNOT) await say(`  - ${c}`);
   return exit;
