@@ -480,6 +480,7 @@ const kinds: Record<string, Run> = {
     if (c.suffix !== undefined) assert.equal(check.suffix, c.suffix);
     if (c.aborts !== undefined) assert.deepEqual([...check.aborts].sort(), [...c.aborts].sort());
     if (c.faults !== undefined) assert.deepEqual(Object.fromEntries(check.faults), c.faults);
+    if (c.lost !== undefined) assert.deepEqual([...check.lost].sort(), [...c.lost].sort());
     if (c.exclude !== undefined) assert.deepEqual(Object.fromEntries([...check.exclude].map(([m, f]) => [m, [...f]])), c.exclude);
   },
 

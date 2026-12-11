@@ -8,7 +8,7 @@
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
 import { AdapterError, ChildTransport, splitCommand } from "./adapter.ts";
-import { applyChanges, canonText, digestOf } from "./canon.ts";
+import { applyChanges, canonText, digestOf, outLine } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
 import { Kernel, cmdJson } from "./kernel.ts";
@@ -150,7 +150,7 @@ function vectors() {
   if (digestOf({ rows: {}, outbox: [] }) !== "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") throw new Fail("the kit's own digest of the empty world is not the document's");
 }
 
-type Step = { from: number | "current"; act: Act; variant?: string; points?: "none" | "record" | { fail: number }; observe?: false | "changes"; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean };
+type Step = { from: number | "current"; act: Act; variant?: string; points?: "none" | "record" | { fail: number } | { lose: number }; observe?: false | "changes"; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean };
 
 export type Options = {
   adapterCmd: string; adapter: string | null; channel: "pipes" | "stdio"; programText: string; programName: string; timeoutMs: number; hangMs: number; only: string[];
@@ -203,6 +203,8 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   const keepWire = (w: Wire) => { wires.push(w); return w; };
   const caps = new Set<string>();
   let name = "";
+  /** The protocol the adapter said it speaks in its hello. */
+  let helloProtocol = "";
   let info: Rec = {};
   const variantOf = new Map<string, string>();
   const handles = new Set<number>();
@@ -295,6 +297,7 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (pick === null) throw new Fail(`the process serves ${names.join(", ")}: name one with --adapter`);
     if (!(pick in r.adapters)) throw new Fail(`the process does not serve ${pick}; it serves ${names.join(", ")}`);
     name = pick;
+    helloProtocol = r.protocol;
     info = r.adapters[pick] as Rec;
     for (const c of info.capabilities as string[]) caps.add(c);
   });
@@ -514,6 +517,44 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     sameResult(plain, after, "a command after a failed run, from the same handle", ["reply", "observe"]);
   });
 
+  add("lose", "{lose:k}: the k-th call is made and takes its effect, then the code sees it fail: calls are the dry run's first k, injected the k-th; a run that says applied leaves the world the command leaves without the failure; what it leaves in the outbox beyond the failure before the call is what the command adds (the call is made once); a retry from current is answered", ["points", "fault", "lose"], async () => {
+    await discover();
+    if (callsFrom === null) throw noCalls();
+    // the commands with outside calls of level 1 and 2 (the list discover walks), up to 6, each call up to the 4th
+    const starts: { from: number; act: Act }[] = [...level1.map((l) => ({ from: h0, act: l.act })), ...level2.map((l) => ({ from: l.parent.snap, act: l.act }))];
+    const lines = (o: Observed) => o.outbox.map((e) => outLine(e));
+    /** a minus b, as multisets of outbox lines. */
+    const minus = (a: string[], b: string[]): string[] => { const rest = [...b]; return a.filter((l) => { const i = rest.indexOf(l); if (i < 0) return true; rest.splice(i, 1); return false; }); };
+    const text = (ls: string[]) => ls.length === 0 ? "nothing" : ls.map((l) => l.trim().replaceAll("\t", " ")).join("; ");
+    let tried = 0, differed = false;
+    for (const s of starts) {
+      if (tried >= 6) break;
+      const [d] = await steps(wire, [{ from: s.from, act: s.act, points: "record", observe: false }]);
+      const dry = (d.calls as Rec[]).map((x) => x.label as string);
+      if (dry.length === 0) continue;
+      tried++;
+      const start = known.get(s.from) ?? w0;
+      const [plain] = await steps(wire, [{ from: s.from, act: s.act }]);
+      const made = minus(lines(plain.observe as Observed), lines(start));
+      for (let k = 1; k <= Math.min(dry.length, 4); k++) {
+        const [f, l, retry] = await steps(wire, [{ from: s.from, act: s.act, points: { fail: k } }, { from: s.from, act: s.act, points: { lose: k } }, { from: "current", act: s.act }]);
+        const got = (l.calls as Rec[]).map((x) => x.label);
+        if (JSON.stringify(got) !== JSON.stringify(dry.slice(0, k))) throw new Fail(`lose ${k}: the calls are ${JSON.stringify(got)}, the first ${k} of the dry run are ${JSON.stringify(dry.slice(0, k))}`);
+        if (l.injected !== dry[k - 1]) throw new Fail(`lose ${k}: injected is ${JSON.stringify(l.injected)}, the ${k}th call is ${dry[k - 1]}`);
+        if ((l.reply as Rec).kind === "applied") {
+          if ((plain.reply as Rec).kind !== "applied") throw new Fail(`lose ${k}: the run says applied, and the same command without the failure is answered ${JSON.stringify(plain.reply)}`);
+          if (!same(l.observe as Observed, plain.observe as Observed)) throw new Fail(`lose ${k}: the run says applied and leaves ${show(l.observe as Observed)}, and the command without the failure leaves ${show(plain.observe as Observed)}: applied claims the command took effect`);
+        }
+        const extra = minus(lines(l.observe as Observed), lines(f.observe as Observed));
+        if (minus(extra, made).length > 0) throw new Fail(`lose ${k}: the run leaves ${text(extra)} in the outbox beyond the run whose call failed before it, and the command without a failure adds ${text(made)}: the call was made more than once, or made where the command does not make it`);
+        if (!same(l.observe as Observed, f.observe as Observed)) differed = true;
+        wantReply(retry.reply, "the retry");
+      }
+    }
+    if (tried === 0) throw noCalls();
+    if (!differed) throw new Warn("a lost answer left the same world as a failure before the call at every call tried: the calls have no effect the adapter observes, or the adapter does not make them (a fault row that declares lost on them ends with exit 2)");
+  });
+
   // ---- interleavings
   const heldPair = async () => {
     await discover();
@@ -638,13 +679,14 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const [kind, body] = Object.entries(a.cmd)[0];
     if (isRec(body)) await wire.refused("steps", { items: [base({ cmd: { [kind]: { ...body, key: 2 ** 31 } } })] }, "bad-request", "a key beyond 32 bits");
     if (caps.has("fault")) await wire.refused("steps", { items: [base({ points: { fail: 0 } })] }, "bad-request", "fail 0");
+    if (caps.has("lose")) await wire.refused("steps", { items: [base({ points: { lose: 0 } })] }, "bad-request", "lose 0");
     await wire.refused("steps", { items: [base({ from: 987654321 })] }, "not-found", "an item from a handle it does not hold");
     await wire.refused("release", { snaps: "no" }, "bad-request", "release of no list");
     const o = await wire.ok("observe", { future: { fields: [1, 2] } });
     world(o.observe, "observe with a field the adapter does not know");
   });
-  add("undeclared", "what the adapter does not declare is refused with `unsupported`: variants, pause, changes, points, fault", undefined, async () => {
-    const left = ["variants", "pause", "changes", "points", "fault"].filter((c) => !caps.has(c));
+  add("undeclared", "what the adapter does not declare is refused with `unsupported`: variants, pause, changes, points, fault, lose", undefined, async () => {
+    const left = ["variants", "pause", "changes", "points", "fault", "lose"].filter((c) => !caps.has(c));
     if (left.length === 0) throw new Na("every capability the kit probes is declared");
     const a = level1[0].act;
     const probes: Record<string, () => Promise<void>> = {
@@ -653,6 +695,13 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
       changes: () => wire.refused("steps", { items: [itemOf({ from: h0, act: a, observe: "changes" })] }, "unsupported", "observe changes"),
       points: () => wire.refused("steps", { items: [itemOf({ from: h0, act: a, points: "record" })] }, "unsupported", "points record"),
       fault: () => wire.refused("steps", { items: [itemOf({ from: h0, act: a, points: { fail: 1 } })] }, "unsupported", "points fail"),
+      // an adapter of 1.1 or later that does not declare lose says `unsupported`; one of 1.0 does not know the item and may say `bad-request`
+      lose: async () => {
+        const r = await wire.call("steps", { items: [itemOf({ from: h0, act: a, points: { lose: 1 } })] });
+        const kind = isRec(r.error) ? r.error.kind : undefined;
+        if (kind === "unsupported" || (kind === "bad-request" && helloProtocol === "spectron-adapter/1")) return;
+        throw new Fail(`points lose: expected an error reply of kind unsupported${helloProtocol === "spectron-adapter/1" ? " or bad-request" : ""}, got ${JSON.stringify(r).slice(0, 160)}`);
+      },
     };
     for (const c of left) await probes[c]();
   });

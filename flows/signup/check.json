@@ -10,7 +10,8 @@
     },
     "faults": {
         "VerificationPort.dispatchCode": {
-            "after": "retryable"
+            "after": "retryable",
+            "lost": "retryable"
         }
     },
     "reactions": [
@@ -99,13 +100,14 @@
             "program": "flows/signup/v1.json",
             "args": [],
             "all": false,
-            "exit": 0,
+            "exit": 1,
             "contains": [
-                "Verdict: CONFORMS",
-                "product states visited: 183; commands replayed: 413; faults injected: 162; retries: 162"
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) took effect, and its answer was lost (injected)",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2"
             ],
             "matches": [],
-            "note": "The v1 code sends before it saves, so a send that fails leaves nothing behind and the retry sends: safe under a failure, though it has other defects."
+            "note": "The v1 code sends before it saves, so a send that fails leaves nothing behind and the retry sends: safe when the send fails, not when its answer is lost (the code was sent, nothing was saved, and the retry sends a second)."
         },
         "fault-signup-fixed": {
             "check": "fault",
@@ -129,13 +131,30 @@
             "program": "flows/signup/v2.json",
             "args": [],
             "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) took effect, and its answer was lost (injected)",
+                "must hold after (check.cue faults): lost: retryable",
+                "retry reply: applied",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2"
+            ],
+            "matches": [],
+            "note": "signup-fixed2 takes back the claim of a send that failed, so after a lost answer (the provider sent the code) the retry claims again and sends a second one; a failure before the call alone passes it."
+        },
+        "fault-signup-fixed3": {
+            "check": "fault",
+            "adapter": "signup-fixed3",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "product states visited: 187; commands replayed: 583; faults injected: 332; retries: 332"
+                "COUNTS3"
             ],
             "matches": [],
-            "note": ""
+            "note": "signup-fixed3 sends with the request as an idempotency key: the provider does not send twice for one key, so the retry after a lost answer leaves the code sent once."
         },
         "spec-signup-v1": {
             "check": "spec",

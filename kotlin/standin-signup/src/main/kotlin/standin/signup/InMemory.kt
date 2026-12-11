@@ -92,16 +92,18 @@ class InMemoryContactCheckRepository(
 }
 
 class InMemoryVerificationPort : VerificationPort {
-    data class Call(val contact: String, val reference: String, val verificationId: String)
+    data class Call(val contact: String, val reference: String, val verificationId: String, val idempotencyKey: String? = null)
 
     private var sent = ArrayList<Call>()
 
     /** Every call made, in order. */
     val calls: List<Call> get() = sent
 
-    override fun dispatchCode(contact: String, reference: String): String {
+    override fun dispatchCode(contact: String, reference: String, idempotencyKey: String?): String {
+        // a key the provider has seen sends nothing again (the keys live in the calls, so a snapshot keeps them)
+        if (idempotencyKey != null) sent.firstOrNull { it.idempotencyKey == idempotencyKey }?.let { return it.verificationId }
         val id = "v${sent.size + 1}"
-        sent.add(Call(contact, reference, id))
+        sent.add(Call(contact, reference, id, idempotencyKey))
         return id
     }
 

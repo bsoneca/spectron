@@ -97,9 +97,12 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       if (w !== null) warnings.push(w);
       return req.skipUnsupported ? { exit: EXIT_SKIPPED, text: `skipped: ${what}\n`, warnings } : { exit: 2, text: `error: ${what}\n`, warnings };
     };
-    const missing = NEEDS[req.mode].filter((c) => !info.capabilities.has(c));
+    const losing = req.mode === "fault" && (req.check?.lost.size ?? 0) > 0;
+    const missing = [...NEEDS[req.mode], ...(losing ? ["lose"] : [])].filter((c) => !info.capabilities.has(c));
     if (missing.length > 0) {
-      const what = req.mode === "seq" && missing.includes("snapshot")
+      const what = missing.length === 1 && missing[0] === "lose"
+        ? "fault rows with lost responses (check.cue faults: lost) are not supported by this adapter (it does not declare lose)"
+        : req.mode === "seq" && missing.includes("snapshot")
         ? `${req.mode} rows need the capability snapshot, which this adapter does not declare (this version of the tool does not replay a path to restore a state)`
         : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
       return await skipped(what);
@@ -124,6 +127,7 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
     } else {
       const replay = new Replay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, faults, {
         batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
+        lost: req.mode === "fault" ? req.check?.lost : undefined,
       });
       failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
       text = await replayText(replay, req.mode, req.specPath, failure, identity);

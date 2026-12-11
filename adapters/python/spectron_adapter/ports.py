@@ -2,7 +2,7 @@
 
 A port is an object the code under test calls to reach the outside (a repository, a gateway, a queue).
 `wrap(port, "Name")` returns an object whose methods report `Name.method` to the command being run, can fail
-the k-th call before it reaches the port, and can hold the command before it (asyncio: `async` methods only).
+the k-th call before it reaches the port, can make the k-th call whole and then lose its answer, and can hold the command before it (asyncio: `async` methods only).
 """
 from __future__ import annotations
 
@@ -15,6 +15,10 @@ _active = contextvars.ContextVar("spectron_run", default=None)
 
 class PortFailure(Exception):
     """The failure injected into an outside call, raised inside the code's own port, before the call has an effect."""
+
+
+class ResponseLost(TimeoutError):
+    """The failure of a call whose answer was lost after it took effect (injected)."""
 
 
 class Refused(Exception):
@@ -32,12 +36,13 @@ class CannotHold(BaseException):
 class Run:
     """What one command being run needs to know about its outside calls."""
 
-    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None):
+    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None):
         self.world = world  # callable: the committed world, as a normalized observation
         self.record = record
         self.observe_calls = observe_calls
         self.fail = fail
         self.park = park
+        self.lose = lose
         self.count = 0
         self.calls = []
         self.injected = None
@@ -60,22 +65,33 @@ class Run:
                 if not pausable:
                     entry["pausable"] = False
             self.calls.append(entry)
+        if self.lose == k:
+            self._stopped = True  # the calls reported are the first k
         if self.fail == k:
             self.injected = label
             self._stopped = True
             raise PortFailure("%s failed: injected" % label)
         if self.park == k and not pausable:
             raise CannotHold(label)
-        return self.park == k
+        return k
 
     def before_sync(self, label):
-        self._enter(label, False)
+        return self._enter(label, False)
+
+    def returned(self, label, k):
+        """Told after the k-th call returned (its effect has landed): True when its answer is to be lost."""
+        if self.lose == k and self.injected is None:
+            self.injected = label
+            return True
+        return False
 
     async def before(self, label):
-        if self._enter(label, True):
+        k = self._enter(label, True)
+        if self.park == k:
             self.parked = (label, self.count, self.world())
             self.parked_future.set_result(None)
             await self.resume_future
+        return k
 
 
 def current():
@@ -91,9 +107,15 @@ def deactivate(token):
 
 
 class _Wrapped:
-    def __init__(self, target, name):
+    def __init__(self, target, name, lost=None):
         self._target = target
         self._name = name
+        self._lost = lost
+
+    def _answer_lost(self, label):
+        if self._lost is None:
+            return ResponseLost("%s: the call took effect and its answer was lost: injected" % label)
+        return self._lost(label)
 
     def __getattr__(self, attr):
         member = getattr(self._target, attr)
@@ -103,17 +125,23 @@ class _Wrapped:
         if inspect.iscoroutinefunction(member):
             async def call(*args, **kwargs):
                 run = _active.get()
-                if run is not None:
-                    await run.before(label)
-                return await member(*args, **kwargs)
+                k = await run.before(label) if run is not None else 0
+                result = await member(*args, **kwargs)
+                if run is not None and run.returned(label, k):
+                    raise self._answer_lost(label)
+                return result
         else:
             def call(*args, **kwargs):
                 run = _active.get()
-                if run is not None:
-                    run.before_sync(label)
-                return member(*args, **kwargs)
+                k = run.before_sync(label) if run is not None else 0
+                result = member(*args, **kwargs)
+                if run is not None and run.returned(label, k):
+                    raise self._answer_lost(label)
+                return result
         return call
 
 
-def wrap(port, name):
-    return _Wrapped(port, name)
+def wrap(port, name, lost=None):
+    """`lost`: what the code sees when a call's answer is lost (`{lose: k}`): an exception class, or a function from the label to an exception (the port client's own
+    timeout); by default `ResponseLost`, a `TimeoutError`."""
+    return _Wrapped(port, name, lost)

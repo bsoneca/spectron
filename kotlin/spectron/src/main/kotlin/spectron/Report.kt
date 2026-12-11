@@ -37,7 +37,8 @@ object ReplayReport {
         val s = r.stats
         return when (mode) {
             "seq" -> "product states visited: ${s.states}; commands replayed: ${s.commands}"
-            "fault" -> "product states visited: ${s.states}; commands replayed: ${s.commands}; faults injected: ${s.faults}; retries: ${s.retries}"
+            "fault" -> "product states visited: ${s.states}; commands replayed: ${s.commands}; faults injected: ${s.faults}; " +
+                (if (r.losesDeclared) "lost responses injected: ${s.lost}; " else "") + "retries: ${s.retries}"
             else -> "product states visited: ${s.states} in the prefix search + ${s.suffixStates} in suffixes; commands replayed: ${s.commands}; " +
                 "pairs run: ${s.pairs}, as ${s.runs} pair x point runs (none pruned); A steps with no outside call: ${s.noCall}" +
                 (if (r.reactions.isEmpty()) "" else "; reaction pairs: ${s.reactionPairs}, as ${s.reactionRuns} runs")
@@ -61,9 +62,9 @@ object ReplayReport {
         appendLine("world after the prefix: ${worldLine(r.programUsed, pre.world)}")
         appendLine()
         appendLine("command: ${f.act.cmd.describe()}" + variant(f.act))
-        appendLine("its ${ordinal(f.k)} outside call (${f.label}) failed before it reached the outside (injected)")
+        appendLine("its ${ordinal(f.k)} outside call (${f.label}) " + if (f.lost) "took effect, and its answer was lost (injected)" else "failed before it reached the outside (injected)")
         appendLine("code reply: ${f.reply.show()}")
-        appendLine("must hold after (check.cue faults): " + when (f.rule.after) {
+        appendLine("must hold after (check.cue faults): " + if (f.lost) "lost: retryable (the call took effect; the same command, run again, gives the specification's reply and world after one application: its effect is not made twice)" else when (f.rule.after) {
             FaultRule.After.UNCHANGED -> "unchanged (the world is the one before the command, unless the code replied applied; then it is the specification's)"
             FaultRule.After.RETRYABLE -> "retryable (the same command, run again without the failure, gives the specification's reply and world)"
         })

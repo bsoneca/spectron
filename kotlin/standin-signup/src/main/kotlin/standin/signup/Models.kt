@@ -54,6 +54,9 @@ interface ContactCheckRepository {
 }
 
 interface VerificationPort {
-    /** Starts a verification (sends the code); returns its id. [reference] is the signup's id. */
-    fun dispatchCode(contact: String, reference: String): String
+    /**
+     * Starts a verification (sends the code); returns its id. [reference] is the signup's id. With an [idempotencyKey] the provider sends
+     * once for a key: a second call with the same key sends nothing and returns the id of the first.
+     */
+    fun dispatchCode(contact: String, reference: String, idempotencyKey: String? = null): String
 }

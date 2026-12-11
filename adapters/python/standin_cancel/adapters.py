@@ -118,7 +118,7 @@ class CancelAdapter(Adapter):
         return ";".join(out)
 
 
-CAPABILITIES = ["snapshot", "points", "fault", "pause", "fingerprint", "batch", "variants", "changes"]
+CAPABILITIES = ["snapshot", "points", "fault", "lose", "pause", "fingerprint", "batch", "variants", "changes"]
 
 
 def _cancel(guard_transient, env_writer=ATOMIC, suspend=False):

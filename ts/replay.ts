@@ -22,6 +22,8 @@ export type FaultFailure = {
   k: "fault"; prefix: Act[]; act: Act; call: number; label: string; after: FaultAfter; reply: Reply; retry: Reply | null; expected: Projection; observed: Projection;
   /** The difference is in the first reply: the code said applied where the specification does not apply, or the world it left is not the specification's after an applied reply. */
   afterReply: boolean;
+  /** The call took effect and its answer was lost (the other kind of fault): `after` is then retryable. */
+  lost?: boolean;
 };
 /** NO_SERIAL_ORDER: the observed world is no serial order's; REPLIES_ONLY: it is, but a reply is not; HANG: a command made no progress; SUFFIX: the pair conforms, a sequential continuation does not; STAYS: a row sat in a `stays` state while A was parked and A's write then took it out. */
 export type PairKind = "NO_SERIAL_ORDER" | "REPLIES_ONLY" | "HANG" | "SUFFIX" | "STAYS";
@@ -52,6 +54,10 @@ export class Stats {
   /** How often each declared give-up (an env writer's abort that check.cue `aborts` names) happened. */
   giveUps = new Map<string, number>();
   faults = 0;
+  /** Calls made and then given a lost answer. */
+  lost = 0;
+  /** Labels with a lost answer that left a world other than the one the same call failing before it reached the outside left. */
+  lostTold = new Set<string>();
   retries = 0;
   /** Injections by label. */
   injected = new Map<string, number>();
@@ -306,7 +312,7 @@ export class Replay {
     readonly exclude: Map<string, Set<string>>,
     readonly bounds: ReplayBounds,
     protected readonly faultRules: Map<string, FaultAfter> = new Map(),
-    protected readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null } = { batch: true, variants: true, fingerprint: true },
+    protected readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null; /** the labels whose answer may also be lost after the call took effect */ lost?: Set<string> } = { batch: true, variants: true, fingerprint: true },
   ) {
     this.kernel = new Kernel(program);
     // the items a request carries: what the adapter says it takes, and one when it does not batch
@@ -481,6 +487,12 @@ export class Replay {
     return failure;
   }
 
+  /** The labels declared lost (check.cue faults: lost). */
+  protected get lost(): Set<string> { return this.caps.lost ?? new Set(); }
+
+  /** Whether a lost answer is declared for some label. */
+  get losesDeclared(): boolean { return this.lost.size > 0; }
+
   /** Fault mode: every command, at every product state up to the prefix depth, with each declared outside call failing in turn. */
   async faults(): Promise<Failure | null> {
     if (this.faultRules.size === 0) throw new ReplayError("no faults declared: pass --check with a `faults` section");
@@ -494,6 +506,12 @@ export class Replay {
       // each declared label must have been failed: a label no call of the code carries (a misspelling, another adapter's naming) would pass for nothing
       const never = [...this.faultRules.keys()].filter((l) => !this.stats.injected.has(l));
       if (never.length > 0) throw new ReplayError(`faults are declared for ${never.map((l) => JSON.stringify(l)).join(", ")}, and no outside call of ${never.length === 1 ? "that label was" : "those labels were"} made to fail: no command within the bounds makes ${never.length === 1 ? "such a call" : "such calls"} (a label is the adapter's own text, matched exactly), so the row proves nothing about ${never.length === 1 ? "it" : "them"}`);
+      // each label declared lost must have shown a trace: a lost answer that left the world the failure before the call left proves nothing about a lost response
+      const silent = [...this.lost].filter((l) => !this.stats.lostTold.has(l)).sort(cmpStr);
+      if (silent.length > 0) {
+        const one = silent.length === 1;
+        throw new ReplayError(`lost responses are declared for ${silent.map((l) => JSON.stringify(l)).join(", ")} (check.cue faults lost), and no lost answer of ${one ? "that call" : "those calls"} left a world other than the one the same call failing before it reached the outside left: the ${one ? "call's" : "calls'"} effect is not seen (it has none the adapter observes, the code undoes it, or the adapter does not make the call), so the row proves nothing about a lost response`);
+      }
     }
     return failure;
   }
@@ -506,16 +524,24 @@ export class Replay {
     // the dry runs of every command, in one request: which outside calls each makes
     const dry = await this.run(acts.map(({ act, wire }) => this.item(snap, wire, act.variant, now, "record", false, false)), `${step}, dry runs`);
     // then each declared call of each command made to fail (and a retry after it, where the rule says so), in one request
-    type Plan = { a: number; k: number; label: string; after: FaultAfter; at: number };
+    type Plan = { a: number; k: number; label: string; after: FaultAfter; at: number; lost: boolean; loseAt: number };
     const plan: Plan[] = [];
     const items: StepItem[] = [];
     acts.forEach(({ act, wire }, a) => {
       dry[a].calls!.forEach((label, i) => {
         const after = this.faultRules.get(label);
         if (after === undefined) return;
-        plan.push({ a, k: i + 1, label, after, at: items.length });
+        const lost = this.lost.has(label);
+        const at = items.length;
         items.push(this.item(snap, wire, act.variant, now, { fail: i + 1 }, true, false));
         if (after === "retryable") items.push(this.item("current", wire, act.variant, now, "none", true, false));
+        // the same call made whole and its answer lost, from the same state, then the retry from where it left the code
+        const loseAt = items.length;
+        if (lost) {
+          items.push(this.item(snap, wire, act.variant, now, { lose: i + 1 }, true, false));
+          items.push(this.item("current", wire, act.variant, now, "none", true, false));
+        }
+        plan.push({ a, k: i + 1, label, after, at, lost, loseAt });
       });
     });
     const res = items.length ? await this.run(items, `${step}, failing calls`) : [];
@@ -525,19 +551,11 @@ export class Replay {
       const specAfter = out.applied ? project(out.world, this.exclude) : before;
       for (const p of plan.filter((x) => x.a === a)) {
         const r = res[p.at];
-        if (r.injected === undefined) {
-          throw new ReplayError(`the command ${describeCmd(act.cmd)} made fewer outside calls than in its dry run (it did not reach its call ${p.k}): the code is nondeterministic, so the replay cannot say anything`);
-        }
-        if (r.injected !== p.label) throw new ReplayError(`the command ${describeCmd(act.cmd)} made ${r.injected} as its call ${p.k}, and ${p.label} in its dry run: the code is nondeterministic, so the replay cannot say anything`);
-        // the calls the code made while its call k failed are its own: the first k are the dry run's, and the k-th is the one that failed
-        const dryCalls = dry[a].calls!;
-        const made = r.calls!;
-        if (made.length < p.k || made.slice(0, p.k).some((l, i) => l !== dryCalls[i])) {
-          throw new AdapterError(`${step}, failing calls: the adapter reports for the command ${describeCmd(act.cmd)} with its call ${p.k} failed the outside calls [${made.join(", ")}], and its dry run made [${dryCalls.join(", ")}]: the first ${p.k} must be the same, the failed call included (the call fails inside the code's port, and the command runs on from there)`);
-        }
+        this.checkInjected(r, act, p, dry[a].calls!, step, `failing calls`, "failed");
         this.stats.faults++;
         this.stats.injected.set(p.label, (this.stats.injected.get(p.label) ?? 0) + 1);
         const observed = projectObserved(r.observe!, this.exclude, `${step}, failing call ${p.k}`);
+        const failObserved = observed;
         if (p.after === "unchanged") {
           const want = r.reply.kind === "applied" ? specAfter : before;
           // a reply of applied is the code's claim that the command took effect: the specification must apply it too
@@ -557,9 +575,41 @@ export class Replay {
             return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false };
           }
         }
+        if (p.lost) {
+          const lr = res[p.loseAt];
+          this.checkInjected(lr, act, p, dry[a].calls!, step, `lost answers`, "lost");
+          this.stats.lost++;
+          const lostObserved = projectObserved(lr.observe!, this.exclude, `${step}, lost answer of call ${p.k}`);
+          if (!lostObserved.same(failObserved)) this.stats.lostTold.add(p.label);
+          if (lr.reply.kind === "applied" && (!out.applied || !lostObserved.same(specAfter))) {
+            return { k: "fault", prefix, act, call: p.k, label: p.label, after: "retryable", reply: lr.reply, retry: null, expected: specAfter, observed: lostObserved, afterReply: true, lost: true };
+          }
+          this.stats.retries++;
+          const rr = res[p.loseAt + 1];
+          this.stats.commands++;
+          const seen = projectObserved(rr.observe!, this.exclude, `${step}, retry after the lost answer of call ${p.k}`);
+          if (!matches(rr.reply, out) || !seen.same(specAfter)) {
+            return { k: "fault", prefix, act, call: p.k, label: p.label, after: "retryable", reply: lr.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false, lost: true };
+          }
+        }
       }
     }
     return null;
+  }
+
+  /** What an item with a call made to fail (or its answer lost) must report: the call that was, and the first k calls the dry run's. */
+  private checkInjected(r: StepResult, act: Act, p: { k: number; label: string }, dryCalls: string[], step: string, items: string, how: "failed" | "lost") {
+    if (r.injected === undefined) {
+      throw new ReplayError(`the command ${describeCmd(act.cmd)} made fewer outside calls than in its dry run (it did not reach its call ${p.k}): the code is nondeterministic, so the replay cannot say anything`);
+    }
+    if (r.injected !== p.label) throw new ReplayError(`the command ${describeCmd(act.cmd)} made ${r.injected} as its call ${p.k}, and ${p.label} in its dry run: the code is nondeterministic, so the replay cannot say anything`);
+    // the calls the code made while its call k failed are its own: the first k are the dry run's, and the k-th is the one that failed
+    const made = r.calls!;
+    if (made.length < p.k || made.slice(0, p.k).some((l, i) => l !== dryCalls[i])) {
+      const with_ = how === "failed" ? `its call ${p.k} failed` : `the answer of its call ${p.k} lost`;
+      const tail = how === "failed" ? "the failed call included (the call fails inside the code's port, and the command runs on from there)" : "the lost call included (the call is made whole inside the code's port, its answer is lost, and the command runs on from there)";
+      throw new AdapterError(`${step}, ${items}: the adapter reports for the command ${describeCmd(act.cmd)} with ${with_} the outside calls [${made.join(", ")}], and its dry run made [${dryCalls.join(", ")}]: the first ${p.k} must be the same, ${tail}`);
+    }
   }
 
   /**
@@ -696,7 +746,7 @@ export async function replayText(r: Replay, mode: "seq" | "fault", specPath: str
     `, replay depth ${mode === "seq" ? rb.depth : `${rb.prefix} prefix`}`);
   if (r.exclude.size > 0) out.push(`not compared: ${[...r.exclude].map(([m, f]) => `${m}.${[...f].join(",")}`).join("; ")}`);
   const s = r.stats;
-  out.push(mode === "seq" ? `product states visited: ${s.states}; commands replayed: ${s.commands}` : `product states visited: ${s.states}; commands replayed: ${s.commands}; faults injected: ${s.faults}; retries: ${s.retries}`);
+  out.push(mode === "seq" ? `product states visited: ${s.states}; commands replayed: ${s.commands}` : `product states visited: ${s.states}; commands replayed: ${s.commands}; faults injected: ${s.faults}; ${r.losesDeclared ? `lost responses injected: ${s.lost}; ` : ""}retries: ${s.retries}`);
   out.push("");
   if (failure === null) out.push("Verdict: CONFORMS (no difference within the bounds)");
   else if (failure.k === "seq") await sequentialText(out, r, failure);
@@ -731,9 +781,11 @@ async function faultText(out: string[], r: Replay, f: FaultFailure) {
   out.push(`world after the prefix: ${worldLine(r.program, pre.world)}`);
   out.push("");
   out.push(`command: ${describeCmd(f.act.cmd)}${variantText(f.act)}`);
-  out.push(`its ${ordinal(f.call)} outside call (${f.label}) failed before it reached the outside (injected)`);
+  out.push(`its ${ordinal(f.call)} outside call (${f.label}) ${f.lost === true ? "took effect, and its answer was lost (injected)" : "failed before it reached the outside (injected)"}`);
   out.push(`code reply: ${showReply(f.reply)}`);
-  out.push("must hold after (check.cue faults): " + (f.after === "unchanged"
+  out.push("must hold after (check.cue faults): " + (f.lost === true
+    ? "lost: retryable (the call took effect; the same command, run again, gives the specification's reply and world after one application: its effect is not made twice)"
+    : f.after === "unchanged"
     ? "unchanged (the world is the one before the command, unless the code replied applied; then it is the specification's)"
     : "retryable (the same command, run again without the failure, gives the specification's reply and world)"));
   if (f.retry !== null) out.push(`retry reply: ${showReply(f.retry)}`);

@@ -29,8 +29,11 @@ data class SeqFailure(val path: List<Act>) : Failure
  */
 enum class PairKind { NO_SERIAL_ORDER, REPLIES_ONLY, HANG, SUFFIX, STAYS }
 
-/** What an outside call that may fail must leave behind: nothing (`unchanged`), or a state the same command can be run again from (`retryable`). */
-data class FaultRule(val after: After) { enum class After { UNCHANGED, RETRYABLE } }
+/**
+ * What an outside call that may fail must leave behind: nothing (`unchanged`), or a state the same command can be run again from (`retryable`).
+ * With `lost` the call may also be made, take its effect and have its answer lost; the only rule for that is retryable.
+ */
+data class FaultRule(val after: After, val lost: Boolean = false) { enum class After { UNCHANGED, RETRYABLE } }
 
 /** An event the outside world sends only in answer to an effect, to the instance that emitted it. */
 data class Reaction(val effect: String, val event: String)
@@ -51,6 +54,8 @@ data class FaultFailure(
     val reply: Reply, val retry: Reply?, val expected: Projection, val observed: Projection,
     /** The difference is in the first reply: the code said applied where the specification does not apply, or the world it left is not the specification's after an applied reply. */
     val afterReply: Boolean = false,
+    /** The k-th call took effect and its answer was lost (the other kind of fault): `rule` is then retryable. */
+    val lost: Boolean = false,
 ) : Failure
 
 class Stats {
@@ -62,6 +67,8 @@ class Stats {
     var noCall = 0L          // A steps that make no outside call, so there is nothing to park at
     var faults = 0L          // fault mode: outside calls made to fail
     val injected = HashMap<String, Long>() // fault mode: how often each label was made to fail
+    var lost = 0L            // fault mode: outside calls made and then given a lost answer
+    val lostTold = HashSet<String>() // fault mode: labels with a lost answer that left a world other than the failure before the call left
     var retries = 0L         // fault mode: commands run again after a failure
     var reactionPairs = 0L   // (A, B) pairs where B answers an effect of A
     var reactionRuns = 0L    // reaction pairs x points (only those where A's effect was already made)
@@ -87,6 +94,9 @@ class Replay(
     val kernel = Kernel(program)
     val stats = Stats()
     val declaredAborts: Set<String> get() = aborts
+
+    /** Fault mode: some label is declared lost. */
+    val losesDeclared: Boolean get() = faultRules.values.any { it.lost }
 
     init { Exclusions.refuse(program, exclude) }
 
@@ -197,6 +207,12 @@ class Replay(
                 val one = never.size == 1
                 throw ReplayError("faults are declared for ${never.joinToString(", ") { "\"$it\"" }}, and no outside call of ${if (one) "that label was" else "those labels were"} made to fail: no command within the bounds makes ${if (one) "such a call" else "such calls"} (a label is the adapter's own text, matched exactly), so the row proves nothing about ${if (one) "it" else "them"}")
             }
+            // each label declared lost must have shown a trace: a lost answer that left the world the failure before the call left proves nothing about a lost response
+            val silent = faultRules.filter { it.value.lost && it.key !in stats.lostTold }.keys.sorted()
+            if (silent.isNotEmpty()) {
+                val one = silent.size == 1
+                throw ReplayError("lost responses are declared for ${silent.joinToString(", ") { "\"$it\"" }} (check.cue faults lost), and no lost answer of ${if (one) "that call" else "those calls"} left a world other than the one the same call failing before it reached the outside left: the ${if (one) "call's" else "calls'"} effect is not seen (it has none the adapter observes, the code undoes it, or the adapter does not make the call), so the row proves nothing about a lost response")
+            }
         }
         return failure
     }
@@ -222,6 +238,7 @@ class Replay(
                 stats.faults++
                 stats.injected.merge(label, 1L, Long::plus)
                 val observed = adapter.observe().project(exclude)
+                val failObserved = observed
                 when (rule.after) {
                     FaultRule.After.UNCHANGED -> {
                         val want = if (reply is Reply.Applied) specAfter else before
@@ -237,6 +254,23 @@ class Replay(
                         val seen = adapter.observe().project(exclude)
                         if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen)
                     }
+                }
+                if (rule.lost) {
+                    // the same call, made whole and its answer lost: from the same state, then the retry
+                    adapter.restore(snap)
+                    val loser = LoseAt(k)
+                    val lostReply = adapter.apply(cmd, now, variant, loser)
+                    if (loser.lost == null) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+                    stats.lost++
+                    val lostObserved = adapter.observe().project(exclude)
+                    if (lostObserved != failObserved) stats.lostTold += label
+                    val lostRule = FaultRule(FaultRule.After.RETRYABLE, lost = true)
+                    if (lostReply is Reply.Applied && (!out.applied || lostObserved != specAfter)) return FaultFailure(prefix, act, k, label, lostRule, lostReply, null, specAfter, lostObserved, afterReply = true, lost = true)
+                    stats.retries++
+                    val retry = adapter.apply(cmd, now, variant, Points.NONE)
+                    stats.commands++
+                    val seen = adapter.observe().project(exclude)
+                    if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, lostRule, lostReply, retry, specAfter, seen, lost = true)
                 }
             }
         }

@@ -273,16 +273,19 @@ class Session:
         if not is_int(now) or not 0 <= now <= 2 ** 31 - 1:
             raise fail("now is an integer from 0 to 2^31 - 1")
         points = item.get("points", "none")
-        if not (points in ("none", "record") or (isinstance(points, dict) and set(points) == {"fail"}
-                                                  and is_int(points["fail"]) and points["fail"] >= 1)):
-            raise fail("points is none, record or {fail: k} with k from 1")
+        if not (points in ("none", "record") or (isinstance(points, dict) and len(points) == 1
+                                                  and next(iter(points)) in ("fail", "lose")
+                                                  and is_int(next(iter(points.values()))) and next(iter(points.values())) >= 1)):
+            raise fail("points is none, record, {fail: k} or {lose: k} with k from 1")
         observe = item.get("observe")
         if observe not in (None, True, False, "changes"):
             raise fail("observe is false, \"changes\" or absent")
         if points != "none" and "points" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare points" % label)
-        if isinstance(points, dict) and "fault" not in self.spec.capabilities:
+        if isinstance(points, dict) and "fail" in points and "fault" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare fault" % label)
+        if isinstance(points, dict) and "lose" in points and "lose" not in self.spec.capabilities:
+            raise ProtocolError("unsupported", "%s: this adapter does not declare lose" % label)
         if observe == "changes" and "changes" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare changes" % label)
         return frm, item["cmd"], item.get("variant", ""), now, points, False if observe is False else observe
@@ -303,7 +306,8 @@ class Session:
         run = None
         if points != "none":
             run = Run(self._world, record=True, observe_calls=bool(item.get("observeCalls")),
-                      fail=points["fail"] if isinstance(points, dict) else None)
+                      fail=points.get("fail") if isinstance(points, dict) else None,
+                      lose=points.get("lose") if isinstance(points, dict) else None)
         reply = await self._execute(run, cmd, variant)
         res = {"reply": reply}
         if run is not None:
@@ -348,7 +352,7 @@ class Session:
             if self.max_items:
                 entry["maxItems"] = self.max_items
             adapters[name] = entry
-        reply = {"protocol": "spectron-adapter/1", "implementation": self.implementation, "adapters": adapters}
+        reply = {"protocol": "spectron-adapter/1.1", "implementation": self.implementation, "adapters": adapters}
         if self.program is not None:
             reply["program"] = self.program
         return reply

@@ -24,8 +24,8 @@ class HostTest {
     @Test fun helloNamesTheProtocolTheCapabilitiesAndTheAdapters() {
         val r = serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/1"}""")[0]
         assertEquals(1, r["id"].asInt())
-        assertEquals("spectron-adapter/1", r["protocol"].asText())
-        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].map { it.asText() }.containsAll(listOf("snapshot", "points", "fault", "fingerprint", "batch")))
+        assertEquals("spectron-adapter/1.1", r["protocol"].asText())
+        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].map { it.asText() }.containsAll(listOf("snapshot", "points", "fault", "lose", "fingerprint", "batch")))
         assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].any { it.asText() == "pause" })
     }
 
@@ -158,6 +158,16 @@ class HostTest {
         assertTrue(serve(*opened, item("2147483647"))[1].has("results"))
     }
 
+    @Test fun aLoseItemOutOfRangeIsABadRequestAndAnUnknownPointsNamesTheFormsItTakes() {
+        val item = { points: String -> """{"id":2,"op":"steps","items":[{"from":"current","cmd":{"advance":1},"variant":"","now":0,"points":$points}]}""" }
+        for (bad in listOf("{\"lose\":0}", "{\"lose\":-1}", "{\"lose\":2147483648}")) assertEquals("bad-request", kind(serve(*opened, item(bad))[1]), bad)
+        val e = serve(*opened, item("{\"nope\":1}"))[1]
+        assertTrue("{\"lose\":k}" in e["error"]["message"].asText(), e.toString())
+        // a {lose:k} whose call the command never makes loses nothing: no injected, and the calls it made are the ones it made
+        val r = serve(*opened, item("{\"lose\":3}"))[1]["results"][0]
+        assertEquals(false, r.has("injected"), r.toString())
+    }
+
     @Test fun aKeyThatIsNotA32BitIntegerIsABadRequest() {
         val send = """{"id":2,"op":"steps","items":[{"from":"current","cmd":{"create":{"machine":"order","key":4294967297,"input":{}}},"variant":"","now":0,"points":"none"}]}"""
         assertEquals("bad-request", kind(serve(*opened, send)[1]))
@@ -175,7 +185,7 @@ class HostTest {
 
     @Test fun helloEchoesTheProgramAcceptsAMinorVersionIgnoresWhatItDoesNotKnowAndSaysItsLimits() {
         val r = serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/1.7","tool":"t","program":"${"a".repeat(64)}","futureField":{"x":1}}""")[0]
-        assertEquals("spectron-adapter/1", r["protocol"].asText())
+        assertEquals("spectron-adapter/1.1", r["protocol"].asText())
         assertEquals("a".repeat(64), r["program"].asText())
         assertEquals(Host.MAX_ITEMS, r["adapters"]["cancel-fixed"]["maxItems"].asInt())
         assertEquals("bad-request", kind(serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/2"}""")[0]))

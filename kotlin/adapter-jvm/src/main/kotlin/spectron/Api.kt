@@ -33,11 +33,42 @@ fun Reply.show(): String = when (this) {
 fun interface Points {
     fun point(label: String)
 
+    /**
+     * Told after a wrapped call returned normally (its effect has landed). It may throw: the use case then sees that throwable in place of the result,
+     * as a call whose answer was lost. Nothing in the repository's own use of Points other than `LoseAt` does.
+     */
+    fun returned(label: String) {}
+
     companion object { val NONE = Points { } }
 }
 
 /** What fault mode makes an outside call throw, before the call reaches the outside. Unchecked, so `Wrap` passes it through unchanged. */
 class InjectedFault(val label: String) : RuntimeException("injected failure: $label did not answer")
+
+/**
+ * What a call whose answer was lost throws once it took effect: the port's client timed out. Unchecked, so `Wrap` passes it through unchanged, and not an
+ * InjectedFault (that one is a call that never reached the outside). A port that wants its own timeout type gives `Wrap.port` a `lost` factory.
+ */
+class LostResponse(val label: String) : RuntimeException("injected lost response: $label took effect, and its answer did not come back (timed out)")
+
+/**
+ * The points of a `{lose: k}` item: the k-th call runs whole, then fails in place of its answer. A call that starts after it disarms it (the k-th did not
+ * return normally), so only a k-th call that returned loses its answer. The calls of a command are assumed sequential.
+ */
+class LoseAt(private val k: Int, private val seen: (String) -> Unit = {}) : Points {
+    private var n = 0
+    private var armed = false
+
+    /** The label of the call whose answer was lost, or null while none was. */
+    var lost: String? = null
+        private set
+
+    override fun point(label: String) { seen(label); n++; armed = n == k }
+
+    override fun returned(label: String) {
+        if (armed && lost == null) { armed = false; lost = label; throw LostResponse(label) }
+    }
+}
 
 interface Adapter {
     val name: String

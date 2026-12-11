@@ -11,7 +11,7 @@ package spectron
 // a value of a field, a payload entry or an input: an integer or a boolean
 #Value: #Int | bool
 
-// the capabilities this version names are: snapshot, points, pause, fault, fingerprint, batch, variants, changes, decide; an adapter may declare others, which the tool ignores
+// the capabilities this version names are: snapshot, points, pause, fault, lose, fingerprint, batch, variants, changes, decide; an adapter may declare others, which the tool ignores
 #Capability: string & !=""
 #Version: =~"^spectron-adapter/1(\\.[0-9]+)?$"
 #Sha256: =~"^[0-9a-f]{64}$"
@@ -37,8 +37,9 @@ package spectron
 	variant: string
 	// the instant of the specification's clock when the command is given
 	now: #Int
-	// "none": run it; "record": run it and report its outside calls; {fail: k}: make its k-th outside call (1-based) fail before it reaches the outside
-	points: "none" | "record" | {fail: int & >=1}
+	// "none": run it; "record": run it and report its outside calls; {fail: k}: make its k-th outside call (1-based) fail before it reaches the outside;
+	// {lose: k} (capability `lose`, protocol 1.1): make its k-th outside call, let it take its effect, and lose its answer: the code sees the call fail
+	points: "none" | "record" | {fail: int & >=1} | {lose: int & >=1}
 	// absent: the whole world is observed after the command; false: it is not; "changes" (capability `changes`): what differs from the world the item started from, with the digest of the whole world
 	observe?: false | "changes"
 	// the fingerprint of the code's internal state is wanted
@@ -91,6 +92,7 @@ package spectron
 	reply: #Reply
 	// with `observeCalls`: `observe` is the world just before the call (the call has not been made); `pausable: false`: the code cannot be held before this call
 	calls?:       [...{label: string, observe?: #Observed, pausable?: bool, ...}]
+	// the label of the call made to fail, or whose answer was lost
 	injected?:    string
 	observe?:     #Observed
 	// with `"observe":"changes"`: instead of `observe`; `digest` is the SHA-256 of the canonical text of the whole world after the command (docs/adapter-protocol.md, The digest of a world)

@@ -59,6 +59,10 @@ class FlowCheck(
                     "unchanged" -> FaultRule.After.UNCHANGED
                     "retryable" -> FaultRule.After.RETRYABLE
                     else -> throw ReplayError("$source: faults.$label.after: $after is neither unchanged nor retryable")
+                }, when (val lost = v["lost"]?.asText()) {
+                    null -> false
+                    "retryable" -> true
+                    else -> throw ReplayError("$source: faults.$label.lost: $lost is not retryable (the call took effect, so the world is never the one before the command: retryable is the only rule for a lost answer)")
                 })
             } ?: emptyMap()
             val reactions = n["reactions"]?.map { Reaction(it["effect"].asText(), it["event"].asText()) } ?: emptyList()

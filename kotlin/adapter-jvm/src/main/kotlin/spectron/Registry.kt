@@ -39,6 +39,7 @@ private val builds: Map<String, Build> = mapOf(
     "signup-v1-keytie" to signup(Rules.V1, keyTie = true), // the same code on a database that orders equal created_at by request key
     "signup-fixed" to signup(Rules.V2_FIXED),
     "signup-fixed2" to signup(Rules.V2_FIXED2),
+    "signup-fixed3" to signup(Rules.V2_FIXED3), // signup-fixed2 with an idempotency key on the send: a lost answer is not sent twice on retry
     "cancel-v1" to cancel(guardTransient = false),
     "cancel-fixed" to cancel(guardTransient = true),
     "cancel-fixed-env-rw" to cancel(guardTransient = true, envWriter = EnvWriter.READ_THEN_WRITE), // the other writers read, then write what the row holds

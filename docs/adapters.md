@@ -20,7 +20,7 @@ An adapter author writes two things: a class that drives the code under test (`A
 
 ## The minimum: sequential and fault rows
 
-A `seq` row needs the capability `snapshot`; a `fault` row also `points` and `fault`. This is all the adapter has to do for them.
+A `seq` row needs the capability `snapshot`; a `fault` row also `points` and `fault`, and also `lose` when its check declares a call `lost` (an answer lost after the call took effect). This is all the adapter has to do for them.
 
 **1. The channel.** Read requests from the file named by `SPECTRON_ADAPTER_REQUESTS` and write replies to the one named by `SPECTRON_ADAPTER_REPLIES`; where they are not set, use stdin and stdout. One line in, one
 line out, flushed. Nothing else goes on the channel. The library opens the pipes in `channel.py`; on stdio it keeps its own copy of the descriptor and points the process's stdout at stderr, so a `print` in the code under
@@ -59,7 +59,7 @@ all that may be observed. The library checks this and turns anything else into a
 `reply` and, as asked, `observe`, `fingerprint` and a new handle (`keep`). Handles are integers the library chooses, unique while live; `release` drops them. A handle that is not held is ignored on release and is
 `not-found` in `from`. `maxItems` in `hello` bounds a window.
 
-**7. Fail an outside call.** Wrap each port of the code that reaches the outside:
+**7. Fail an outside call, or lose its answer.** Wrap each port of the code that reaches the outside:
 
 ```python
 port = wrap(self.repo, "OrderRepository")
@@ -67,6 +67,10 @@ port = wrap(self.repo, "OrderRepository")
 
 The wrapper reports each call as a label `OrderRepository.findById` and, when the item says `{"fail": k}`, raises inside the k-th call, before the call has an effect. `points: "record"` answers the labels of
 every call a command made (a dry run); `{"fail": k}` answers the first k, and `injected` is the k-th. The library counts, records and fails; the adapter only wraps.
+
+With the capability `lose` (declare it, and answer `hello` with `spectron-adapter/1.1`) the item may say `{"lose": k}`: the k-th call is made whole, so its effect lands, and when it returns the wrapper raises
+`ResponseLost` (a `TimeoutError`) in place of the result, and the command runs on. A port whose client has a timeout of its own passes it: `wrap(self.provider, "VerificationPort", lost=ClientTimeout)`
+(an exception class, or a function from the label to an exception). The calls and `injected` are the same as for `fail`. A fault row whose check declares a call `lost` also needs this.
 
 **8. Errors.** A request that cannot be served is `{"id": n, "error": {"kind": ..., "message": ...}}`: `bad-request` (unreadable, out of range, out of order), `unsupported` (an op or a capability not declared), `not-found`
 (a name or a handle not held). A line that is not a request is answered with `id: null`. The adapter goes on after each.
@@ -120,6 +124,7 @@ prints one line per check:
 
 ```
 ok   fault                  {fail:k}: calls are the dry run's first k and injected the k-th; ...
+ok   lose                   {lose:k}: the k-th call is made and takes its effect, then the code sees it fail: ...
 n/a  undeclared             what the adapter does not declare is refused with `unsupported`: ... (every capability the kit probes is declared)
 FAIL observation-typing     every observation is typed: ...: null in row order/1.shipped_at ...
 ```

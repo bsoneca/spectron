@@ -22,7 +22,7 @@ import kotlin.system.exitProcess
  * Serves the adapters of this library over `spectron-adapter/1` (docs/adapter-protocol.md): one JSON object a line on `input`, one reply a line on `output`.
  * `adapters` maps a name to the code-mutant flags it declares; `make` builds a fresh adapter by name (and the flag to flip, or null), or null when it knows none.
  *
- * The host serves sequential replay, fault injection and interleavings (capabilities snapshot, points, fault, pause, fingerprint, batch, variants).
+ * The host serves sequential replay, fault injection and interleavings (capabilities snapshot, points, fault, lose, pause, fingerprint, batch, variants).
  * It ends when its input ends, or after `bye`, or when its parent process ends (see `exitWithParent`). `sources` names the files it is made of with their SHA-256.
  */
 class Host(
@@ -33,13 +33,16 @@ class Host(
     private val sources: Map<String, String> = emptyMap(),
 ) {
     companion object {
+        /** What a hello may ask for (any minor of it: `spectron-adapter/1`, `/1.1`, ...). */
         const val PROTOCOL = "spectron-adapter/1"
+        /** What this host replies: 1.1 adds the capability `lose` and the item `{lose:k}`. */
+        const val REPLY_PROTOCOL = "spectron-adapter/1.1"
         const val IMPLEMENTATION = "spectron-adapter-jvm 0.5.0"
         /** The most items the host takes in one `steps`. */
         const val MAX_ITEMS = 1024
         private const val INT_MAX = Int.MAX_VALUE.toLong()
         /** `-Dspectron.changes=false` leaves out the capability `changes`: the tool is then sent the whole world each time (the fallback, and what the measurements compare with). */
-        val CAPABILITIES = listOf("snapshot", "points", "fault", "pause", "fingerprint", "batch", "variants") + if (System.getProperty("spectron.changes") == "false") emptyList() else listOf("changes")
+        val CAPABILITIES = listOf("snapshot", "points", "fault", "lose", "pause", "fingerprint", "batch", "variants") + if (System.getProperty("spectron.changes") == "false") emptyList() else listOf("changes")
         /** How long a command may make no progress while the host waits for it (SPECTRON_HANG_MS, for the tests that make one hang). */
         val HANG_MS: Long = System.getenv("SPECTRON_HANG_MS")?.toLongOrNull()?.takeIf { it > 0 } ?: 2000L
         private val mapper = ObjectMapper()
@@ -139,7 +142,7 @@ class Host(
         val want = req["protocol"]?.asText()
         if (want == null || want.substringBefore('/') != PROTOCOL.substringBefore('/') || want.substringAfter('/').substringBefore('.') != PROTOCOL.substringAfter('/'))
             throw BadRequest("this host speaks $PROTOCOL, the tool asked for $want")
-        g.writeStringField("protocol", PROTOCOL)
+        g.writeStringField("protocol", REPLY_PROTOCOL)
         g.writeStringField("implementation", IMPLEMENTATION)
         req["program"]?.takeIf { it.isTextual }?.let { g.writeStringField("program", it.asText()) }
         g.writeObjectFieldStart("adapters")
@@ -238,12 +241,17 @@ class Host(
                 failAt = points["fail"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points fail is a whole number of 1 or more")
                 Points { l -> calls.labels += l; if (wantWorlds) calls.worlds += a.observe(); if (calls.labels.size == failAt) { injected = l; throw InjectedFault(l) } }
             }
-            else -> throw BadRequest("points is \"none\", \"record\" or {\"fail\":k}")
+            points.isObject && points["lose"]?.isIntegralNumber == true -> {
+                val loseAt = points["lose"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points lose is a whole number of 1 or more")
+                LoseAt(loseAt) { l -> if (calls.labels.size < loseAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
+            }
+            else -> throw BadRequest("points is \"none\", \"record\", {\"fail\":k} or {\"lose\":k}")
         }
         val reply = try { a.apply(command, now, variant, pts) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
         g.writeStartObject()
         g.writeFieldName("reply"); reply(g, reply)
         if (!(points == null || (points.isTextual && points.asText() == "none"))) calls(g, calls)
+        (pts as? LoseAt)?.lost?.let { injected = it }
         injected?.let { g.writeStringField("injected", it) }
         var seen: World? = null
         if (wantChanges) { val w = a.observe(); seen = w; changes(g, base!!, w); g.writeStringField("digest", Canon.digest(w)) }

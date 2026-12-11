@@ -84,7 +84,11 @@ class Changes(unittest.TestCase):
 
 
 class Repo:
+    def __init__(self):
+        self.found = []
+
     async def find(self, i):
+        self.found.append(i)
         return i
 
     def sync(self):
@@ -114,6 +118,59 @@ class Ports(unittest.IsolatedAsyncioTestCase):
         finally:
             ports.deactivate(token)
         self.assertEqual(run.injected, "Repo.find")
+
+    async def test_loses_the_kth_answer_after_its_effect(self):
+        run = ports.Run(lambda: {}, record=True, lose=2)
+        token = ports.activate(run)
+        repo = Repo()
+        try:
+            p = ports.wrap(repo, "Repo")
+            await p.find(1)
+            with self.assertRaises(ports.ResponseLost) as caught:
+                await p.find(2)
+            self.assertIsInstance(caught.exception, TimeoutError)
+            await p.find(3)  # the command runs on
+        finally:
+            ports.deactivate(token)
+        self.assertEqual(repo.found, [1, 2, 3])  # the call was made whole: its effect landed
+        self.assertEqual(run.injected, "Repo.find")
+        self.assertEqual([c["label"] for c in run.calls], ["Repo.find", "Repo.find"])  # the calls up to and including the lost one
+
+    async def test_a_sync_port_loses_its_answer_too_and_a_lost_type_is_the_ports_own(self):
+        class MyTimeout(Exception):
+            pass
+
+        run = ports.Run(lambda: {}, record=True, lose=1)
+        token = ports.activate(run)
+        try:
+            p = ports.wrap(Repo(), "Repo", lost=MyTimeout)
+            with self.assertRaises(MyTimeout):
+                p.sync()
+        finally:
+            ports.deactivate(token)
+        self.assertEqual(run.injected, "Repo.sync")
+        run = ports.Run(lambda: {}, record=True, lose=1)
+        token = ports.activate(run)
+        try:
+            p = ports.wrap(Repo(), "Repo", lost=lambda label: MyTimeout(label))
+            with self.assertRaises(MyTimeout):
+                await p.find(1)
+        finally:
+            ports.deactivate(token)
+
+    async def test_a_call_that_fails_by_itself_loses_no_answer(self):
+        class Broken:
+            def boom(self):
+                raise ValueError("real")
+
+        run = ports.Run(lambda: {}, record=True, lose=1)
+        token = ports.activate(run)
+        try:
+            with self.assertRaises(ValueError):
+                ports.wrap(Broken(), "B").boom()
+        finally:
+            ports.deactivate(token)
+        self.assertIsNone(run.injected)
 
     async def test_parks_until_resumed(self):
         run = ports.Run(lambda: {"w": 1}, record=True, park=1)
@@ -228,6 +285,31 @@ class HeldRuns(unittest.IsolatedAsyncioTestCase):
         # B wrote before it blocked: the first call's world is still the one A was held in (docs/adapter-protocol.md, resume)
         self.assertEqual(r["finished"]["calls"][0]["observe"], held["observe"])
         self.assertEqual(r["finished"]["b"]["reply"], {"kind": "applied"})
+
+    async def lose_session(self, capabilities):
+        self.session = Session(None, [Served("locked", lambda mutant: _Locked(), capabilities)], "test 0")
+        await self.ok({"op": "hello", "protocol": "spectron-adapter/1.1"})
+        await self.ok({"op": "open", "adapter": "locked"})
+        self.h = (await self.ok({"op": "reset"}))["snap"]
+
+    def lose_item(self, k):
+        return {"op": "steps", "items": [{"from": self.h, "cmd": self.A, "now": 0, "points": {"lose": k}}]}
+
+    async def test_a_lose_item_without_the_capability_is_unsupported_and_lose_0_is_a_bad_request(self):
+        await self.lose_session(["snapshot", "points", "fault"])
+        self.assertEqual((await self.call(self.lose_item(1)))["error"]["kind"], "unsupported")
+        await self.lose_session(["snapshot", "points", "fault", "lose"])
+        self.assertEqual((await self.call(self.lose_item(0)))["error"]["kind"], "bad-request")
+        self.assertEqual((await self.call(self.lose_item(1.5)))["error"]["kind"], "bad-request")
+
+    async def test_a_lose_item_makes_the_call_and_names_it_injected(self):
+        await self.lose_session(["snapshot", "points", "fault", "lose"])
+        r = (await self.ok(self.lose_item(1)))["results"][0]
+        self.assertEqual(r["injected"], "Port.call")
+        self.assertEqual([c["label"] for c in r["calls"]], ["Port.call"])
+        self.assertEqual(r["reply"]["kind"], "crashed")
+        hello = await self.ok({"op": "hello", "protocol": "spectron-adapter/1"})
+        self.assertEqual(hello["protocol"], "spectron-adapter/1.1")
 
     async def test_resume_does_not_take_observe_changes(self):
         await self.ok({"op": "start", "run": 1, "from": self.h, "cmd": self.A, "now": 0, "park": 1, "hangMs": 50})

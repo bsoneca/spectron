@@ -162,8 +162,8 @@ class ContactCheckTest {
     private class FailingPort : VerificationPort {
         var failing = true
         val real = InMemoryVerificationPort()
-        override fun dispatchCode(contact: String, reference: String): String =
-            if (failing) throw IllegalStateException("provider down") else real.dispatchCode(contact, reference)
+        override fun dispatchCode(contact: String, reference: String, idempotencyKey: String?): String =
+            if (failing) throw IllegalStateException("provider down") else real.dispatchCode(contact, reference, idempotencyKey)
     }
 
     @Test fun aFailedSendKeepsTheClaimUnlessCompensated() {

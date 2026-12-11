@@ -23,6 +23,7 @@ class ReplayTest {
 
     private val v2 = "flows/signup/v2.json"
     private val startFails = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE))
+    private val startLoses = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE, lost = true))
     private val verifyAnswersSend = listOf(Reaction("send_code", "verify"))
 
     private fun text(r: Replay, mode: String, f: Failure?) = ReplayReport.text(r, mode, "spec", f)
@@ -171,6 +172,41 @@ class ReplayTest {
         assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 0" in t, t)
         assertEquals(0, f.observed.outbox.values.sum())
         assertEquals(1, f.expected.outbox.values.sum())
+    }
+
+    @Test fun aSendWhoseAnswerWasLostIsSentAgainOnRetryByTheCorrectedStandInThatTakesBackItsClaim() {
+        // a failed send passes it (the claim is taken back and nothing was sent); a lost answer does not: the code was sent, and the retry sends a second
+        assertNull(replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, faults = startFails).faults())
+        val r = replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, faults = startLoses)
+        val f = assertIs<FaultFailure>(r.faults())
+        assertTrue(f.lost)
+        val t = text(r, "fault", f)
+        assertTrue("(VerificationPort.dispatchCode) took effect, and its answer was lost (injected)" in t, t)
+        assertTrue("must hold after (check.cue faults): lost: retryable" in t, t)
+        assertTrue("retry reply: applied" in t, t)
+        assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 2" in t, t)
+    }
+
+    @Test fun aSendKeyedByItsRequestIsNotSentAgainAfterALostAnswer() {
+        val r = replay(SignupAdapter("signup-fixed3", Rules.V2_FIXED3), v2, faults = startLoses)
+        assertNull(r.faults())
+        assertTrue(r.stats.lost > 0 && r.stats.lostTold.contains("VerificationPort.dispatchCode"))
+        val t = text(r, "fault", null)
+        assertTrue("faults injected: ${r.stats.faults}; lost responses injected: ${r.stats.lost}; retries: ${r.stats.retries}\n" in t, t)
+    }
+
+    @Test fun theV1CodeThatSendsBeforeItSavesIsSafeWhenTheSendFailsAndNotWhenItsAnswerIsLost() {
+        val v1 = { SignupAdapter("signup-v1-keytie", Rules.V1, keyTie = true) }
+        assertNull(replay(v1(), "flows/signup/v1.json", faults = startFails).faults())
+        val r = replay(v1(), "flows/signup/v1.json", faults = startLoses)
+        val f = assertIs<FaultFailure>(r.faults())
+        assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 2" in text(r, "fault", f))
+    }
+
+    @Test fun theCountLineIsTheOldOneWhenNoLostAnswerIsDeclared() {
+        val r = replay(SignupAdapter("signup-fixed2", Rules.V2_FIXED2), v2, faults = startFails)
+        assertNull(r.faults())
+        assertTrue("; faults injected: ${r.stats.faults}; retries: ${r.stats.retries}\n" in text(r, "fault", null) && "lost responses" !in text(r, "fault", null))
     }
 
     @Test fun theV1CodeSurvivesAFailedSend() {

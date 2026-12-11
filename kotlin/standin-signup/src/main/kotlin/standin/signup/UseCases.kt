@@ -21,6 +21,8 @@ data class Rules(
     val verdictByReference: Boolean = false,
     /** A send that fails after the claim deletes the claim, so a retry starts again from nothing. */
     val compensateFailedSend: Boolean = false,
+    /** The send carries the request's id as an idempotency key, so the provider sends once for a request, however often the call is made. */
+    val idempotentSend: Boolean = false,
 ) {
     companion object {
         val V1 = Rules(skipTrusted = true, reuse = true, claimBeforeSend = false)
@@ -28,6 +30,9 @@ data class Rules(
 
         /** V2_FIXED plus the two defects its own claim-then-send order leaves: a verdict between the send and the attach, and a failed send. */
         val V2_FIXED2 = Rules(skipTrusted = false, reuse = false, claimBeforeSend = true, verdictByReference = true, compensateFailedSend = true)
+
+        /** V2_FIXED2 plus a send whose answer was lost is not sent again on retry: the provider keys it by the request. */
+        val V2_FIXED3 = V2_FIXED2.copy(idempotentSend = true)
     }
 }
 
@@ -124,7 +129,7 @@ class StartCheckUseCase(
 
     private fun dispatchCode(request: Signup): String =
         try {
-            verification.dispatchCode(request.contact, request.id.toString())
+            verification.dispatchCode(request.contact, request.id.toString(), if (rules.idempotentSend) request.id.toString() else null)
         } catch (e: Exception) {
             throw VerificationUnavailableException(e)
         }

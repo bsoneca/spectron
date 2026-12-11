@@ -19,8 +19,8 @@ const ENDED_GRACE_MS = 300;
 export class AdapterError extends Error {}
 
 /** What an adapter can do, as it declares it in `hello`. */
-export type Capability = "snapshot" | "points" | "pause" | "fault" | "fingerprint" | "batch" | "variants" | "decide";
-export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "fingerprint", "batch", "variants", "decide"];
+export type Capability = "snapshot" | "points" | "pause" | "fault" | "lose" | "fingerprint" | "batch" | "variants" | "decide";
+export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "lose", "fingerprint", "batch", "variants", "decide"];
 
 export type AdapterInfo = {
   capabilities: Set<string>; mutants: string[];
@@ -55,11 +55,11 @@ export type StepItem = {
   cmd: string;
   variant: string;
   now: number;
-  points: "none" | "record" | { fail: number };
+  points: "none" | "record" | { fail: number } | { lose: number };
   observe: boolean;
   fingerprint: boolean;
   keep: boolean;
-  /** The world before each outside call is wanted, with the calls (`points` is `record` or `fail`). */
+  /** The world before each outside call is wanted, with the calls (`points` is `record`, `fail` or `lose`). */
   observeCalls?: boolean;
   /** Set by the client: the item's observation is of changes against this world (the one the item starts from). */
   base?: Observed;
@@ -625,7 +625,7 @@ export class AdapterClient {
     });
     const parts = items.map((i, n) =>
       `{"from":${i.from === "current" ? '"current"' : i.from},"cmd":${i.cmd},"variant":${JSON.stringify(i.variant)},"now":${i.now},"points":${
-        i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : `{"fail":${i.points.fail}}`
+        i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : "fail" in i.points ? `{"fail":${i.points.fail}}` : `{"lose":${i.points.lose}}`
       }${i.observe ? (asked[n] ? ',"observe":"changes"' : "") : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}${i.observeCalls ? ',"observeCalls":true' : ""}}`
     );
     const r = await this.callRaw("steps", `"items":[${parts.join(",")}]` + (release.length ? `,"release":[${release.join(",")}]` : ""), step, items.length);

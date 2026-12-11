@@ -203,6 +203,12 @@ done
 printf 'package spectron\ncheck: expect: "%s": args: ["--depth", "3"]\n' "$row1" >"$work/good-args.cue"
 cue vet schema/program.cue schema/check.cue flows/signup/check*.cue "$work/good-args.cue" || { echo "FAIL: schema/check.cue refuses an ordinary option in a row's args"; exit 1; }
 echo "ok   schema/check.cue refuses the adapter command, the channel, the specification, the check and the report in a row's args, and takes an ordinary option"
+# a lost answer is judged by retryable alone: the call took effect, so no other rule can hold (`unchanged`, or any value that is not a rule, is refused)
+for bad in '"unchanged"' 'true'; do
+  printf 'package spectron\ncheck: faults: "VerificationPort.dispatchCode": lost: %s\n' "$bad" >"$work/bad-lost.cue"
+  if cue vet schema/program.cue schema/check.cue flows/signup/check*.cue "$work/bad-lost.cue" >/dev/null 2>&1; then echo "FAIL: schema/check.cue accepts lost: $bad"; exit 1; fi
+done
+echo "ok   schema/check.cue refuses lost: unchanged (and any value but retryable)"
 for flow in "${flows[@]}"; do
   cue vet schema/program.cue schema/check.cue flows/$flow/check*.cue; echo "ok   flows/$flow/check*.cue"
 done
@@ -298,6 +304,16 @@ code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --
 { [[ "$code" == 3 ]] && grep -qF "skipped: inter rows are not supported by this adapter" "$work/fake-inter2.txt"; } || { echo "FAIL: --skip-unsupported did not skip an interleaved row (exit $code)"; exit 1; }
 ! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: an adapter is still running after a row it does not support"; exit 1; }
 echo "ok   an adapter with no pause: its interleaved row is exit 2 (not supported), skipped only when told to be, and no process is left"
+# a fault row whose check declares a lost answer needs the capability lose: an adapter without it is exit 2 (not supported), skipped only when told to be
+printf '%s\n' '{"replay":{"depth":9},"faults":{"Port.a":{"after":"retryable","lost":"retryable"}}}' >"$work/lost.check.json"
+lose_caps="snapshot,points,fault,lose,fingerprint,batch,variants"
+tag="spectron-fake-$$-nolose"; code=0
+"$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake none "$tag" --caps snapshot,points,fault,fingerprint,batch,variants --calls Port.a)" --spec ts/tests/programs/race.json --mode fault --check "$work/lost.check.json" --out "$work/fake-nolose.txt" >/dev/null 2>"$work/fake-nolose.err" || code=$?
+{ [[ "$code" == 2 ]] && grep -qF "fault rows with lost responses (check.cue faults: lost) are not supported by this adapter (it does not declare lose)" "$work/fake-nolose.err"; } || { echo "FAIL: a lost-answer row on an adapter with no lose: exit $code"; cat "$work/fake-nolose.err"; exit 1; }
+code=0; "$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake none "$tag" --caps snapshot,points,fault,fingerprint,batch,variants --calls Port.a)" --spec ts/tests/programs/race.json --mode fault --check "$work/lost.check.json" --skip-unsupported --out "$work/fake-nolose2.txt" >/dev/null 2>&1 || code=$?
+{ [[ "$code" == 3 ]] && grep -qF "skipped: fault rows with lost responses" "$work/fake-nolose2.txt"; } || { echo "FAIL: --skip-unsupported did not skip a lost-answer row (exit $code)"; exit 1; }
+! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: an adapter is still running after a lost-answer row it does not support"; exit 1; }
+echo "ok   an adapter with no lose: its lost-answer row is exit 2 (not supported), skipped only when told to be, and no process is left"
 # the scripted adapter that is the specification conforms, and a defective one differs, with the shortest sequence
 tag="spectron-fake-$$-ok"; code=0
 "$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --spec ts/tests/programs/chain.json --mode seq --depth 9 --out "$work/fake-ok.txt" >/dev/null 2>&1 || code=$?
@@ -307,6 +323,15 @@ tag="spectron-fake-$$-defect"; code=0
 { [[ "$code" == 1 ]] && grep -qF "Difference: command 4: specification applied, code refused" "$work/fake-defect.txt"; } || { echo "FAIL: the scripted adapter with a defect is not found (exit $code)"; exit 1; }
 ! pgrep -f -- "--tag spectron-fake-$$-" >/dev/null || { echo "FAIL: a scripted adapter is still running"; exit 1; }
 echo "ok   the scripted adapter conforms when it is the specification and differs (exit 1) with a defect; none is left running"
+# a lost answer: a provider that keeps what it was sent conforms; one with no memory sends again on the retry (a difference a failure before the call cannot show); a lost answer
+# that leaves the world a failure before the call leaves proves nothing (exit 2)
+for pair in "none||0|Verdict: CONFORMS" "none|--resend|1|specification 1, code 2" "lose-skip-call||2|proves nothing about a lost response"; do
+  IFS='|' read -r mode extra want text <<<"$pair"; tag="spectron-fake-$$-lose-$mode$extra"; code=0
+  "$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake "$mode" "$tag" --caps "$lose_caps" --calls Port.a $extra)" --spec ts/tests/programs/race.json --mode fault --check "$work/lost.check.json" --out "$work/fake-lose.txt" >/dev/null 2>"$work/fake-lose.err" || code=$?
+  { [[ "$code" == "$want" ]] && grep -qF -- "$text" "$work/fake-lose.txt" "$work/fake-lose.err" 2>/dev/null; } || { echo "FAIL: the scripted adapter ($mode $extra) on a lost answer: exit $code, wanted $want with: $text"; cat "$work/fake-lose.txt" 2>/dev/null | head -20; tail -3 "$work/fake-lose.err"; exit 1; }
+  ! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: a scripted adapter is still running after a lost-answer row"; exit 1; }
+done
+echo "ok   a lost answer: the scripted adapter that keeps what it was sent conforms (exit 0), the one that sends again differs (exit 1, specification 1, code 2), and one that never made the call proves nothing (exit 2); none is left running"
 # what the binary may do in a replay: nothing but talk to the adapter it started (no read, no write, no second process)
 code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "spectron-fake-$$-perm")" --spec ts/tests/programs/chain.json --mode seq --depth 3 --out "$work/fake-perm.txt" --permissions >/dev/null 2>"$work/fake-perm.err" || code=$?
 grep -qx 'may read: no, may write: no, may run: no' "$work/fake-perm.err" || { echo "FAIL: replay keeps a permission it should have given up: $(grep '^may ' "$work/fake-perm.err")"; exit 1; }
@@ -324,12 +349,14 @@ transcript() { # <name> <the scripted adapter's extra arguments> -- <the replay'
 printf '%s\n' '{"replay":{"depth":2},"faults":{"Port.a":{"after":"retryable"}}}' >"$work/transcript-fault.check.json"
 transcript seq-defect "--refuse ack" -- --mode seq --depth 4
 transcript fault-retryable "--calls Port.a" -- --mode fault --check "$work/transcript-fault.check.json"
+printf '%s\n' '{"replay":{"depth":2},"faults":{"Port.a":{"after":"retryable","lost":"retryable"}}}' >"$work/transcript-lost.check.json"
+tprog=ts/tests/programs/race.json transcript fault-lost "--caps $lose_caps --calls Port.a" -- --mode fault --check "$work/transcript-lost.check.json"
 pausing="--caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a"
 tprog=ts/tests/programs/race.json transcript inter-park "$pausing" -- --mode inter --depth 9 --prefix 0 --suffix 0
 tprog=ts/tests/programs/race.json tmode=deadlock transcript inter-hang "$pausing --lock" -- --mode inter --depth 9 --prefix 0 --suffix 0 --hang-ms 100
 transcript seq-changes "--caps snapshot,points,fingerprint,batch,variants,changes" -- --mode seq --depth 2
 echo "ok   docs/transcripts/*.txt are current"
-for f in seq-defect fault-retryable inter-park inter-hang seq-changes; do
+for f in seq-defect fault-retryable fault-lost inter-park inter-hang seq-changes; do
   jq -Rrn '[inputs] as $l | range(0; $l | length; 2) | ($l[.][2:] | fromjson | .op) as $op | ($l[. + 1][2:]) as $r
     | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("blocked")) then "BlockedReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
   sed -n 's/^> //p' "docs/transcripts/$f.txt" >"$work/$f.requests.jsonl"
@@ -790,8 +817,17 @@ for a in cancel-v1 cancel-fixed-env-cas cancel-fixed-suspend; do
 done
 kit "the Python adapter, cancel-fixed (stdio)" 0 --adapter-cmd "$py_cmd" --adapter cancel-fixed --program flows/cancel/cancel.json --adapter-channel stdio
 # the kit's other exits: a failure is 1 (the scripted adapter with a lie it can tell), what it cannot run is 2
-fake_cmd="$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --calls Port.a,Port.b --caps snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+fake_cmd="$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --calls Port.a,Port.b --caps snapshot,points,pause,fault,lose,fingerprint,batch,variants,changes"
 kit "the scripted adapter, conforming" 0 --adapter-cmd "$fake_cmd"
+grep -q '^warn lose ' "$work/kit.txt" || { echo "FAIL: the kit on the chain (no outbox effect: a lost answer leaves the world a failure leaves) does not warn on lose"; exit 1; }
+# the effects a lost answer leaves are the outbox the command adds: on the race program (pay makes a charge) a call made twice is a FAIL, a call never made is a warning
+lose_fake="$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/race.json --calls Port.a --caps $lose_caps"
+kit "the scripted adapter on a program with an effect, conforming" 0 --adapter-cmd "$lose_fake" --program ts/tests/programs/race.json
+grep -q '^ok   lose ' "$work/kit.txt" || { echo "FAIL: the kit does not pass lose on a conforming scripted adapter"; grep lose "$work/kit.txt"; exit 1; }
+kit "the scripted adapter lying (lose-twice)" 1 --adapter-cmd "$lose_fake --mode lose-twice" --program ts/tests/programs/race.json
+grep -q '^FAIL lose ' "$work/kit.txt" || { echo "FAIL: the kit exits 1 on lose-twice and prints no FAIL line for lose"; exit 1; }
+kit "the scripted adapter lying (lose-skip-call)" 0 --adapter-cmd "$lose_fake --mode lose-skip-call" --program ts/tests/programs/race.json
+grep -q '^warn lose .*a lost answer left the same world as a failure before the call at every call tried' "$work/kit.txt" || { echo "FAIL: the kit does not warn on lose-skip-call"; grep lose "$work/kit.txt"; exit 1; }
 for lie in bad-initial wrong-digest wrong-calls null-field flaky; do
   kit "the scripted adapter lying ($lie)" 1 --adapter-cmd "$fake_cmd --mode $lie"
   grep -q '^FAIL ' "$work/kit.txt" || { echo "FAIL: the kit exits 1 on $lie and prints no FAIL line"; exit 1; }
