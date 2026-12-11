@@ -253,11 +253,11 @@ class HostTest {
 
     // ---- call sites (capability sites): the code under test is the stand-in's source, read from the sibling module
 
-    private val cancelPath = "standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt"
+    private val cancelPath = "kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt"
 
-    private fun withCode() { code = Code(listOf(java.io.File("../standin-cancel/src/main/kotlin")), java.io.File("..")) }
+    private fun withCode() { code = Code(listOf(java.io.File("kotlin/standin-cancel/src/main/kotlin")), java.io.File(".")) }
 
-    private fun lineOf(text: String): Int = java.io.File("../$cancelPath").readLines().indexOfFirst { text in it } + 1
+    private fun lineOf(text: String): Int = java.io.File(cancelPath).readLines().indexOfFirst { text in it } + 1
 
     @Test fun helloDeclaresTheCodeAndSpeaks1_2OnlyWhenItHasCode() {
         withCode()
