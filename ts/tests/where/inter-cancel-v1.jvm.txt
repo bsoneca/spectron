@@ -8,11 +8,15 @@ Verdict: DIFFERS (interleaved)
 prefix: 1 commands, each conforming
   1. create order/1 {} in pending
        code: applied; specification: applied
+       @code lines not reported (the adapter does not declare lines)
 world after the prefix: t=0  order/1 pending
 
 A: send order/1 cancel {permanent=false}
 B: send order/1 cancel {permanent=true}
 A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
+@code call OrderRepository.findById  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:111 handle
+@code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:100 persist
+@code lines not reported (the adapter does not declare lines)
 code replies: A applied; B applied
 
 serial order A;B predicts: A applied, B applied
@@ -38,11 +42,15 @@ Also, found earlier in the search, a difference in replies alone (the world is s
 prefix: 1 commands, each conforming
   1. create order/1 {} in pending
        code: applied; specification: applied
+       @code lines not reported (the adapter does not declare lines)
 world after the prefix: t=0  order/1 pending
 
 A: send order/1 cancel {permanent=false}
 B: send order/1 cancel {permanent=false}
 A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
+@code call OrderRepository.findById  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:111 handle
+@code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:100 persist
+@code lines not reported (the adapter does not declare lines)
 code replies: A applied; B applied
 
 serial order A;B predicts: A applied, B refused

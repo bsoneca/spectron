@@ -1,0 +1,25 @@
+Replay of signup-v1 against signup, rules v2 (flows/signup/v2.json), sequential
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 99
+product states visited: 18; commands replayed: 18
+
+Verdict: DIFFERS
+shortest sequence: 2 commands
+
+  1. create signup/1 {contact=7, trusted=true}
+       code: applied; specification: applied
+       @code lines not reported (the adapter does not declare lines)
+  2. send signup/1 check_contact
+       code: applied; specification: applied
+       @spec signup/1 signup.opened.check_contact#0 taken -> checking  flows/signup/shared.cue:18
+       @spec contact_check/1 spawned in new
+       @spec contact_check/1 contact_check.new.start#0 taken -> code_sent  flows/signup/v2.cue:16
+       @code call SignupRepository.findById  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:67 execute
+       @code call ContactCheckRepository.findBySignupId  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:69 execute
+       @code call ContactCheckRepository.save  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:129 skip
+       @code lines not reported (the adapter does not declare lines)
+
+    expected (specification)                                                      | observed (code)
+  ! contact_check/1 code_sent {contact=7, created_at=0, request=1, trusted=true}  | contact_check/1 completed {contact=7, created_at=0, request=1, trusted=true}
+  ! signup/1 checking {contact=7, id=1, trusted=true}                             | signup/1 confirmed {contact=7, id=1, trusted=true}
+  ! outbox contact_check/1 send_code {contact=7, request=1}                       | (no outbox contact_check/1 send_code)
+Difference: contact_check/1.state: specification code_sent, code completed (and 2 more)

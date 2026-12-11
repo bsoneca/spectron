@@ -57,7 +57,7 @@ object Wrap {
     private fun later(label: String, method: java.lang.reflect.Method, real: Any, actual: Array<out Any?>, suspending: Boolean, done: Done?) {
         val result = try {
             if (suspending) Blocking.run {
-                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c -> method.invoke(real, *actual.copyOf().also { it[it.size - 1] = c }) }
+                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c -> method.invoke(real, *arrayOf<Any?>(*actual).also { it[it.size - 1] = c }) }
             } else method.invoke(real, *actual)
         } catch (e: InvocationTargetException) {
             done?.done(label, null, e.targetException)
