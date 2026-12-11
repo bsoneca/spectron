@@ -31,6 +31,8 @@ export function hangTooLong(hangMs: number, timeoutMs: number): string | null {
 /** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
 export const ENV_REQUESTS = "SPECTRON_ADAPTER_REQUESTS";
 export const ENV_REPLIES = "SPECTRON_ADAPTER_REPLIES";
+/** The tool's own pid, handed to every adapter it starts: an adapter killed-parent race (the tool dies before the adapter reads its parent) is then still seen. */
+export const ENV_PARENT = "SPECTRON_ADAPTER_PARENT";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 /** The longest line either side writes: 64 MiB. */
 export const MAX_LINE = 64 * 1024 * 1024;
@@ -264,7 +266,7 @@ export class ChildTransport implements Transport {
     if (argv.length === 0) throw new AdapterError("the adapter command is empty");
     let child: Deno.ChildProcess;
     try {
-      child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "piped", stdout: "piped", stderr: "piped" }).spawn();
+      child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "piped", stdout: "piped", stderr: "piped", env: { [ENV_PARENT]: String(Deno.pid) } }).spawn();
     } catch (e) {
       throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
     }
@@ -289,7 +291,7 @@ export class ChildTransport implements Transport {
       files.push(await Deno.open(requests, { read: true, write: true }), await Deno.open(replies, { read: true, write: true }));
       let child: Deno.ChildProcess;
       try {
-        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies } }).spawn();
+        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies, [ENV_PARENT]: String(Deno.pid) } }).spawn();
       } catch (e) {
         throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
       }

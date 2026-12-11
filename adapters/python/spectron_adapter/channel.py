@@ -9,6 +9,7 @@ import time
 
 REQUESTS = "SPECTRON_ADAPTER_REQUESTS"
 REPLIES = "SPECTRON_ADAPTER_REPLIES"
+PARENT = "SPECTRON_ADAPTER_PARENT"
 
 
 def _die(code=0):
@@ -18,7 +19,9 @@ def _die(code=0):
 
 class Channel:
     def __init__(self):
-        self._parent = os.getppid()
+        # The tool names itself: a parent read here is already launchd's when the tool was killed during the imports before this point.
+        hint = os.environ.get(PARENT, "")
+        self._parent = int(hint) if hint.isdigit() else os.getppid()
         self._in = None
         self._out = None
         self.mode = None
@@ -45,9 +48,9 @@ class Channel:
 
         def watch():
             while True:
-                time.sleep(0.1)
                 if os.getppid() != parent:
                     _die(0)
+                time.sleep(0.1)
 
         threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 

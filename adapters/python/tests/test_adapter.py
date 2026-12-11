@@ -236,5 +236,32 @@ class HeldRuns(unittest.IsolatedAsyncioTestCase):
         await self.ok({"op": "abort", "run": 1})
 
 
+class ParentWatch(unittest.TestCase):
+    """A Channel watches the pid the tool named in SPECTRON_ADAPTER_PARENT, and ends at once when that is not its parent."""
+
+    def _ends(self, parent_pid):
+        import subprocess
+        code = "import time; from spectron_adapter.channel import Channel; c = Channel(); c.watch_parent(); time.sleep(30)"
+        env = dict(os.environ, SPECTRON_ADAPTER_PARENT=str(parent_pid), PYTHONPATH=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        child = subprocess.Popen([sys.executable, "-B", "-c", code], env=env)
+        try:
+            return child.wait(timeout=10) == 0
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+    def test_a_dead_parent_ends_it(self):
+        import subprocess
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        self.assertTrue(self._ends(gone.pid))
+
+    def test_a_pid_that_is_not_its_parent_ends_it(self):
+        self.assertTrue(self._ends(1))
+
+
 if __name__ == "__main__":
     unittest.main()
