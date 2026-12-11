@@ -1,7 +1,7 @@
 // `spectron replay`: one row of check 2 (sequential or under faults) against the code behind an adapter. It starts the adapter (or serves the process that started
 // the tool), negotiates what it can do, runs the replay and returns the exit status and the report. What the adapter cannot do is said, never passed over.
 import { createHash } from "node:crypto";
-import { AdapterClient, AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ParentTransport, splitCommand } from "./adapter.ts";
+import { AdapterClient, AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, hangTooLong, ParentTransport, splitCommand } from "./adapter.ts";
 import type { AdapterInfo, Channel, Hello, Transport } from "./adapter.ts";
 import type { FlowCheck } from "./flowcheck.ts";
 import { Replay, ReplayError, replayText } from "./replay.ts";
@@ -106,9 +106,10 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
     }
     client.changes = info.capabilities.has("changes");
     if (req.hangMs !== undefined) client.hangMs = req.hangMs;
-    if (req.mode === "inter" && client.hangMs * 2 >= client.timeoutMs) {
+    const tooLong = req.mode === "inter" ? hangTooLong(client.hangMs, client.timeoutMs) : null;
+    if (tooLong !== null) {
       await client.abandon();
-      throw new ReplayError(`the time a command may make no progress (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a resume may wait for A and for B, so twice the first must be less than the second`);
+      throw new ReplayError(tooLong);
     }
     await client.open(req.adapter, req.mutant, `opening ${req.adapter}${req.mutant === null ? "" : `~${req.mutant}`}`);
     if (!info.capabilities.has("fingerprint")) warnings.push("the adapter declares no fingerprint: what it observes stands for its state, and state it hides is not checked");

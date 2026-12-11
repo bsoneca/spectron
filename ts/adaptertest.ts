@@ -7,7 +7,7 @@
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
-import { AdapterError, ChildTransport, splitCommand } from "./adapter.ts";
+import { AdapterError, ChildTransport, hangTooLong, splitCommand } from "./adapter.ts";
 import { applyChanges, canonText, digestOf } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
@@ -188,6 +188,9 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   if (tree.length === 0) throw new AdapterError(`${opt.programName}: the program has no command the kit can derive (no machine an outside create can start)`);
   const timeoutMs = opt.timeoutMs;
   const hangMs = opt.hangMs;
+  // the kit starts and resumes commands as a row does, so it refuses the same hang wait a row refuses, before any adapter is started
+  const tooLong = hangTooLong(hangMs, timeoutMs);
+  if (tooLong !== null) throw new AdapterError(tooLong);
   const tally = { ok: 0, FAIL: 0, "n/a": 0, warn: 0 };
   const lines: Line[] = [];
   const emit = async (l: Line) => {

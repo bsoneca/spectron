@@ -689,5 +689,21 @@
    "nosuch-check",
    "is not a check"
   ]
+ },
+ {
+  "name": "the kit refuses a hang wait a row would refuse, before it starts the adapter",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "timeout": 250,
+  "hangMs": 100,
+  "error": [
+   "--hang-ms",
+   "3 times the first must be less than the second"
+  ]
  }
 ]
