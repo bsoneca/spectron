@@ -128,12 +128,15 @@ and holds it to the same discipline a person would keep:
 - it writes the rules from the specification (the ticket, the product document, what you said), never by
   reading the code it checks, and asks you where the specification is silent;
 - it keeps the flow, the adapter and the reports in your project, not in spectron;
-- it never loosens the rules, the bounds or the adapter to turn a red check green, treats only exit 0 as a
-  pass, and quotes the verdict lines as its evidence.
+- it never loosens the rules, the bounds or the adapter to turn a red check green without your word that
+  they were wrong, treats only exit 0 as a pass, and quotes the verdict lines as its evidence.
 
-To install it, link the folder into the directory your agent reads skills from, and tell it where the clone is:
+To install it, link the folder into the directory your agent reads skills from, and tell it where the clone is
+(put the `export` in your shell profile so later sessions see it). The agent also needs `spectron` on your
+`PATH` (see Quick start).
 
 ```bash
+mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/spectron" ~/.claude/skills/spectron   # Claude Code; a project's .claude/skills/ works too
 export SPECTRON_HOME="$PWD"
 ```
