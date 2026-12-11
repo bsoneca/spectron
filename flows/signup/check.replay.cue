@@ -8,6 +8,8 @@ check: #Check & {
 	faults: "VerificationPort.dispatchCode": after: "retryable"
 	// The provider sends a verdict only for a code it sent: `verify` answers `send_code`.
 	reactions: [{effect: "send_code", event: "verify"}]
+	// check_contact gives up when its claim of the request collides with another's (the adapter maps the duplicate key to aborted): a lost race, not a crash; the command did not run.
+	aborts: ["check_contact"]
 	expect: {
 		"inter-signup-fixed2": {
 			check: "inter", adapter: "signup-fixed2", program: "flows/signup/v2.json", exit: 0

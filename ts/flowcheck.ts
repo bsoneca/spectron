@@ -17,6 +17,8 @@ export type FlowCheck = {
   reactions: { effect: string; event: string }[];
   /** env events whose writer may give up on a lost race. */
   aborts: Set<string>;
+  /** outside-call labels a command may be unable to be held before. */
+  unpausable: Set<string>;
 };
 
 // deno-lint-ignore no-explicit-any
@@ -59,6 +61,7 @@ export function parseCheck(text: string, source: string): FlowCheck {
     faults,
     reactions,
     aborts: new Set<string>((n.aborts ?? []).map(String)),
+    unpausable: new Set<string>((n.unpausable ?? []).map(String)),
   };
 }
 

@@ -20,6 +20,9 @@ package spectron
 	// that aborts is then a difference. A declared give-up counts as "did not run" and is named in the report ("declared give-up"). It says nothing
 	// about what the writer's caller does after the lost race (whether it retries).
 	aborts?: [...#Name]
+	// added: outside-call labels ("<Iface>.<method>") the adapter may report as impossible to hold a command before (`pausable: false`; a runtime that cannot stop a thread there). An
+	// interleaved row in which any other call was not held is not decided (exit 2); the declared ones are counted and named in the report.
+	unpausable?: [...#Name]
 	// added: `gaps`, the self-check by mutation. The program's flow-tier arrows are mutated (drop-guard, retarget, drop-action, flip-guard,
 	// flip-cmp), each mutant is run through the flow's rows that name `program`, and a mutant no row tells from the program SURVIVES; `expect` pins
 	// the surviving ids (a new survivor or a closed one is a difference). Replay rows run with the bounds below (a row's own `--depth` loses to them).

@@ -1,6 +1,7 @@
 Replay of signup-fixed against signup, rules v2 (flows/signup/v2.json), interleaved (one preemption)
 bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 3 prefix + 2 suffix
 product states visited: 2 in the prefix search + 193 in suffixes; commands replayed: 391; pairs run: 5, as 25 pair x point runs (none pruned); A steps with no outside call: 8; reaction pairs: 1, as 1 runs
+declared give-ups (check.cue aborts): none happened in this run (declared: check_contact)
 
 Verdict: DIFFERS (interleaved)
 

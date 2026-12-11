@@ -5,6 +5,7 @@ import { AdapterClient, AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, Parent
 import type { AdapterInfo, Channel, Hello, Transport } from "./adapter.ts";
 import type { FlowCheck } from "./flowcheck.ts";
 import { Replay, ReplayError, replayText } from "./replay.ts";
+import { InterReplay, interOptions, interText } from "./interleave.ts";
 import type { ReplayBounds } from "./replay.ts";
 import type { Program } from "./program.ts";
 import { VERSION } from "./version.ts";
@@ -32,8 +33,12 @@ export type ReplayRequest = {
   connect: Connect;
   /** The time the adapter has for a request, and for each item of one (default: what it declares, else 10 s). */
   timeoutMs?: number;
+  /** What a command may make no progress for, in milliseconds, in an interleaved row (default 2000): sent to the adapter with `start`, so both wait the same. */
+  hangMs?: number;
   /** A row the adapter cannot run is skipped (exit 3, said), not an error. */
   skipUnsupported?: boolean;
+  /** Interleaved rows: do not stop at the first world difference; list every distinct one with its count. */
+  all?: boolean;
 };
 
 export type ReplayOutcome = { exit: number; text: string; warnings: string[] };
@@ -99,15 +104,30 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
         : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
       return await skipped(what);
     }
-    if (req.mode === "inter") return await skipped("interleaved rows are not run by this version of the tool (they run on the JVM replay: README.md says which checks run where)");
+    client.changes = info.capabilities.has("changes");
+    if (req.hangMs !== undefined) client.hangMs = req.hangMs;
+    if (req.mode === "inter" && client.hangMs * 2 >= client.timeoutMs) {
+      await client.abandon();
+      throw new ReplayError(`the time a command may make no progress (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a resume may wait for A and for B, so twice the first must be less than the second`);
+    }
     await client.open(req.adapter, req.mutant, `opening ${req.adapter}${req.mutant === null ? "" : `~${req.mutant}`}`);
     if (!info.capabilities.has("fingerprint")) warnings.push("the adapter declares no fingerprint: what it observes stands for its state, and state it hides is not checked");
     const faults = req.check?.faults ?? new Map();
-    const replay = new Replay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, faults, {
-      batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
-    });
-    const failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
-    const text = await replayText(replay, req.mode, req.specPath, failure, { implementation: hello.implementation, sources: sourcesDigest(info.sources) });
+    const identity = { implementation: hello.implementation, sources: sourcesDigest(info.sources) };
+    let failure, text;
+    if (req.mode === "inter") {
+      const inter = new InterReplay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, {
+        batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
+      }, interOptions(req.check, req.all ?? false));
+      failure = await inter.interleaved();
+      text = await interText(inter, req.specPath, failure, identity);
+    } else {
+      const replay = new Replay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, faults, {
+        batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
+      });
+      failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
+      text = await replayText(replay, req.mode, req.specPath, failure, identity);
+    }
     const w = await client.bye();
     if (w !== null) warnings.push(w);
     return { exit: failure === null ? 0 : 1, text, warnings };

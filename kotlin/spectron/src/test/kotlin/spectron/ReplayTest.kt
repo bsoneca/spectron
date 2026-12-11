@@ -18,8 +18,8 @@ import kotlin.test.assertTrue
 // One end-to-end test per cheap row of the verdict table. The working directory is the repository root.
 class ReplayTest {
     private val bounds = ReplayBounds(depth = 99, prefix = 3, suffix = 2)
-    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList()) =
-        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, faultRules = faults, reactions = reactions)
+    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList(), aborts: Set<String> = emptySet()) =
+        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, faultRules = faults, reactions = reactions, aborts = aborts)
 
     private val v2 = "flows/signup/v2.json"
     private val startFails = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE))
@@ -52,11 +52,14 @@ class ReplayTest {
     }
 
     @Test fun signupV1InterleavedSendsTwoCodesForOneRequest() {
-        val r = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json")
+        val r = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json", aborts = setOf("check_contact"))
         val f = assertIs<InterFailure>(r.interleaved())
         val t = text(r, "inter", f)
         assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 2" in t, t)
         assertTrue("code replies: A aborted (DuplicateKeyException" in t, t)
+        // the same give-up, not declared, is a difference of its own
+        val undeclared = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json")
+        assertTrue("the command check_contact gave up" in text(undeclared, "inter", undeclared.interleaved()), "undeclared")
     }
 
     @Test fun signupFixedConformsInterleaved() = assertNull(replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), "flows/signup/v2.json").interleaved())
@@ -198,5 +201,28 @@ class ReplayTest {
         assertNull(r.interleaved())
         val t = text(r, "inter", null)
         assertTrue("product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206\n" in t, t)
+    }
+
+    @Test fun aDeclaredGiveUpIsCountedAndOneThatNeverHappensIsNamed() {
+        val declared = setOf("to_awaiting_payment", "to_payment_started", "to_payment_received", "to_payment_settled", "to_confirmed", "to_shipped", "to_error")
+        val r = Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed-env-cas", true, EnvWriter.CONDITIONAL), emptyMap(), bounds, aborts = declared)
+        assertNull(r.interleaved())
+        val t = text(r, "inter", null)
+        val line = t.lines().first { it.startsWith("declared give-ups (check.cue aborts): ") }
+        assertTrue(line.contains("to_shipped x") && line.contains("to_error x") && "never seen" !in line, line)
+    }
+
+    @Test fun declaredGiveUpsThatNeverHappenAreReported() {
+        val r = Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed", true), emptyMap(), bounds, aborts = setOf("to_error", "to_shipped"))
+        assertNull(r.interleaved())
+        assertTrue("declared give-ups (check.cue aborts): none happened in this run (declared: to_error, to_shipped)\n" in text(r, "inter", null))
+    }
+
+    @Test fun anInterleavedRunWithNoPairAndNoPreemptionPointProvesNothingAndIsAnError() {
+        // depth 0: no command is enabled to be A, so no pair is made
+        val r = Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed", true), emptyMap(), ReplayBounds(depth = 99, prefix = 0, suffix = 2))
+        val e = kotlin.test.assertFailsWith<ReplayError> { r.interleaved() }
+        assertTrue(e.message!!.startsWith("no pair was interleaved: no command within the prefix depth 0 makes an outside call to stop at ("), e.message)
+        assertTrue(e.message!!.endsWith("so there is no pair and no preemption point, and the row proves nothing"), e.message)
     }
 }

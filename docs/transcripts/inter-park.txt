@@ -1,0 +1,22 @@
+> {"id":1,"op":"hello","protocol":"spectron-adapter/1","tool":"0.4.0","program":"b45e8f35e7ed1fc3216dd51a48d1ee55e37d12437baa4c1d69f9e15aeccba737"}
+< {"id":1,"protocol":"spectron-adapter/1","implementation":"fake-adapter 1.0","adapters":{"fake":{"capabilities":["snapshot","points","pause","fault","fingerprint","batch","variants"],"mutants":["m1"]}},"program":"b45e8f35e7ed1fc3216dd51a48d1ee55e37d12437baa4c1d69f9e15aeccba737"}
+> {"id":2,"op":"open","adapter":"fake"}
+< {"id":2,"ok":true}
+> {"id":3,"op":"reset"}
+< {"id":3,"snap":1,"fingerprint":"0|","observe":{"rows":{},"outbox":[]}}
+> {"id":4,"op":"observe"}
+< {"id":4,"observe":{"rows":{},"outbox":[]}}
+> {"id":5,"op":"variants","cmds":[{"create":{"machine":"m","key":1,"input":{},"state":"opened"}}]}
+< {"id":5,"variants":[[""]]}
+> {"id":6,"op":"steps","items":[{"from":1,"cmd":{"create":{"machine":"m","key":1,"input":{},"state":"opened"}},"variant":"","now":0,"points":"record","observe":false,"observeCalls":true}]}
+< {"id":6,"results":[{"reply":{"kind":"applied"},"calls":[{"label":"Port.a","observe":{"rows":{},"outbox":[]}}]}]}
+> {"id":7,"op":"start","run":1,"from":1,"cmd":{"create":{"machine":"m","key":1,"input":{},"state":"opened"}},"variant":"","now":0,"park":1,"hangMs":2000}
+< {"id":7,"run":1,"parked":{"label":"Port.a","call":1},"observe":{"rows":{},"outbox":[]}}
+> {"id":8,"op":"observe"}
+< {"id":8,"observe":{"rows":{},"outbox":[]}}
+> {"id":9,"op":"steps","items":[{"from":"current","cmd":{"create":{"machine":"m","key":1,"input":{},"state":"opened"}},"variant":"","now":0,"points":"none"}]}
+< {"id":9,"results":[{"reply":{"kind":"applied"},"observe":{"rows":{"m/1":{"state":"opened","fields":{"id":1}}},"outbox":[]}}]}
+> {"id":10,"op":"resume","run":1,"fingerprint":true,"keep":true,"observeCalls":true}
+< {"id":10,"run":1,"finished":{"reply":{"kind":"refused","why":"m/1 already exists"},"observe":{"rows":{"m/1":{"state":"opened","fields":{"id":1}}},"outbox":[]},"calls":[{"label":"Port.a","observe":{"rows":{"m/1":{"state":"opened","fields":{"id":1}}},"outbox":[]}}],"fingerprint":"0|m/1:opened:id=1|","snap":2}}
+> {"id":11,"op":"bye"}
+< {"id":11,"ok":true}

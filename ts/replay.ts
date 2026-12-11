@@ -23,11 +23,34 @@ export type FaultFailure = {
   /** The difference is in the first reply: the code said applied where the specification does not apply, or the world it left is not the specification's after an applied reply. */
   afterReply: boolean;
 };
-export type Failure = SeqFailure | FaultFailure;
+/** NO_SERIAL_ORDER: the observed world is no serial order's; REPLIES_ONLY: it is, but a reply is not; HANG: a command made no progress; SUFFIX: the pair conforms, a sequential continuation does not; STAYS: a row sat in a `stays` state while A was parked and A's write then took it out. */
+export type PairKind = "NO_SERIAL_ORDER" | "REPLIES_ONLY" | "HANG" | "SUFFIX" | "STAYS";
+/** An interleaved difference: the prefix, then A held before its k-th call while B ran. */
+export type InterFailure = {
+  k: "inter"; kind: PairKind; prefix: Act[]; a: Act; b: Act; callNo: number; parkedAt: string; detail: string; suffix: Act[];
+  /** The effect of A that B answers (B is a reaction): only the order A;B is serial. */
+  reaction: string | null;
+  /** B made no progress while A was held (it waits for what A holds): A ran first and B ended after it, so only the order A;B is serial. */
+  blocked: boolean;
+};
+export type Failure = SeqFailure | FaultFailure | InterFailure;
 
 export class Stats {
   states = 0;
+  /** The same, for the sequential suffixes after conforming pairs (interleavings). */
+  suffixStates = 0;
   commands = 0;
+  /** Interleavings: (A, B) pairs; pair x point runs; A steps that make no outside call, so there is nothing to hold them at. */
+  pairs = 0;
+  runs = 0;
+  noCall = 0;
+  /** Pair x point runs not made because the adapter cannot hold A before that call, by the call's label. */
+  pruned = new Map<string, number>();
+  /** Reaction pairs (B answers an effect of A), and their runs. */
+  reactionPairs = 0;
+  reactionRuns = 0;
+  /** How often each declared give-up (an env writer's abort that check.cue `aborts` names) happened. */
+  giveUps = new Map<string, number>();
   faults = 0;
   retries = 0;
   /** Injections by label. */
@@ -49,11 +72,11 @@ export class Projection {
   }
 }
 
-const refParts = (name: string): [string, number] => {
+export const refParts = (name: string): [string, number] => {
   const i = name.lastIndexOf("/");
   return [name.slice(0, i), Number(name.slice(i + 1))];
 };
-const cmpRef = (a: string, b: string): number => {
+export const cmpRef = (a: string, b: string): number => {
   const [ma, ka] = refParts(a), [mb, kb] = refParts(b);
   return ma === mb ? ka - kb : cmpStr(ma, mb);
 };
@@ -74,7 +97,7 @@ function build(rows: Map<string, RowView>, outbox: Map<string, OutView>): Projec
   return new Projection(rows, outbox, key);
 }
 
-const outKey = (ref: string, effect: string, payload: Map<string, V>) => `${ref}.${effect}:${fieldsKey(payload)}`;
+export const outKey = (ref: string, effect: string, payload: Map<string, V>) => `${ref}.${effect}:${fieldsKey(payload)}`;
 
 /** The specification's world, compared. */
 export function project(w: World, exclude: Map<string, Set<string>>): Projection {
@@ -261,6 +284,8 @@ type Planned = { entry: Entry; act: Act; item: StepItem };
 type Window = { planned: Planned[]; nodes: Entry[] };
 
 export class Trace {
+  /** The handle of the state the path ended in, when it was asked to be kept. */
+  snap: Handle | undefined;
   constructor(
     readonly steps: Act[], readonly world: World, readonly codeReplies: Reply[], readonly specOutcomes: Outcome[], readonly worldsBefore: World[],
     readonly observed: Projection, readonly expected: Projection,
@@ -270,18 +295,18 @@ export class Trace {
 export class Replay {
   readonly kernel: Kernel;
   readonly stats = new Stats();
-  private readonly variantsOf = new Map<string, string[]>();
-  private readonly pendingRelease: number[] = [];
-  private readonly batch: number;
+  protected readonly variantsOf = new Map<string, string[]>();
+  protected readonly pendingRelease: number[] = [];
+  protected readonly batch: number;
 
   constructor(
     readonly program: Program,
-    private readonly client: AdapterClient,
+    protected readonly client: AdapterClient,
     readonly adapterName: string,
     readonly exclude: Map<string, Set<string>>,
     readonly bounds: ReplayBounds,
-    private readonly faultRules: Map<string, FaultAfter> = new Map(),
-    private readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null } = { batch: true, variants: true, fingerprint: true },
+    protected readonly faultRules: Map<string, FaultAfter> = new Map(),
+    protected readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null } = { batch: true, variants: true, fingerprint: true },
   ) {
     this.kernel = new Kernel(program);
     // the items a request carries: what the adapter says it takes, and one when it does not batch
@@ -289,7 +314,7 @@ export class Replay {
     refuseExclusions(program, exclude);
   }
 
-  private async variants(cmds: { cmd: Cmd; wire: string }[], step: string) {
+  protected async variants(cmds: { cmd: Cmd; wire: string }[], step: string) {
     const unknown = cmds.filter((c) => !this.variantsOf.has(c.wire));
     if (!this.caps.variants) { for (const c of unknown) this.variantsOf.set(c.wire, [""]); return; }
     const asked = [...new Map(unknown.map((c) => [c.wire, c])).values()];
@@ -299,7 +324,7 @@ export class Replay {
   }
 
   /** Commands enabled in a world, each with its real inputs. */
-  private async acts(world: World, step: string): Promise<{ act: Act; wire: string }[]> {
+  protected async acts(world: World, step: string): Promise<{ act: Act; wire: string }[]> {
     const cmds = this.kernel.enabledCommands(world).map((cmd) => ({ cmd, wire: jsonCompact(cmdJson(cmd)) }));
     await this.variants(cmds, step);
     const out: { act: Act; wire: string }[] = [];
@@ -307,12 +332,12 @@ export class Replay {
     return out;
   }
 
-  private item(from: Handle | "current", wire: string, variant: string, now: number, points: StepItem["points"], observe: boolean, keep: boolean, fingerprint = false): StepItem {
+  protected item(from: Handle | "current", wire: string, variant: string, now: number, points: StepItem["points"], observe: boolean, keep: boolean, fingerprint = false): StepItem {
     return { from, cmd: wire, variant, now, points, observe, fingerprint: fingerprint && this.caps.fingerprint, keep };
   }
 
   /** The items, in order, in as many requests as the adapter's limit asks for (`current` is the state the code is in, whichever request left it). */
-  private async run(items: StepItem[], step: string): Promise<StepResult[]> {
+  protected async run(items: StepItem[], step: string): Promise<StepResult[]> {
     const limit = this.caps.batch ? (this.caps.maxItems ?? Infinity) : 1;
     if (items.length <= limit) return await this.client.steps(items, this.pendingRelease.splice(0), step);
     const out: StepResult[] = [];
@@ -320,20 +345,20 @@ export class Replay {
     return out;
   }
 
-  private fingerprintOf(r: StepResult, step: string): string {
+  protected fingerprintOf(r: StepResult, step: string): string {
     if (this.caps.fingerprint) return r.fingerprint!;
     // an adapter with no fingerprint: what it observes stands for its state, and what it hides is not checked
     return JSON.stringify(r.observe);
   }
 
   /** A snapshot the search is done with: the adapter is told with the next request. */
-  private free(snap: Handle | undefined) {
+  protected free(snap: Handle | undefined) {
     if (snap !== undefined && snap >= 0) this.pendingRelease.push(snap);
   }
 
     /** Breadth-first over (specification world, fingerprint); `seen` maps a product state to the depth still to go from it. */
-  private async bfs(
-    world0: World, snap0: Handle, fp0: string, depth: number, seen: Seen, onNew: ((w: World, snap: Handle, path: Act[]) => Promise<Failure | null>) | null, step: string,
+  protected async bfs(
+    world0: World, snap0: Handle, fp0: string, depth: number, seen: Seen, onNew: ((w: World, snap: Handle, path: Act[]) => Promise<Failure | null>) | null, step: string, suffix = false,
   ): Promise<Failure | null> {
     const parent: number[] = [];
     const steps: (Act | null)[] = [];
@@ -345,12 +370,12 @@ export class Replay {
     const mark = (key: string, remaining: number): boolean => {
       const prev = seen.get(key);
       if (prev !== undefined && prev >= remaining) return false;
-      if (prev === undefined) this.stats.states++;
+      if (prev === undefined) { if (suffix) this.stats.suffixStates++; else this.stats.states++; }
       seen.set(key, remaining);
       return true;
     };
     const key0 = worldKey(this.program, world0);
-    if (!mark(key0 + "\u0001" + fp0, depth)) return null;
+    if (!mark(key0 + "\u0001" + fp0, depth)) { this.free(snap0); return null; }
     parent.push(-1); steps.push(null);
     const queue: Entry[] = [];
     let head = 0;
@@ -370,7 +395,8 @@ export class Replay {
           planned.push({ entry: e, act, item: this.item(e.snap, wire, act.variant, now, "none", true, e.remaining - 1 > 0 || onNew !== null, true) });
         }
       }
-      return planned.length === 0 ? null : { planned, nodes };
+      if (planned.length === 0) { for (const n of nodes) this.free(n.snap); return null; }
+      return { planned, nodes };
     };
     const judge = async (win: Window, res: StepResult[]): Promise<Failure | null> => {
       for (let i = 0; i < win.planned.length; i++) {
@@ -428,7 +454,7 @@ export class Replay {
     return null;
   }
 
-  private async start(step: string): Promise<{ snap: Handle; fp: string }> {
+  protected async start(step: string): Promise<{ snap: Handle; fp: string }> {
     const r = await this.client.reset(step);
     const again = await this.client.observe(step);
     // two observations of the same state are the same state, whatever order the adapter writes its rows in
@@ -536,20 +562,28 @@ export class Replay {
     return null;
   }
 
-  /** The replies of the code and the specification along a path, for reports: the code is reset and run again. */
-  async trace(steps: Act[], step = "the report's replay"): Promise<Trace> {
-    const r = await this.client.reset(step);
-    this.free(r.snap);
-    let w = this.kernel.initialWorld();
+  /**
+   * The replies of the code and the specification along a path, for reports: the code is reset and run again, or restored to `from` (a handle, and the world the
+   * specification is in there). With `keep`, the state the path ends in is kept and its handle is the trace's `snap`.
+   */
+  async trace(steps: Act[], step = "the report's replay", from?: { world: World; snap: Handle }, keep = false): Promise<Trace> {
+    let w = from?.world ?? this.kernel.initialWorld();
+    let observedRaw: Observed;
+    let endSnap: Handle | undefined;
+    if (from === undefined) {
+      const r = await this.client.reset(step);
+      if (keep && steps.length === 0) endSnap = r.snap; else this.free(r.snap);
+      observedRaw = r.observe;
+    } else observedRaw = null as unknown as Observed;
     const replies: Reply[] = [], outs: Outcome[] = [], befores: World[] = [];
-    let observedRaw: Observed = r.observe;
     if (steps.length) {
-      const items = steps.map((s, i) => this.item("current", jsonCompact(cmdJson(s.cmd)), s.variant, 0, "none", i === steps.length - 1, false));
+      const items = steps.map((s, i) => this.item(i === 0 && from !== undefined ? from.snap : "current", jsonCompact(cmdJson(s.cmd)), s.variant, 0, "none", i === steps.length - 1, keep && i === steps.length - 1));
       // the clock the code is told is the specification's at that step
       let cur = w;
       items.forEach((it, i) => { it.now = cur.now; cur = this.kernel.commit(cur, steps[i].cmd).world; });
       const res = await this.run(items, step);
       observedRaw = res[res.length - 1].observe!;
+      if (keep) endSnap = res[res.length - 1].snap;
       for (let i = 0; i < steps.length; i++) {
         befores.push(w);
         replies.push(res[i].reply);
@@ -557,19 +591,21 @@ export class Replay {
         outs.push(o);
         w = o.world;
       }
-    }
-    return new Trace(steps, w, replies, outs, befores, projectObserved(observedRaw, this.exclude, step), project(w, this.exclude));
+    } else if (from !== undefined) throw new ReplayError("a path run from a state has at least one step");
+    const t = new Trace(steps, w, replies, outs, befores, projectObserved(observedRaw, this.exclude, step), project(w, this.exclude));
+    t.snap = endSnap;
+    return t;
   }
 }
 
 // ---- the report
 
-const fieldsText = (m: Map<string, V>): string => m.size === 0 ? "" : " {" + [...m.keys()].sort(cmpStr).map((k) => `${k}=${valueKey2(m.get(k)!)}`).join(", ") + "}";
+export const fieldsText = (m: Map<string, V>): string => m.size === 0 ? "" : " {" + [...m.keys()].sort(cmpStr).map((k) => `${k}=${valueKey2(m.get(k)!)}`).join(", ") + "}";
 const valueKey2 = (v: V): string => String(v);
-const rowText = (r: RowView | undefined): string => r === undefined ? "(absent)" : `${r.state}${fieldsText(r.fields)}`;
+export const rowText = (r: RowView | undefined): string => r === undefined ? "(absent)" : `${r.state}${fieldsText(r.fields)}`;
 const outText = (o: OutView, n: number): string => `${o.ref} ${o.effect}${fieldsText(o.payload)}` + (n > 1 ? ` x${n}` : "");
-const ordinal = (k: number): string => k === 1 ? "1st" : k === 2 ? "2nd" : k === 3 ? "3rd" : `${k}th`;
-const variantText = (s: Act): string => s.variant === "" ? "" : `  [input: ${s.variant}]`;
+export const ordinal = (k: number): string => k === 1 ? "1st" : k === 2 ? "2nd" : k === 3 ? "3rd" : `${k}th`;
+export const variantText = (s: Act): string => s.variant === "" ? "" : `  [input: ${s.variant}]`;
 /** The text Kotlin's `toString` of an outbox entry gives: the order the report lists a difference in. */
 const outSort = (o: OutView): string => `OutView(ref=${o.ref}, effect=${o.effect}, payload={${[...o.payload].map(([k, v]) => `${k}=${v}`).join(", ")}})`;
 
@@ -607,7 +643,7 @@ export function difference(e: Projection, o: Projection, left = "specification",
 }
 
 /** The two worlds side by side, one line per row and outbox entry; `!` marks a line that differs. */
-function sideBySide(out: string[], lt: string, l: Projection, rt: string, r: Projection) {
+export function sideBySide(out: string[], lt: string, l: Projection, rt: string, r: Projection) {
   const lines: [boolean, string, string][] = [];
   for (const ref of refUnion(l, r)) {
     const a = l.rows.get(ref), b = r.rows.get(ref);
@@ -624,23 +660,23 @@ function sideBySide(out: string[], lt: string, l: Projection, rt: string, r: Pro
   for (const [diff, a, b] of lines) out.push(`  ${diff ? "!" : " "} ${a.padEnd(width)}  | ${b}`);
 }
 
-const specKind = (o: Outcome): string => o.applied ? "applied" : "refused";
+export const specKind = (o: Outcome): string => o.applied ? "applied" : "refused";
 
-function replyDifference(t: Trace, i: number): string | null {
+export function replyDifference(t: Trace, i: number): string | null {
   if (i < 0) return null;
   const spec = specKind(t.specOutcomes[i]);
   const code = t.codeReplies[i];
   return code.kind === spec ? null : `command ${i + 1}: specification ${spec}, code ${showReply(code)}`;
 }
 
-function stepLines(out: string[], t: Trace, offset: number) {
+export function stepLines(out: string[], t: Trace, offset: number) {
   t.steps.forEach((s, i) => {
     out.push(`  ${offset + i + 1}. ${describeCmd(s.cmd)}${s.variant === "" ? "" : `  [input: ${s.variant}]`}`);
     out.push(`       code: ${showReply(t.codeReplies[i])}; specification: ${specKind(t.specOutcomes[i])}${replyDifference(t, i) !== null ? "   <- the replies differ" : ""}`);
   });
 }
 
-function sentence(out: string[], diffs: string[]) {
+export function sentence(out: string[], diffs: string[]) {
   if (diffs.length === 0) return;
   out.push(`Difference: ${diffs[0]}` + (diffs.length > 1 ? ` (and ${diffs.length - 1} more)` : ""));
 }
@@ -664,11 +700,12 @@ export async function replayText(r: Replay, mode: "seq" | "fault", specPath: str
   out.push("");
   if (failure === null) out.push("Verdict: CONFORMS (no difference within the bounds)");
   else if (failure.k === "seq") await sequentialText(out, r, failure);
-  else await faultText(out, r, failure);
+  else if (failure.k === "fault") await faultText(out, r, failure);
+  else throw new Error("an interleaved difference is reported by interText");
   return out.join("\n") + "\n";
 }
 
-async function sequentialText(out: string[], r: Replay, f: SeqFailure) {
+export async function sequentialText(out: string[], r: Replay, f: SeqFailure) {
   out.push("Verdict: DIFFERS");
   out.push(`shortest sequence: ${f.path.length} commands`);
   out.push("");

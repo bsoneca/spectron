@@ -99,7 +99,7 @@ object Binary {
     }
 
     /**
-     * Runs one replay row (`seq` or `fault`) on the binary: the JVM here is the adapter. The binary is started as `spectron replay ... --adapter-parent`, which speaks
+     * Runs one replay row (`seq`, `fault` or `inter`) on the binary: the JVM here is the adapter. The binary is started as `spectron replay ... --adapter-parent`, which speaks
      * the protocol on its own stdin and stdout to this process; this process serves it from [adapterFactory] on the child's stdio and returns its exit status and
      * report. The test JVM is the code under test's own: no second JVM starts.
      */
@@ -137,8 +137,8 @@ object SpectronSuite {
     /**
      * Runs the flow's rows once each. `adapterFactory` makes a fresh adapter for a name, or null when this service does not know it:
      * such a row is skipped (named in `skipped`), and so is every `gaps` row, every `oracle` row (it needs pronto's runtime: run.sh runs it) and every row `only` turns down. `root` is where the rows' paths start
-     * (the repository root). The sequential and fault rows go to the `spectron` binary (`SPECTRON`, else PATH) with this JVM as the adapter, when one is found;
-     * without one they run on this library's own replay (the same reports). Interleaved rows run on this library's replay.
+     * (the repository root). The sequential, fault and interleaved rows go to the `spectron` binary (`SPECTRON`, else PATH) with this JVM as the adapter, when one is found;
+     * without one they run on this library's own replay (the same reports). Every row says which path it took (`RowResult.via`).
      */
     fun run(flowDir: Path, adapterFactory: (String) -> Adapter?, only: (Row) -> Boolean = { true }, root: Path = Path.of("")): SuiteResult {
         val check = FlowCheck.load(flowDir)
@@ -148,8 +148,8 @@ object SpectronSuite {
         try {
             for (row in check.rows) {
                 if (!only(row) || row.check == "gaps" || row.check == "oracle" || (row.adapter != null && adapterFactory(row.adapter) == null)) { skipped += row.name; continue }
-                // a sequential or fault row may go to the binary, which loads the program itself: it is handed none, or it would never leave this JVM
-                val program = if (row.check == "seq" || row.check == "fault") null else try { programs.getOrPut(row.program) { Program.load(root.resolve(row.program)) } } catch (e: Throwable) { null }
+                // a sequential, fault or interleaved row may go to the binary, which loads the program itself: it is handed none, or it would never leave this JVM
+                val program = if (row.check == "seq" || row.check == "fault" || row.check == "inter") null else try { programs.getOrPut(row.program) { Program.load(root.resolve(row.program)) } } catch (e: Throwable) { null }
                 ran += runRow(check, row, adapterFactory, root, program)
             }
         } finally { programs.values.forEach { it.close() } }
@@ -164,7 +164,7 @@ object SpectronSuite {
         check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path = Path.of(""),
         programOverride: Program? = null, boundsOverride: ((ReplayBounds) -> ReplayBounds)? = null,
     ): RowResult {
-        if ((row.check == "seq" || row.check == "fault") && programOverride == null && boundsOverride == null && Files.isRegularFile(Binary.checkFile(check, root))) {
+        if ((row.check == "seq" || row.check == "fault" || row.check == "inter") && programOverride == null && boundsOverride == null && Files.isRegularFile(Binary.checkFile(check, root))) {
             val binary = Binary.find() // an error where SPECTRON names what cannot run: never a quiet fall back to the other path
             if (binary != null) {
                 val (exit, report) = try { Binary.replay(binary, check, row, adapterFactory, root) } catch (e: Throwable) { 2 to "error: ${e.message ?: e.javaClass.name}\n" }
@@ -199,7 +199,7 @@ object SpectronSuite {
                 fun option(name: String): Int? = row.args.indexOf(name).takeIf { it >= 0 }?.let { row.args.getOrNull(it + 1)?.toInt() ?: throw ReplayError("row ${row.name}: $name needs a number") }
                 var bounds = ReplayBounds(option("--depth") ?: check.replay.depth, option("--prefix") ?: check.replay.prefix, option("--suffix") ?: check.replay.suffix)
                 boundsOverride?.let { bounds = it(bounds) }
-                val r = Replay(program, adapter, check.exclude, bounds, all = row.all, faultRules = check.faults, reactions = if (row.check == "inter") check.reactions else emptyList(), aborts = check.aborts)
+                val r = Replay(program, adapter, check.exclude, bounds, all = row.all, scheduler = option("--hang-ms")?.let { Scheduler(it.toLong()) } ?: Scheduler(), faultRules = check.faults, reactions = if (row.check == "inter") check.reactions else emptyList(), aborts = check.aborts)
                 val failure = when (row.check) { "seq" -> r.sequential(); "fault" -> r.faults(); else -> r.interleaved() }
                 return (if (failure == null) 0 else 1) to ReplayReport.text(r, row.check, row.program, failure)
             }

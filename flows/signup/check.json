@@ -19,6 +19,9 @@
             "event": "verify"
         }
     ],
+    "aborts": [
+        "check_contact"
+    ],
     "gaps": {
         "program": "flows/signup/v2.json",
         "depth": 6,

@@ -18,6 +18,7 @@ object ReplayReport {
             ", replay depth ${when (mode) { "seq" -> rb.depth.toString(); "fault" -> "${rb.prefix} prefix"; else -> "${rb.prefix} prefix + ${rb.suffix} suffix" }}")
         if (r.excludes.isNotEmpty()) appendLine("not compared: ${r.excludes.entries.joinToString("; ") { (m, f) -> "$m.${f.joinToString(",")}" }}")
         appendLine(counts(r, mode))
+        if (mode == "inter" && r.declaredAborts.isNotEmpty()) appendLine(giveUps(r))
         appendLine()
         when (failure) {
             null -> appendLine("Verdict: CONFORMS (no difference within the bounds)")
@@ -41,6 +42,15 @@ object ReplayReport {
                 "pairs run: ${s.pairs}, as ${s.runs} pair x point runs (none pruned); A steps with no outside call: ${s.noCall}" +
                 (if (r.reactions.isEmpty()) "" else "; reaction pairs: ${s.reactionPairs}, as ${s.reactionRuns} runs")
         }
+    }
+
+    /** The give-ups check.cue declares (`aborts`), and which of them this run saw: a declaration nothing used is a claim nothing tested. */
+    private fun giveUps(r: Replay): String {
+        val seen = r.declaredAborts.sorted().filter { (r.stats.giveUps[it] ?: 0L) > 0L }
+        val never = r.declaredAborts.sorted().filter { (r.stats.giveUps[it] ?: 0L) == 0L }
+        val head = "declared give-ups (check.cue aborts): "
+        return if (seen.isEmpty()) head + "none happened in this run (declared: ${never.joinToString(", ")})"
+        else head + seen.joinToString("; ") { "$it x${r.stats.giveUps[it]}" } + if (never.isEmpty()) "" else "; declared and never seen: ${never.joinToString(", ")}"
     }
 
     private fun StringBuilder.fault(r: Replay, f: FaultFailure) {
@@ -125,16 +135,20 @@ object ReplayReport {
         appendLine()
         appendLine("A: ${f.a.cmd.describe()}" + variant(f.a))
         appendLine("B: ${f.b.cmd.describe()}" + variant(f.b))
-        appendLine("A was parked before its ${ordinal(f.k)} outside call (${f.parkedAt}); B ran to completion; then A resumed.")
+        appendLine("A was parked before its ${ordinal(f.k)} outside call (${f.parkedAt})" + when {
+            f.kind == PairKind.HANG -> "."
+            f.blocked -> "; B made no progress while A was held, so A resumed first and B ended after it (only the order A;B is serial)."
+            else -> "; B ran to completion; then A resumed."
+        })
         if (f.reaction != null) appendLine("B answers A's effect ${f.reaction}, so only the order A;B is serial.")
         if (f.kind == PairKind.HANG) { appendLine("HANG: ${f.detail}"); return }
         val snap = r.adapterSnapshot()
         val ran = r.runPairOnce(snap, pre.world.now.toInt(), f.a, f.b, f.k)
         appendLine("code replies: A ${ran.ra.show()}; B ${ran.rb.show()}")
         appendLine()
-        val serials = r.serials(pre.world, f.a, f.b, ran.ra, ran.rb, ran.observed, causal = f.reaction != null)
+        val serials = r.serials(pre.world, f.a, f.b, ran.ra, ran.rb, ran.observed, causal = f.reaction != null || f.blocked)
         if (f.kind == PairKind.STAYS) {
-            appendLine("While A was parked, after B: " + r.programUsed.let { worldLineOf(it, ran.mid) })
+            appendLine("While A was parked, after B: " + r.programUsed.let { worldLineOf(it, ran.mid!!) })
             appendLine("When A resumed and finished: " + worldLineOf(r.programUsed, ran.observed))
             appendLine()
             for (s in serials) appendLine("serial order ${s.name} predicts: " + (s.replies.joinToString(", ") { (who, k) -> "$who $k" }.ifEmpty { "nothing" }) +

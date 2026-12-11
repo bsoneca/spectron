@@ -4,16 +4,24 @@
 //
 //   deno run ts/tests/fake_adapter.ts <program.json> [--name <adapter>] [--tag <t>] [--mode <m>,<m>] [--calls a,b] [--fault clean|partial|lie]
 //                                     [--refuse <event>] [--abort <event>] [--crash <event>] [--variants a,b] [--variant-refuse <v>] [--caps a,b,c]
-//                                     [--max-items n] [--item-timeout ms] [--slow-item ms] [--call-first]
+//                                     [--max-items n] [--item-timeout ms] [--slow-item ms] [--call-first] [--lost-update] [--early-effects] [--no-pause label,label]
+//                                     [--lock] [--abort-log <file>]
 //
 // Where it talks: on the two named pipes the tool hands it (SPECTRON_ADAPTER_REQUESTS, SPECTRON_ADAPTER_REPLIES), else on its stdin and stdout.
 //
 // The code is the specification: it conforms, unless a defect is asked for.
 //  --calls a,b        each command the code takes makes these outside calls first (labels), in this order
 //  --fault ...        what a failed outside call leaves: `clean` (nothing changed, reply crashed), `partial` (the command took effect, reply crashed), `lie` (nothing changed, reply applied)
+//  --abort-held       the give-up of --abort happens only while another command is held at an outside call (a writer that loses a race)
 //  --refuse e         the code never takes event e (it replies refused)       --abort e   the code gives up on event e (aborted)      --crash e   it crashes (crashed)
 //  --call-first       the code makes its outside calls before it decides whether the command applies (a refused command makes them too)
 //  --variants a,b     a command that sends an event has these real inputs      --variant-refuse v   the input v is the one the code refuses
+//  --lost-update      a command held at an outside call (capability pause) writes at its resume what it computed at its start, over what the command that ran beside it left
+//  --early-effects    a command's effect is written when it makes its first outside call, so a command held before its second call has it written already (and a world observed
+//                     before that call shows it)
+//  --no-pause l,l     the outside calls with these labels cannot be held before (a runtime that cannot stop a thread there): the dry run says `pausable: false`
+//  --lock             a held command holds a lock the command that runs beside it needs: B is `blocked` while A is held, A is resumed, and B ends after it (the order A;B)
+//  --abort-log f      each `abort` received is written to the file f (a case proves the tool sent it)
 //  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants)
 //  --max-items n      the most items the adapter says it takes in one steps    --item-timeout ms   the time it says an item takes      --slow-item ms   what an item really takes
 //  --mode m,m         how it misbehaves; the default is none:
@@ -23,6 +31,13 @@
 //    answers:    error-reply, bad-kind, short-results, flaky (observe disagrees with reset), shuffle (rows and fields in another order), reverse-outbox, same-snap (one handle for all)
 //    values:     null-field, string-value, float-value, string-payload
 //    start:      bad-initial (the code starts from a world that is not the specification's)
+//    pause:      park-ran-call (says it holds A before the call and has made it), wrong-point (holds it before another call), b-before-park (says it holds A, and does not run it
+//                until B is over), resume-unasked (runs A to its end at once and says it holds it), same-observation (the end world it reports is the midpoint's), never-park
+//                (A finishes before the call and it says so), deadlock (with --lock: A and B wait for each other, so after A is resumed A is hung), b-never-ends (with --lock: B is
+//                blocked and still is after A ended: hung B), kept-running (with --lock: the hung reply says a thread was leaked), deadlock-silent (B never answers),
+//                start-hung (start replies hung, with its run), start-hung-no-run (the same without the run), resume-wrong-label (the calls after resume begin with another call),
+//                noise-held (the world a held run shows differs from the dry run's in the field id), resume-stale-world (the world before the first call after resume is the world before B ran), no-abort-echo (abort's reply names no run)
+//    changes:    wrong-changes (with the capability `changes`: the outbox entries added are left out of the changes, and the rows are right), wrong-digest (the digest is of another world)
 //    faults:     fewer-calls (a failed call is not reached), skip-on-fail (never runs the command, claims the call failed, reports no calls), skip-on-fail-faithful (the same, and
 //                reports the dry run's first k calls), wrong-calls (a failed run reports other calls)
 // `--tag` is only a word on the command line, so that a test can look for the process (pgrep -f) and prove none is left.
@@ -30,6 +45,8 @@ import { Kernel, worldKey } from "../kernel.ts";
 import type { Cmd, World } from "../kernel.ts";
 import { loadProgram } from "../program.ts";
 import type { V } from "../fmt.ts";
+import { canonText, digestOf, outLine } from "../canon.ts";
+import type { Observed } from "../canon.ts";
 
 const args = Deno.args;
 const program = loadProgram(args[0]);
@@ -49,6 +66,12 @@ const snaps = new Map<number, World>();
 let nextSnap = 1;
 let observes = 0;
 let stepsSeen = 0;
+/** The command held at an outside call: the world before it ran, the world after (what it computed), its reply and what it is. */
+let held: { run: number; cmd: Cmd; variant: string; base: World; end: World; reply: Reply; k: number; labels: string[]; b: { cmd: Cmd; variant: string } | null; shown: World } | null = null;
+/** What the code showed after the last item, and what each kept handle showed: what an observation of changes is relative to. */
+let lastObs: Observed | null = null;
+const handleObs = new Map<number, Observed>();
+const noPause = new Set(list("--no-pause"));
 
 // ---- the channel
 
@@ -96,12 +119,19 @@ function observe() {
 
 type Reply = { kind: string; why?: string };
 
+/** What the code shows when it is in the world `w`. */
+function observeWorld(w: World) {
+  const saved = world;
+  world = w;
+  try { return observe(); } finally { world = saved; }
+}
+
 /** Runs one command from the state the code is in; `failAt` is the outside call (1-based) that fails before it reaches the outside, 0 for none. */
 function apply(cmd: Cmd, variant: string, record: string[] | null, failAt: number): { reply: Reply; injected?: string } {
   const event = cmd.k === "send" || cmd.k === "env" ? cmd.event : null;
   if (event !== null) {
     if (opt("--crash") === event) return { reply: { kind: "crashed", why: `the code crashed on ${event}` } };
-    if (opt("--abort") === event) return { reply: { kind: "aborted", why: `the code gave up on ${event}` } };
+    if (opt("--abort") === event && (!args.includes("--abort-held") || held !== null)) return { reply: { kind: "aborted", why: `the code gave up on ${event}` } };
     if (opt("--refuse") === event) return { reply: { kind: "refused", why: `the code never takes ${event}` } };
   }
   if (variant !== "" && opt("--variant-refuse") === variant) return { reply: { kind: "refused", why: `the code refuses the input ${variant}` } };
@@ -141,6 +171,13 @@ function hello(id: number, req: Record<string, unknown>) {
 
 function steps(id: number, req: { items: Record<string, unknown>[]; release?: number[] }) {
   stepsSeen++;
+  if (held !== null && mode("deadlock-silent")) return; // B waits for a lock A holds, and nobody says so
+  if (held !== null && args.includes("--lock")) {
+    // B needs what A holds: it makes no progress, and ends after A
+    const item = req.items[0];
+    held.b = { cmd: cmdOf(item.cmd as never), variant: (item.variant as string) ?? "" };
+    return say({ id, blocked: { afterMs: 40 } });
+  }
   if (mode("garbage") && stepsSeen === 1) return say("this is not a protocol line");
   if (mode("bad-utf8") && stepsSeen === 1) return write(new Uint8Array([0x7b, 0xff, 0xfe, 0x7d, 0x0a]));
   if (mode("huge-line") && stepsSeen === 1) { const chunk = enc.encode("x".repeat(1 << 20)); write(enc.encode('{"id":' + id + ',"results":[],"pad":"')); for (let i = 0; i < 65; i++) write(chunk); return write(enc.encode('"}\n')); }
@@ -158,6 +195,7 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
     const cmd = cmdOf(item.cmd as never);
     const from = item.from;
     if (from !== "current") world = snaps.get(from as number) ?? (() => { throw new Error(`no snapshot ${from}`); })();
+    const before = world;
     const points = item.points as "none" | "record" | { fail: number };
     const record: string[] | null = points === "none" ? null : [];
     let r: { reply: Reply; injected?: string };
@@ -170,12 +208,27 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
       if (typeof points === "object" && mode("wrong-calls") && r.injected !== undefined) { record!.length = 0; record!.push("Other.call"); }
     }
     const res: Record<string, unknown> = { reply: mode("bad-kind") ? { kind: "maybe" } : mode("extras") ? { ...r.reply, note: "extra" } : r.reply };
-    if (record !== null) res.calls = record.map((label) => ({ label }));
+    if (record !== null) {
+      res.calls = record.map((label, i) => {
+        const c: Record<string, unknown> = { label };
+        if (item.observeCalls === true) c.observe = observeWorld(args.includes("--early-effects") && i >= 1 ? world : before);
+        if (noPause.has(label)) c.pausable = false;
+        return c;
+      });
+    }
     if (r.injected !== undefined) res.injected = r.injected;
-    if (item.observe !== false) res.observe = observe();
+    const base = from === "current" ? lastObs : handleObs.get(from as number) ?? null;
+    let seen: Observed | null = null;
+    if (item.observe === "changes") {
+      if (base === null) return say({ id, error: { kind: "bad-request", message: "observe changes without a world to be relative to" } });
+      seen = observe() as Observed;
+      Object.assign(res, changesFor(base, seen));
+    } else if (item.observe !== false) { seen = observe() as Observed; res.observe = seen; }
+    lastObs = seen;
     if (item.fingerprint === true) res.fingerprint = worldKey(program, world);
     if (item.keep === true) {
       if (mode("same-snap")) { snaps.set(1, world); res.snap = 1; } else { snaps.set(nextSnap, world); res.snap = nextSnap++; }
+      if (seen !== null) handleObs.set(res.snap as number, seen);
     }
     if (mode("extras")) res.extra = { nested: true };
     results.push(res);
@@ -183,6 +236,82 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
   for (const h of req.release ?? []) snaps.delete(h);
   if (mode("short-results")) results.pop();
   say({ id, results });
+}
+
+/** What differs between two observations (and the digest of the second): the rows added or changed, the refs removed, the outbox entries added and removed. */
+function changesFor(base: Observed, now: Observed): Record<string, unknown> {
+  const rowText = (ref: string, r: Observed["rows"][string]) => canonText({ rows: { [ref]: r }, outbox: [] });
+  const rows: Record<string, unknown> = {};
+  for (const [ref, r] of Object.entries(now.rows)) if (base.rows[ref] === undefined || rowText(ref, base.rows[ref]) !== rowText(ref, r)) rows[ref] = r;
+  const removed = Object.keys(base.rows).filter((ref) => now.rows[ref] === undefined);
+  const left = new Map<string, number>();
+  for (const o of base.outbox) left.set(outLine(o), (left.get(outLine(o)) ?? 0) + 1);
+  const added: Observed["outbox"] = [];
+  for (const o of now.outbox) { const n = left.get(outLine(o)) ?? 0; if (n > 0) left.set(outLine(o), n - 1); else added.push(o); }
+  const gone: Observed["outbox"] = [];
+  for (const o of base.outbox) { const n = left.get(outLine(o)) ?? 0; if (n > 0) { left.set(outLine(o), n - 1); gone.push(o); } }
+  const digest = mode("wrong-digest") ? digestOf(base) : digestOf(now);
+  return { changes: { rows, removed, outboxAdded: mode("wrong-changes") ? [] : added, outboxRemoved: gone }, digest };
+}
+
+// ---- a command held at an outside call
+
+function start(id: number, req: { run: number; from: unknown; cmd: never; variant?: string; park: number }) {
+  if (held !== null) return say({ id, error: { kind: "bad-request", message: "a run is held" } });
+  if (req.from !== "current") world = snaps.get(req.from as number) ?? (() => { throw new Error(`no snapshot ${req.from}`); })();
+  const base = world;
+  const record: string[] = [];
+  const cmd = cmdOf(req.cmd);
+  const variant = req.variant ?? "";
+  lastObs = null;
+  if (mode("start-hung")) return say({ id, run: req.run, hung: { who: "A", afterMs: 40, leaked: false } });
+  if (mode("start-hung-no-run")) return say({ id, hung: { who: "A", afterMs: 40, leaked: false } });
+  const { reply } = apply(cmd, variant, record, 0);
+  const end = world;
+  if (mode("never-park") || record.length < req.park) return say({ id, run: req.run, finished: { reply, calls: mode("never-park") ? 0 : record.length } });
+  const early = args.includes("--early-effects") && req.park >= 2;
+  held = { run: req.run, cmd, variant, base, end, reply, k: req.park, labels: record, b: null, shown: world };
+  // what is written while the command is held: nothing, but with early effects its effect; a lie writes more
+  if (early || mode("park-ran-call") || mode("resume-unasked")) world = end; else world = base;
+  let shown = mode("park-ran-call") ? end : mode("resume-unasked") || mode("b-before-park") ? (early ? end : base) : world;
+  if (mode("b-before-park")) world = base;
+  // a field that is not compared (`id`) differs in what the held run shows
+  if (mode("noise-held")) shown = { ...shown, rows: new Map([...shown.rows].map(([r, row]) => [r, { ...row, fields: new Map(row.fields).set("id", ((row.fields.get("id") as number) ?? 0) + 100) }])) };
+  held.shown = shown;
+  const label = record[mode("wrong-point") ? req.park % record.length : req.park - 1];
+  say({ id, run: req.run, parked: { label, call: req.park }, observe: observeWorld(shown) });
+}
+
+function resume(id: number, req: { run: number; observe?: boolean; fingerprint?: boolean; keep?: boolean; observeCalls?: boolean }) {
+  const h = held;
+  if (h === null) return say({ id, error: { kind: "not-found", message: "no run is held" } });
+  held = null;
+  if (h.b !== null && mode("deadlock")) return say({ id, run: req.run, hung: { who: "A", afterMs: 40, leaked: false } });
+  if (h.b !== null && mode("b-never-ends")) return say({ id, run: req.run, hung: { who: "B", afterMs: 40, leaked: false } });
+  if (h.b !== null && mode("kept-running")) return say({ id, run: req.run, hung: { who: "A", afterMs: 40, leaked: true } });
+  const mid = world;
+  let reply = h.reply;
+  const early = args.includes("--early-effects") && h.k >= 2;
+  if (mode("resume-unasked") || mode("park-ran-call") || (early && !mode("b-before-park"))) { /* it has run already */ }
+  else if (args.includes("--lost-update")) {
+    // what it computed at its start is written over what is there now: its rows, and its effects
+    const rows = new Map(world.rows);
+    for (const [ref, row] of h.end.rows) if (h.base.rows.get(ref) !== row) rows.set(ref, row);
+    world = { ...world, rows, outbox: [...world.outbox, ...h.end.outbox.slice(h.base.outbox.length)] };
+  } else reply = apply(h.cmd, h.variant, null, 0).reply;
+  const res: Record<string, unknown> = { reply };
+  // a command that was blocked ends after A
+  if (h.b !== null) res.b = { reply: apply(h.b.cmd, h.b.variant, null, 0).reply };
+  const seen = observeWorld(mode("same-observation") ? mid : world) as Observed;
+  if (req.observe !== false) res.observe = seen;
+  lastObs = req.observe !== false ? seen : null;
+  if (req.observeCalls === true) {
+    const from = mode("resume-wrong-label") ? h.k : h.k - 1;
+    res.calls = h.labels.slice(from).map((label, i) => ({ label, observe: observeWorld(i === 0 ? (mode("resume-stale-world") ? h.base : mid) : world) }));
+  }
+  if (req.fingerprint === true) res.fingerprint = worldKey(program, world);
+  if (req.keep === true) { snaps.set(nextSnap, world); res.snap = nextSnap++; if (req.observe !== false) handleObs.set(res.snap as number, seen); }
+  say({ id, run: req.run, finished: res });
 }
 
 async function serve() {
@@ -205,12 +334,22 @@ async function serve() {
         case "reset": {
           world = kernel.initialWorld();
           snaps.set(nextSnap, world);
-          say({ id, snap: nextSnap++, fingerprint: worldKey(program, world), observe: observe() });
+          const o = observe() as Observed;
+          lastObs = o; handleObs.set(nextSnap, o);
+          say({ id, snap: nextSnap++, fingerprint: worldKey(program, world), observe: o });
           break;
         }
-        case "observe": say({ id, observe: observe() }); break;
+        case "observe": { const o = (held !== null ? observeWorld(held.shown) : observe()) as Observed; if (held === null) lastObs = o; say({ id, observe: o }); break; }
         case "steps": steps(id, req); break;
-        case "release": for (const h of req.snaps) snaps.delete(h); say({ id, ok: true }); break;
+        case "start": start(id, req); break;
+        case "resume": resume(id, req); break;
+        case "abort": {
+          if (opt("--abort-log") !== undefined) Deno.writeTextFileSync(opt("--abort-log")!, `abort ${req.run}\n`, { append: true });
+          if (held !== null) { world = held.base; held = null; }
+          say(mode("no-abort-echo") ? { id, ok: true } : { id, run: req.run, ok: true });
+          break;
+        }
+        case "release": for (const h of req.snaps) { snaps.delete(h); handleObs.delete(h); } say({ id, ok: true }); break;
         case "bye":
           if (!mode("no-bye-reply")) say({ id, ok: true });
           if (mode("slow-exit")) { setInterval(() => {}, 1000); await new Promise(() => {}); }

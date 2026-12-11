@@ -1,5 +1,6 @@
 Replay of cancel-fixed-env-cas against cancel, rules v1 (flows/cancel/cancel.json), interleaved (one preemption)
 bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, replay depth 3 prefix + 2 suffix
 product states visited: 27 in the prefix search + 26 in suffixes; commands replayed: 1014; pairs run: 5850, as 8100 pair x point runs (none pruned); A steps with no outside call: 24
+declared give-ups (check.cue aborts): to_awaiting_payment x20; to_confirmed x20; to_error x126; to_payment_received x20; to_payment_settled x20; to_payment_started x20; to_shipped x20
 
 Verdict: CONFORMS (no difference within the bounds)

@@ -121,14 +121,16 @@ class EdgeCasesTest {
         assertNull(declared.interleaved())
         // and the report names the give-up
         assertTrue(declared.judged(Act(Cmd.Env("order", 1, "to_shipped")), Reply.Aborted("lost")).show().contains("declared give-up: check.cue aborts to_shipped"))
-        // only an env event: a cancel's own LOST_RACE is the adapter's declared outcome and stays as it was
-        assertEquals(Reply.Aborted("lost"), declared.judged(Act(Cmd.Send("order", 1, "cancel", emptyMap())), Reply.Aborted("lost")))
+        // a command that gives up is judged the same way: undeclared it is a crash, declared it is a counted give-up
+        val send = Act(Cmd.Send("order", 1, "cancel", emptyMap()))
+        assertTrue(declared.judged(send, Reply.Aborted("lost")).show().contains("the command cancel gave up"))
+        assertTrue(cancelReplay(cas(), aborts = envNames + "cancel").judged(send, Reply.Aborted("lost")).show().contains("declared give-up: check.cue aborts cancel"))
     }
 
     @Test fun theChecksAbortsAreRead() {
         val check = FlowCheck.load(Path.of("flows/cancel"))
         assertTrue("to_shipped" in check.aborts && check.aborts.size == 7, check.aborts.toString())
-        assertEquals(emptySet(), FlowCheck.load(Path.of("flows/signup")).aborts)
+        assertEquals(setOf("check_contact"), FlowCheck.load(Path.of("flows/signup")).aborts)
     }
 
     // ---- 12

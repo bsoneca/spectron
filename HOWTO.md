@@ -62,7 +62,7 @@ check: #Check & {
 A row is one command and what its report must show: `check` is `spec` (check 1), `seq` / `inter` / `fault` (check 2: sequential, one preemption,
 injected failures), `trace` (check 3) or `gaps`; `exit` is 0 conforms, 1 differs or violates; `contains` are lines the report must hold verbatim,
 `matches` are regular expressions over the whole report (`.` matches a line break); `args` are passed on (`["--depth", "8"]`); `all: true`
-lists every distinct difference of an interleaved run. Write a row's expected text from the first green run, not from a guess, and say in `note`
+lists every distinct difference of an interleaved run. An interleaved row needs an adapter that declares `pause` (docs/adapter-protocol.md): one that holds a command before an outside call while another runs. A code whose calls cannot all be held before (a runtime with no threads) declares them `pausable: false` and the report names the points that were not run; the row is not decided (exit 2) unless `check.cue` declares those labels in `unpausable`, as it declares `aborts`. A command that waits for a lock another holds is not a hang: it ends after the held one and the pair is judged as the order A;B. `aborts` also names the events of `send` commands that may give up (`aborted`); a give-up not declared is a difference. Write a row's expected text from the first green run, not from a guess, and say in `note`
 why it is what it is.
 
 Then export the rows to JSON, which is what a service's test suite reads (it has no `cue`), and commit it. `run.sh` fails when it differs:
@@ -155,10 +155,10 @@ A report names the files it reads and writes by the paths it was given, and neve
 - Everything, as CI would: `./run.sh` (checks the exports, runs every module's unit tests, runs every row three times for replay rows to prove
   the reports are identical, writes `out/<row>.txt`, and prints the table).
 - From a service's own JUnit suite: `SpectronSuite.run(flowDir, adapterFactory)`. The flow's rows come from the committed `check.json`;
-  the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped). The `seq` and `fault` rows run through the
+  the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped). The `seq`, `fault` and `inter` rows run through the
   binary (the one named by the `SPECTRON` environment variable, else `spectron` on the `PATH`): the suite starts it with `--adapter-parent` and serves the adapter protocol
   over its pipes, so the service's code runs in the test's own JVM. With no binary, they run in process; a `SPECTRON` that names a file that cannot run is an error, not a fall back. Each `RowResult` says
-  which path it ran on (`via`). `inter` and `gaps` rows run in process.
+  which path it ran on (`via`). `gaps` rows run in process. The suite's Gradle test task sets `SPECTRON` to `dist/spectron` when it exists and fails at once, saying to build it or set `SPECTRON`, when it does not: no row falls back quietly to the other path.
 - Through the binary, for any language: write an adapter that speaks `spectron-adapter/1` (docs/adapter-protocol.md) and run
   `spectron replay --spec <program.json> --mode seq|fault --check <check.json> --adapter <name> --adapter-cmd "<your adapter command>"` (the adapter reads its requests from the file named by
   `SPECTRON_ADAPTER_REQUESTS` and writes its replies to the one named by `SPECTRON_ADAPTER_REPLIES`; `--adapter-channel stdio` uses stdin and stdout). The adapter is trusted code: write it apart from the code it checks, pin it,

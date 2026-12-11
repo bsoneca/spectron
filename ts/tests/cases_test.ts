@@ -25,6 +25,7 @@ import type { V } from "../fmt.ts";
 import { AdapterError, splitCommand } from "../adapter.ts";
 import { CheckError, parseCheck } from "../flowcheck.ts";
 import { replayRow } from "../replaycmd.ts";
+import { canonText, digestOf } from "../canon.ts";
 import { ReplayError } from "../replay.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -494,9 +495,11 @@ const kinds: Record<string, Run> = {
   async replay(c) {
     const program = await loadWithRules(c.program);
     const tag = `spectron-case-${Deno.pid}-${++fakeCount}`;
+    // a case that says `aborted` proves the tool sent `abort`: the adapter writes each one it receives to this file
+    const abortLog = c.expect.aborted === undefined ? null : Deno.makeTempFileSync({ prefix: "spectron-abort-" });
     const cmd = [
       Deno.execPath(), "run", "--frozen", "--config", "ts/deno.json", "--allow-read", "--allow-write", "--allow-env", "--allow-import=raw.githubusercontent.com",
-      "ts/tests/fake_adapter.ts", programFile(c.program), ...(c.adapter ?? []), "--tag", tag,
+      "ts/tests/fake_adapter.ts", programFile(c.program), ...(c.adapter ?? []), "--tag", tag, ...(abortLog === null ? [] : ["--abort-log", abortLog]),
     ].join(" ");
     const check = c.check === undefined ? null : parseCheck(JSON.stringify(c.check), "case");
     const bounds = { depth: c.depth ?? 9, prefix: c.prefix ?? 3, suffix: 2 };
@@ -505,7 +508,8 @@ const kinds: Record<string, Run> = {
     try {
       outcome = await replayRow({
         program, programSha: "0".repeat(64), specPath: "spec.json", mode: c.mode ?? "seq", adapter: c.adapterName ?? "fake", mutant: c.mutant ?? null, check, bounds,
-        connect: { cmd, channel: c.channel ?? "pipes" }, timeoutMs: c.timeout === 0 ? undefined : c.timeout ?? 8000, skipUnsupported: c.skip ?? false,
+        connect: { cmd, channel: c.channel ?? "pipes" }, timeoutMs: c.timeout === 0 ? undefined : c.timeout ?? 8000, skipUnsupported: c.skip ?? false, all: c.all ?? false,
+        hangMs: c.hangMs ?? 100,
       });
     } catch (e) {
       failed = e;
@@ -524,9 +528,19 @@ const kinds: Record<string, Run> = {
       for (const w of e.lacks ?? []) assert.ok(!text.includes(w), `the report has "${w}":\n${text}`);
       for (const w of e.warnings ?? []) assert.ok(outcome!.warnings.some((x) => x.includes(w)), `no warning has "${w}": ${outcome!.warnings}`);
     }
+    if (abortLog !== null) {
+      const sent = Deno.readTextFileSync(abortLog);
+      Deno.removeSync(abortLog);
+      assert.equal(sent.split("\n").filter((l) => l !== "").length, e.aborted, `the adapter was sent ${JSON.stringify(sent)}, and ${e.aborted} abort(s) were expected`);
+    }
     // the adapter is not running any more
     const left = new Deno.Command("pgrep", { args: ["-f", "--", tag], stdout: "piped", stderr: "piped" }).outputSync();
     assert.equal(left.code, 1, `a process of ${tag} is still running: ${new TextDecoder().decode(left.stdout)}`);
+  },
+  /** The canonical text of a world and its digest (docs/adapter-protocol.md, "The digest of a world"): the vectors the document prints. */
+  canon(c) {
+    assert.equal(canonText(c.world), c.text);
+    assert.equal(digestOf(c.world), c.digest);
   },
   /** `--version` names the tool and the releases it embeds. */
   async version(c) {
