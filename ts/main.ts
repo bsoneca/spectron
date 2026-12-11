@@ -60,7 +60,7 @@ const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions
        spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
        spectron where --program <program.json> --out <program.pos.json> [--complete] <file.cue>...
        spectron --version
-(gaps and the oracle's JVM twin run on the JVM kernel today: see README.md)`;
+(gaps and the oracle's JVM twin run on the JVM kernel today: see docs/reference.md)`;
 
 class UsageError extends Error {}
 
@@ -407,7 +407,7 @@ async function main(args: string[]): Promise<number> {
     }
   }
   if (verb === "gaps") {
-    throw new UsageError(`${verb} is not a verb of this binary: it runs on the JVM kernel today (README.md says which checks run where)`);
+    throw new UsageError(`${verb} is not a verb of this binary: it runs on the JVM kernel today (docs/reference.md says which checks run where)`);
   }
   if (["check", "explain", "affected", "spec-diff", "gen", "equiv", "lower"].includes(verb)) {
     throw new UsageError(`${verb} is not available in this version`);

@@ -6,7 +6,7 @@ import spectron.adapters.SignupAdapter
 import standin.signup.Rules
 
 /** How to build an adapter and which flags (one boolean choice of the code each) can be flipped to make a mutant of it: `base~flag`. */
-class Build(val flags: List<String>, val make: (name: String, flip: String?) -> Adapter)
+class Build(val flags: List<String>, val stall: Boolean = true, val make: (name: String, flip: String?) -> Adapter)
 
 private fun signup(rules: Rules, keyTie: Boolean = false) = Build(listOf("skipTrusted", "reuse", "claimBeforeSend", "verdictByReference", "compensateFailedSend")) { name, flip ->
     SignupAdapter(name, when (flip) {
@@ -22,7 +22,7 @@ private fun signup(rules: Rules, keyTie: Boolean = false) = Build(listOf("skipTr
 
 /** `guardTransient`: the cancel's transient write is conditional; `conditionalWrite` (only where other writers write through the repository): their write is conditional. */
 private fun cancel(guardTransient: Boolean, envWriter: EnvWriter = EnvWriter.ATOMIC, suspend: Boolean = false) =
-    Build(listOf("guardTransient") + if (envWriter == EnvWriter.ATOMIC) emptyList() else listOf("conditionalWrite")) { name, flip ->
+    Build(listOf("guardTransient") + if (envWriter == EnvWriter.ATOMIC) emptyList() else listOf("conditionalWrite"), stall = !suspend) { name, flip ->
         CancelAdapter(
             name, if (flip == "guardTransient") !guardTransient else guardTransient,
             when (flip) {
@@ -39,8 +39,10 @@ private val builds: Map<String, Build> = mapOf(
     "signup-v1-keytie" to signup(Rules.V1, keyTie = true), // the same code on a database that orders equal created_at by request key
     "signup-fixed" to signup(Rules.V2_FIXED),
     "signup-fixed2" to signup(Rules.V2_FIXED2),
-    "signup-fixed3" to signup(Rules.V2_FIXED3),
-        "signup-lookup" to signup(Rules.V2_LOOKUP), // signup-fixed2 with an idempotency key on the send: a lost answer is not sent twice on retry
+    "signup-fixed3" to signup(Rules.V2_FIXED3), // signup-fixed2 with an idempotency key on the send: a lost answer is not sent twice on retry
+    "signup-lookup" to signup(Rules.V2_LOOKUP), // signup-fixed2 that looks a failed send up at the provider: a lost answer is kept, a send still in flight is not found
+    "signup-fixed4" to signup(Rules.V2_FIXED4), // signup-fixed3 that gives the send up after a deadline of its own
+    "signup-keepclaim" to signup(Rules.V2_KEEPCLAIM), // signup-fixed4 that keeps the claim when its own deadline gave the send up
     "cancel-v1" to cancel(guardTransient = false),
     "cancel-fixed" to cancel(guardTransient = true),
     "cancel-fixed-env-rw" to cancel(guardTransient = true, envWriter = EnvWriter.READ_THEN_WRITE), // the other writers read, then write what the row holds
@@ -58,6 +60,9 @@ fun adapterByName(name: String): Adapter {
     if (flag != null && flag !in build.flags) throw ReplayError("adapter $base has no flag $flag (flags: ${build.flags.joinToString(", ")})")
     return build.make(name, flag)
 }
+
+/** Whether the adapter of a name can hold an outside call unanswered (`{stall:k}`): a suspend use case cannot (the adapter cannot see a coroutine's cancellation). */
+fun stallsOf(name: String): Boolean = (builds[name.substringBefore('~')] ?: throw ReplayError("unknown adapter $name")).stall
 
 /** The flags of a base adapter that `base~flag` can flip, in a stable order. */
 fun flagsOf(base: String): List<String> = (builds[base] ?: throw ReplayError("unknown adapter $base")).flags

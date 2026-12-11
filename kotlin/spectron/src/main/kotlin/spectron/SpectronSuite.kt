@@ -67,6 +67,10 @@ class FlowCheck(
                     null -> false
                     "retryable" -> true
                     else -> throw ReplayError("$source: faults.$label.late: $late is not retryable (the call takes effect after the code gave up on it, so once it lands the world is never the one before the command: retryable is the only rule for a late effect)")
+                }, when (val stall = v["stall"]) {
+                    null -> false
+                    else -> if (stall.isBoolean && stall.asBoolean()) true
+                        else throw ReplayError("$source: faults.$label.stall: ${stall.asText()} is not true (a stalled call never reached the outside: it is judged by the label's after, once the code gave it up)")
                 })
             } ?: emptyMap()
             val reactions = n["reactions"]?.map { Reaction(it["effect"].asText(), it["event"].asText()) } ?: emptyList()

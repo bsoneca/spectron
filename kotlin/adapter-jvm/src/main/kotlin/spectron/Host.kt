@@ -31,13 +31,15 @@ class Host(
     private val input: InputStream,
     private val output: OutputStream,
     private val sources: Map<String, String> = emptyMap(),
+    /** Whether the adapter of a name can hold an outside call unanswered (capability `stall`); a suspend use case cannot. */
+    private val stalls: (String) -> Boolean = { true },
     /** The files of the code under test (`-Dspectron.code`): with them the host declares `code` and `sites`, and names where each outside call was made. */
     private val code: Code? = null,
 ) {
     companion object {
         /** What a hello may ask for (any minor of it: `spectron-adapter/1`, `/1.1`, ...). */
         const val PROTOCOL = "spectron-adapter/1"
-        /** What this host replies: 1.1 adds the capability `lose` and the item `{lose:k}`; 1.2 adds `code`, `sites` and the call's `site`. */
+        /** What this host replies: 1.1 adds the capabilities `lose`, `late` and `stall` and the items `{lose:k}`, `{late:k}` and `{stall:k,hangMs:t}`; 1.2 adds `code`, `sites` and the call's `site`. */
         const val REPLY_PROTOCOL = "spectron-adapter/1.1"
         const val REPLY_PROTOCOL_SITES = "spectron-adapter/1.2"
         const val IMPLEMENTATION = "spectron-adapter-jvm 0.5.0"
@@ -64,6 +66,7 @@ class Host(
     private class BadRequest(message: String, val kind: String = "bad-request") : RuntimeException(message)
 
     private var adapter: Adapter? = null
+    private var openName = ""
 
     /** The run that is held at an outside call (`start` replied `parked`), and the id the tool gave it. At most one. */
     private var held: HeldRun? = null
@@ -156,7 +159,7 @@ class Host(
         g.writeObjectFieldStart("adapters")
         for ((name, mutants) in adapters) {
             g.writeObjectFieldStart(name)
-            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (hasSites) g.writeString("sites"); g.writeEndArray()
+            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); if (hasSites) g.writeString("sites"); g.writeEndArray()
             g.writeArrayFieldStart("mutants"); mutants.forEach { g.writeString(it) }; g.writeEndArray()
             if (sources.isNotEmpty()) { g.writeObjectFieldStart("sources"); for ((f, sha) in sources) g.writeStringField(f, sha); g.writeEndObject() }
             g.writeNumberField("maxItems", MAX_ITEMS)
@@ -173,6 +176,7 @@ class Host(
         val known = adapters[name] ?: throw BadRequest("no adapter $name", "not-found")
         if (mutant != null && mutant !in known) throw BadRequest("adapter $name has no mutant $mutant", "not-found")
         adapter = make(name, mutant) ?: throw BadRequest("no adapter $name", "not-found")
+        openName = name
         handles = HashMap(); handleObs = HashMap(); lastObs = null
         g.writeBooleanField("ok", true)
     }
@@ -261,17 +265,28 @@ class Host(
                 val lateAt = points["late"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points late is a whole number of 1 or more")
                 LateAt(lateAt) { l -> if (calls.labels.size < lateAt) record(l) }
             }
-            else -> throw BadRequest("points is \"none\", \"record\", {\"fail\":k}, {\"lose\":k} or {\"late\":k}")
+            points.isObject && points["stall"]?.isIntegralNumber == true -> {
+                if (!stalls(openName)) throw BadRequest("points stall: this adapter does not declare stall", "unsupported")
+                val stallAt = points["stall"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points stall is a whole number of 1 or more")
+                val bound = points["hangMs"]?.takeIf { it.isIntegralNumber }?.asLong()?.takeIf { it >= 1 } ?: throw BadRequest("points stall carries hangMs, a whole number of 1 or more")
+                StallAt(stallAt, bound) { l -> if (calls.labels.size < stallAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
+            }
+            else -> throw BadRequest("points is \"none\", \"record\", {\"fail\":k}, {\"lose\":k}, {\"late\":k} or {\"stall\":k,\"hangMs\":t}")
         }
         val reply = try { a.apply(command, now, variant, pts) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
         // a late call is made now: after the command, before anything is observed
         (pts as? LateAt)?.land()
+        // a stalled call still held is ended now (the command returned without cancelling it), and its thread waited for
+        (pts as? StallAt)?.end()
+        (pts as? StallAt)?.takeIf { it.refused }?.let { throw BadRequest("${it.stalled}: a suspend call cannot be stalled by this adapter (it cannot see a coroutine's cancellation)", "unsupported") }
         g.writeStartObject()
         g.writeFieldName("reply"); reply(g, reply)
         if (!(points == null || (points.isTextual && points.asText() == "none"))) calls(g, calls)
         (pts as? LoseAt)?.lost?.let { injected = it }
         (pts as? LateAt)?.late?.let { injected = it }
+        (pts as? StallAt)?.stalled?.let { injected = it }
         injected?.let { g.writeStringField("injected", it) }
+        (pts as? StallAt)?.takeIf { it.stalled != null }?.let { g.writeStringField("stall", (it.ended ?: StallAt.Ended.HUNG).name.lowercase()); if (it.leaked) g.writeBooleanField("leaked", true) }
         var seen: World? = null
         if (wantChanges) { val w = a.observe(); seen = w; changes(g, base!!, w); g.writeStringField("digest", Canon.digest(w)) }
         else if (!(obsMode != null && obsMode.isBoolean && !obsMode.asBoolean())) { val w = a.observe(); seen = w; g.writeFieldName("observe"); observe(g, w) }
@@ -536,7 +551,7 @@ fun main() {
     System.setOut(System.err)
     Host.exitWithParent()
     val names = adapterNames().associateWith { flagsOf(it) }
-    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ownCode())
+    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf, ownCode())
     exitProcess(host.serve())
 }
 

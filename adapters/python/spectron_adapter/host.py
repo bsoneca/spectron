@@ -14,7 +14,7 @@ from . import ports
 from .api import ProtocolError
 from .canon import digest
 from .channel import Channel
-from .ports import CannotHold, GaveUp, PortFailure, Refused, Run
+from .ports import CannotHold, CannotStall, GaveUp, PortFailure, Refused, Run
 
 MAX = 2 ** 53 - 1
 VERSION = re.compile(r"^spectron-adapter/1(\.[0-9]+)?$")
@@ -264,6 +264,8 @@ class Session:
             return {"kind": "applied"} if r is None else r
         except CannotHold as e:
             raise ProtocolError("internal", "asked to hold a command before %s, a call that cannot be held" % e)
+        except CannotStall as e:
+            raise ProtocolError("unsupported", "%s: a synchronous call cannot be stalled by this adapter (it does not yield, so the code cannot give it up)" % e)
         except Exception as e:
             return reply_of_exception(e)
         finally:
@@ -310,8 +312,10 @@ class Session:
         points = item.get("points", "none")
         if not (points in ("none", "record") or (isinstance(points, dict) and len(points) == 1
                                                   and next(iter(points)) in ("fail", "lose", "late")
-                                                  and is_int(next(iter(points.values()))) and next(iter(points.values())) >= 1)):
-            raise fail("points is none, record, {fail: k}, {lose: k} or {late: k} with k from 1")
+                                                  and is_int(next(iter(points.values()))) and next(iter(points.values())) >= 1)
+                or (isinstance(points, dict) and set(points) == {"stall", "hangMs"}
+                    and is_int(points["stall"]) and points["stall"] >= 1 and is_int(points["hangMs"]) and points["hangMs"] >= 1)):
+            raise fail("points is none, record, {fail: k}, {lose: k}, {late: k} or {stall: k, hangMs: t}, k and t from 1")
         observe = item.get("observe")
         if observe not in (None, True, False, "changes"):
             raise fail("observe is false, \"changes\" or absent")
@@ -323,6 +327,8 @@ class Session:
             raise ProtocolError("unsupported", "%s: this adapter does not declare lose" % label)
         if isinstance(points, dict) and "late" in points and "late" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare late" % label)
+        if isinstance(points, dict) and "stall" in points and "stall" not in self.spec.capabilities:
+            raise ProtocolError("unsupported", "%s: this adapter does not declare stall" % label)
         if observe == "changes" and "changes" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare changes" % label)
         return frm, item["cmd"], item.get("variant", ""), now, points, False if observe is False else observe
@@ -345,7 +351,10 @@ class Session:
             run = Run(self._world, record=True, observe_calls=bool(item.get("observeCalls")),
                       fail=points.get("fail") if isinstance(points, dict) else None,
                       lose=points.get("lose") if isinstance(points, dict) else None,
-                      late=points.get("late") if isinstance(points, dict) else None, sites=self._sites_map(item))
+                      late=points.get("late") if isinstance(points, dict) else None,
+                      stall=points.get("stall") if isinstance(points, dict) else None,
+                      hang=points["hangMs"] / 1000.0 if isinstance(points, dict) and "stall" in points else 0.0,
+                      sites=self._sites_map(item))
         files = self._lines_map(item)
         holder = codelines.Holder() if files else None
         if holder is not None:
@@ -355,6 +364,7 @@ class Session:
             reply = await self._execute(run, cmd, variant)
             if run is not None:
                 await run.land()  # a late call is made now: after the command, before anything is observed
+                await run.end_stall()  # a stalled call still held is ended now
         finally:
             if holder is not None:
                 codelines.release(token)
@@ -366,6 +376,10 @@ class Session:
             res["calls"] = run.calls
             if run.injected is not None:
                 res["injected"] = run.injected
+            if run.stalled is not None:
+                res["stall"] = run.ended
+                if run.leaked:
+                    res["leaked"] = True
         self._observe_into(res, observe, bool(item.get("keep")), bool(item.get("fingerprint")))
         return res
 

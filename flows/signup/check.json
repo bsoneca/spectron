@@ -12,7 +12,8 @@
         "VerificationPort.dispatchCode": {
             "after": "retryable",
             "lost": "retryable",
-            "late": "retryable"
+            "late": "retryable",
+            "stall": true
         }
     },
     "reactions": [
@@ -164,15 +165,56 @@
             "check": "fault",
             "adapter": "signup-fixed3",
             "program": "flows/signup/v2.json",
-            "args": [],
+            "args": [
+                "--hang-ms",
+                "500"
+            ],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) never answered (injected: the call stalled)",
+                "STALL: the code did not give up on the call within 500 ms (--hang-ms)"
+            ],
+            "matches": [],
+            "note": "signup-fixed3 passes a failed send, a lost answer and a late send, and waits for a send that never answers for as long as the provider does not: it sets no deadline on it."
+        },
+        "fault-signup-keepclaim": {
+            "check": "fault",
+            "adapter": "signup-keepclaim",
+            "program": "flows/signup/v2.json",
+            "args": [
+                "--hang-ms",
+                "500"
+            ],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "never answered (injected: the call stalled), and the code gave up on it by its own deadline: it cancelled the call",
+                "must hold after (check.cue faults): stall, then retryable",
+                "retry reply: refused (the request already has a check)",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 0"
+            ],
+            "matches": [],
+            "note": "signup-keepclaim gives the send up after a deadline of its own, and keeps the claim (the provider may still send): the send was cancelled, so no code is sent, and the retry finds the claim and sends nothing."
+        },
+        "fault-signup-fixed4": {
+            "check": "fault",
+            "adapter": "signup-fixed4",
+            "program": "flows/signup/v2.json",
+            "args": [
+                "--hang-ms",
+                "500"
+            ],
             "all": false,
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "COUNTS3"
+                "product states visited: 187; commands replayed: 1579; faults injected: 332; lost responses injected: 332; late effects injected: 332; stalls injected: 332; retries: 1328"
             ],
             "matches": [],
-            "note": "signup-fixed3 sends with the request as an idempotency key: the provider does not send twice for one key, so the retry after a lost answer, or after a send that lands late, leaves the code sent once."
+            "note": "signup-fixed4 sends with the request as an idempotency key and gives the send up after a deadline of its own (20 ms), taking the claim back: the retry claims again and sends once."
         },
         "spec-signup-v1": {
             "check": "spec",

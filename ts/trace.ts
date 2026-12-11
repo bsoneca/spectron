@@ -1,4 +1,4 @@
-// Recorded history as data: the JSON lines a trace or a snapshot is written in (README.md, "The input formats"), read as a stream, line by line.
+// Recorded history as data: the JSON lines a trace or a snapshot is written in (flows/README.md, the trace format), read as a stream, line by line.
 //
 // A line is one JSON object. The first non-blank line is the header (an object with no `machine`: `spec`, `covers`); every other one is a row of one instance
 // (`machine`, `key`, `from`, `to`, `at`, and `event`, `payload`, `fields`, `tx` when the exporter has them). A row's values are integers within ±(2^53 - 1), booleans or null.

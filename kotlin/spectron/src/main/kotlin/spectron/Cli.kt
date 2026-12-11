@@ -12,12 +12,12 @@ import kotlin.system.exitProcess
 // <check.json> is `cue export` of a flow's check.cue (its `replay` bounds and `observe.exclude`); the flags override it.
 // fault mode reads `faults` and inter mode `reactions` from <check.json>.
 // gaps --check <check.json> [--out <file>]: see below. An adapter name may be `base~flag` (the base with one flag flipped; `flagsOf`).
-// Adapters: signup-v1, signup-v1-keytie, signup-fixed, signup-fixed2, signup-fixed3, signup-lookup, cancel-v1, cancel-fixed, cancel-fixed-env-rw, cancel-fixed-env-cas, cancel-fixed-suspend.
+// Adapters: signup-v1, signup-v1-keytie, signup-fixed, signup-fixed2, signup-fixed3, signup-lookup, signup-fixed4, signup-keepclaim, cancel-v1, cancel-fixed, cancel-fixed-env-rw, cancel-fixed-env-cas, cancel-fixed-suspend.
 // Exit: 0 conforms, 1 differs, 2 error.
 // With --out the report goes to the file too (no wall time in it, so the same run gives the same file).
 
 private fun usage(): Nothing {
-    System.err.println("usage: replay --adapter signup-v1|signup-v1-keytie|signup-fixed|signup-fixed2|signup-fixed3|signup-lookup|cancel-v1|cancel-fixed|cancel-fixed-env-rw|cancel-fixed-env-cas|cancel-fixed-suspend --spec <program.json> --mode seq|inter|fault [--check <check.json>] [--out <file>] [--depth n] [--prefix n] [--suffix n] | gaps --check <check.json> [--out <file>]")
+    System.err.println("usage: replay --adapter signup-v1|signup-v1-keytie|signup-fixed|signup-fixed2|signup-fixed3|signup-lookup|signup-fixed4|signup-keepclaim|cancel-v1|cancel-fixed|cancel-fixed-env-rw|cancel-fixed-env-cas|cancel-fixed-suspend --spec <program.json> --mode seq|inter|fault [--check <check.json>] [--out <file>] [--depth n] [--prefix n] [--suffix n] | gaps --check <check.json> [--out <file>]")
     exitProcess(2)
 }
 

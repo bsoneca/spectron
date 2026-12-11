@@ -13,9 +13,9 @@ shortest sequence: 2 commands
        @spec signup/1 signup.opened.check_contact#0 taken -> checking  flows/signup/shared.cue:18
        @spec contact_check/1 spawned in new
        @spec contact_check/1 contact_check.new.start#0 taken -> code_sent  flows/signup/v2.cue:16
-       @code call SignupRepository.findById  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:67 execute
-       @code call ContactCheckRepository.findBySignupId  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:69 execute
-       @code call ContactCheckRepository.save  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:129 skip
+       @code call SignupRepository.findById  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:86 execute
+       @code call ContactCheckRepository.findBySignupId  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:88 execute
+       @code call ContactCheckRepository.save  kotlin/standin-signup/src/main/kotlin/standin/signup/UseCases.kt:150 skip
        @code lines not reported (the adapter does not declare lines)
 
     expected (specification)                                                      | observed (code)

@@ -20,7 +20,7 @@ Write the flow as a `#Flow` (`schema/flow.cue`) in `flows/<flow>/<name>.cue` (`<
 - **Guards** are data, not code: `{field: f}`, `{event: f}`, `{exists: read}`, `not`, `all`, `anyOf`, and `{cmp: [op, a, b]}` with op one of
   `< <= == != >= >` over `"$event.<f>"`, `"<own field>"`, `"<read>.<f>"`, `"$now"` or an int. `cmp` compares ints (an instant is an hour);
   an absent (`int?` not set) operand makes it false for every operator. No arithmetic.
-- **Guards as rules.** A machine may instead name a rules file (`rules: "flows/<flow>/rules.js"`, a path from the repository root) and leave a guard without a `spec`: it is the function of that file named like the guard (`rule: "<name>"` names another), written the way a pronto app writes a rule, and what it reads is the chart's own contract for the guard (`chart.setup.guards.<name>.reads`). The README ("Guards written as pronto rules") says how, what decides their truth and what it costs; the schema refuses a guard that has neither a `spec` nor a rules file, and a read that is not a payload field.
+- **Guards as rules.** A machine may instead name a rules file (`rules: "flows/<flow>/rules.js"`, a path from the repository root) and leave a guard without a `spec`: it is the function of that file named like the guard (`rule: "<name>"` names another), written the way a pronto app writes a rule, and what it reads is the chart's own contract for the guard (`chart.setup.guards.<name>.reads`). docs/reference.md ("Guards written as pronto rules") says how, what decides their truth and what it costs; the schema refuses a guard that has neither a `spec` nor a rules file, and a read that is not a payload field.
 - **Bounds** (`bounds`): instances per machine, the clock values, and `values: {<field>: [ints]}` for each int input or payload field the replay
   enumerates. Put the boundary of a comparison in the values (cancel: `shipped_at: [1]`, `canceled_at: [0, 1, 2]`: before, at and after it),
   or a wrong `>=` for `>` cannot be told apart. An `int?` input or payload field is enumerated absent first, then with each value.
@@ -49,7 +49,7 @@ check: #Check & {
 	spec: "<flow>.json"
 	// observe: every context field of every machine is compared. Leave one out only if no read, guard, action, cmp or property names it.
 	replay: {depth: 99, interleave: {prefix: 3, suffix: 2}}
-	// optional: faults: "<Iface>.<method>": {after: "unchanged" | "retryable", lost?: "retryable", late?: "retryable"}   (outside calls that may fail before they reach the outside, or, with lost, after they took effect, their answer lost, or, with late, time out before they take effect and take it after the command)
+	// optional: faults: "<Iface>.<method>": {after: "unchanged" | "retryable", lost?: "retryable", late?: "retryable", stall?: true}   (outside calls that may fail before they reach the outside, or, with lost, after they took effect, their answer lost, or, with late, time out before they take effect and take it after the command, or, with stall, never answer until the code gives them up)
 	// optional: reactions: [{effect: "send_code", event: "verify"}]            (an event the outside world sends only in answer to an effect)
 	// optional: aborts: ["to_shipped"]                                      (env events whose writer may give up on a lost race; any other abort of an env event is a difference)
 	expect: {
@@ -103,7 +103,10 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
   `applied` leaves the specification's world, any other reply and the same command run again gives the specification's reply and world after one application
   (the outbox, a multiset, holds the effect once, so a second send is a difference). With `late: "retryable"` the call may instead time out before it takes effect, and take its effect once the command returned (the code gave up on it, and it lands anyway:
   a code that reconciles after a timeout by asking the provider finds nothing, takes its claim back, and sends again on the retry); the rule is `retryable` alone again, judged on the world once it landed.
-  A lost answer needs the adapter capability `lose` (a late effect, `late`), and must leave a trace
+  With `stall: true` the call may also never answer: it is held until the code gives it up by a deadline of its own (a `Future.get` with a timeout that cancels the call, or one that leaves it waiting: it is ended when the
+  command returns) and then judged by the label's own `after`, as a failure before the call is; a code that sets no deadline within `--hang-ms` is a `STALL` (exit 1). The adapter's `Points.point(label, suspending)` is the hook
+  (`StallAt(k, boundMs)`); a suspend port cannot be stalled. A stall costs wall time (the code's deadline, or `--hang-ms`), and runs after the other faults conform.
+  A lost answer needs the adapter capability `lose` (a late effect, `late`; a stalled call, `stall`), and must leave a trace
   (a world other than the failure before the call leaves) or the row is an error: a call with no effect the adapter observes proves nothing. `reactions` says an outside event arrives only in answer to an
   effect (so the interleaved run delivers it only after the code made the effect, and only the order A;B is serial).
 - A row that declares `faults` must inject at least one (a declared `lost` or `late` must leave a trace), and a conforming interleaved row that declares `reactions` must run at least one reaction pair, or it is an error (exit 2), not a pass. A suspend port that does not resume within `Blocking.run`'s timeout (10 s) is a `SchedulerHang`, and its continuation resumes once.
@@ -212,7 +215,7 @@ the fields; `out/<row>.txt` says how many lines agreed, and lists the pairs not 
 Say what it proves and no more: pronto decides refusal mechanics, final states, the order of `always` alternatives and the tier; guard truth, `set` values, the absent-value
 rule, `ignore` and the encoding of the alternatives are spectron's generated code. The row catches the kernel's evaluator departing from that reading, not an error in the
 reading or in the lowering. Pin the report's counts in `contains`; the first run tells them. A disagreement is a finding about the kernel or about the generated translation: pin it as the row's
-text with a note, and do not change either side to hide it. `run.sh` runs the row on the JVM kernel's table and on the binary's own (the two tables and the two reports must be the same), three times, and builds the binary with Deno 2.9.7 (see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
+text with a note, and do not change either side to hide it. `run.sh` runs the row on the JVM kernel's table and on the binary's own (the two tables and the two reports must be the same), three times, and builds the binary with Deno 2.9.7 (see docs/reference.md). `SpectronSuite` skips an oracle row, and names it in `skipped`.
 `flows/guards/` is a flow for this row alone (every guard form and operator); copy it to try a guard form the other flows do not use.
 
 ### 5c. Guards written as rules

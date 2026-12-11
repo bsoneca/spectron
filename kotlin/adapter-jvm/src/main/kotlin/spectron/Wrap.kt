@@ -33,8 +33,8 @@ object Wrap {
             val actual = args ?: emptyArray()
             if (method.declaringClass == Any::class.java) return@InvocationHandler try { method.invoke(real, *actual) } catch (e: InvocationTargetException) { throw e.targetException }
             val label = "${iface.simpleName}.${method.name.substringBefore('-')}"
-            points.point(label)
             val suspending = method.parameterTypes.lastOrNull() == Continuation::class.java
+            points.point(label, suspending)
             if (points.defer(label) { later(label, method, real, actual, suspending, done) }) throw lost?.invoke(label) ?: LostResponse(label, late = true)
             val sent = if (suspending) actual.copyOf().also { it[it.size - 1] = resuming(label, it.last() as Continuation<Any?>, points, done, lost) } else actual
             val result = try {
@@ -57,7 +57,7 @@ object Wrap {
     private fun later(label: String, method: java.lang.reflect.Method, real: Any, actual: Array<out Any?>, suspending: Boolean, done: Done?) {
         val result = try {
             if (suspending) Blocking.run {
-                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c -> method.invoke(real, *arrayOf<Any?>(*actual).also { it[it.size - 1] = c }) }
+                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c -> method.invoke(real, *(actual.copyOf() as Array<Any?>).also { it[it.size - 1] = c }) }
             } else method.invoke(real, *actual)
         } catch (e: InvocationTargetException) {
             done?.done(label, null, e.targetException)

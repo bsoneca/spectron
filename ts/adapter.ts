@@ -19,8 +19,8 @@ const ENDED_GRACE_MS = 300;
 export class AdapterError extends Error {}
 
 /** What an adapter can do, as it declares it in `hello`. */
-export type Capability = "snapshot" | "points" | "pause" | "fault" | "lose" | "late" | "fingerprint" | "batch" | "variants" | "decide" | "sites" | "lines";
-export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "lose", "late", "fingerprint", "batch", "variants", "decide", "sites", "lines"];
+export type Capability = "snapshot" | "points" | "pause" | "fault" | "lose" | "late" | "stall" | "fingerprint" | "batch" | "variants" | "decide" | "sites" | "lines";
+export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "lose", "late", "stall", "fingerprint", "batch", "variants", "decide", "sites", "lines"];
 
 /** A place in the code under test, as the adapter names it: a file it declared in `code`, a line of it, and the adapter's text for the function. */
 export type Site = { file: string; line: number; function: string };
@@ -60,6 +60,10 @@ export type StepResult = {
   /** Which calls a run can be held before (all, unless the adapter says a call cannot be paused at), in the order of `calls`. */
   callPausable?: boolean[];
   injected?: string; observe?: Observed; fingerprint?: string; snap?: number;
+  /** For an item with `{stall:k}`: how the stalled call ended. */
+  stall?: "cancelled" | "abandoned" | "hung";
+  /** A thread or task of the command could not be ended within the bound after its stalled call was ended. */
+  leaked?: boolean;
 };
 
 /** One command to run: from a snapshot handle (or `current`), with how its outside calls are treated, and what to bring back. */
@@ -70,7 +74,7 @@ export type StepItem = {
   cmd: string;
   variant: string;
   now: number;
-  points: "none" | "record" | { fail: number } | { lose: number } | { late: number };
+  points: "none" | "record" | { fail: number } | { lose: number } | { late: number } | { stall: number };
   observe: boolean;
   fingerprint: boolean;
   keep: boolean;
@@ -656,7 +660,7 @@ export class AdapterClient {
     });
     const parts = items.map((i, n) =>
       `{"from":${i.from === "current" ? '"current"' : i.from},"cmd":${i.cmd},"variant":${JSON.stringify(i.variant)},"now":${i.now},"points":${
-        i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : "fail" in i.points ? `{"fail":${i.points.fail}}` : "lose" in i.points ? `{"lose":${i.points.lose}}` : `{"late":${i.points.late}}`
+        i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : "fail" in i.points ? `{"fail":${i.points.fail}}` : "lose" in i.points ? `{"lose":${i.points.lose}}` : "late" in i.points ? `{"late":${i.points.late}}` : `{"stall":${i.points.stall},"hangMs":${this.hangMs}}`
       }${i.observe ? (asked[n] ? ',"observe":"changes"' : "") : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}${i.observeCalls ? ',"observeCalls":true' : ""}${i.sites ? ',"sites":true' : ""}${i.lines ? ',"lines":true' : ""}}`
     );
     const r = await this.callRaw("steps", `"items":[${parts.join(",")}]` + (release.length ? `,"release":[${release.join(",")}]` : ""), step, items.length);
@@ -736,6 +740,11 @@ export class AdapterClient {
       if (x.injected !== undefined) { if (typeof x.injected !== "string") return await fail("injected is a label"); result.injected = x.injected; }
     }
     if (want.lines && x.lines !== undefined) result.lines = await this.codeLines(x.lines, at);
+    if (typeof want.points === "object" && "stall" in want.points) {
+      if (x.stall !== "cancelled" && x.stall !== "abandoned" && x.stall !== "hung") return await fail("an item with points {stall:k} answers stall: cancelled, abandoned or hung");
+      result.stall = x.stall;
+      if (x.leaked !== undefined) { if (typeof x.leaked !== "boolean") return await fail("leaked is a boolean"); if (x.leaked) result.leaked = true; }
+    }
     if (want.observe && want.changesOf !== undefined) {
       if (x.observe !== undefined) return await fail("an item that asked for changes gets changes and a digest, not observe");
       const c = x.changes;
