@@ -81,7 +81,7 @@ class FlowCheck(
 object SpectronSuite {
     /**
      * Runs the flow's rows once each. `adapterFactory` makes a fresh adapter for a name, or null when this service does not know it:
-     * such a row is skipped (named in `skipped`), and so is every `gaps` row, every `oracle` row (it needs Deno and pronto's runtime: run.sh runs it) and every row `only` turns down. `root` is where the rows' paths start
+     * such a row is skipped (named in `skipped`), and so is every `gaps` row, every `oracle` row (it needs pronto's runtime: run.sh runs it) and every row `only` turns down. `root` is where the rows' paths start
      * (the repository root).
      */
     fun run(flowDir: Path, adapterFactory: (String) -> Adapter?, only: (Row) -> Boolean = { true }, root: Path = Path.of("")): SuiteResult {

@@ -1,0 +1,172 @@
+[
+ {
+  "name": "a map is written as the reference reports write it",
+  "kind": "fmt",
+  "fn": "showMap",
+  "input": {
+   "contact": 7,
+   "trusted": false
+  },
+  "expect": "{contact=7, trusted=false}"
+ },
+ {
+  "name": "an empty map",
+  "kind": "fmt",
+  "fn": "showMap",
+  "input": {},
+  "expect": "{}"
+ },
+ {
+  "name": "a list of values",
+  "kind": "fmt",
+  "fn": "showList",
+  "input": [
+   7,
+   8
+  ],
+  "expect": "[7, 8]"
+ },
+ {
+  "name": "an empty list",
+  "kind": "fmt",
+  "fn": "showList",
+  "input": [],
+  "expect": "[]"
+ },
+ {
+  "name": "a create command, with a start state",
+  "kind": "fmt",
+  "fn": "describe",
+  "input": {
+   "create": {
+    "machine": "order",
+    "key": 1,
+    "input": {
+     "shipped_at": 1
+    },
+    "state": "shipped"
+   }
+  },
+  "expect": "create order/1 {shipped_at=1} in shipped"
+ },
+ {
+  "name": "a send command with no payload",
+  "kind": "fmt",
+  "fn": "describe",
+  "input": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {}
+   }
+  },
+  "expect": "send order/1 cancel"
+ },
+ {
+  "name": "a send command with a payload",
+  "kind": "fmt",
+  "fn": "describe",
+  "input": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false
+    }
+   }
+  },
+  "expect": "send order/1 cancel {permanent=false}"
+ },
+ {
+  "name": "an env command",
+  "kind": "fmt",
+  "fn": "describe",
+  "input": {
+   "env": {
+    "machine": "order",
+    "key": 2,
+    "event": "to_shipped"
+   }
+  },
+  "expect": "env order/2 to_shipped"
+ },
+ {
+  "name": "an advance command",
+  "kind": "fmt",
+  "fn": "describe",
+  "input": {
+   "advance": 20
+  },
+  "expect": "advance the clock to 20"
+ },
+ {
+  "name": "a world's line leaves out the key and the absent fields",
+  "kind": "fmt",
+  "fn": "worldLine",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   }
+  ],
+  "expect": "t=0  order/1 shipped {shipped_at=1}"
+ },
+ {
+  "name": "pretty JSON: an array on one line, objects indented, empties as { } and [ ]",
+  "kind": "fmt",
+  "fn": "jsonPretty",
+  "input": {
+   "a": [],
+   "b": {},
+   "c": [
+    1,
+    2
+   ],
+   "d": [
+    {
+     "x": 1
+    },
+    {
+     "y": null
+    }
+   ],
+   "e": "q\"\n"
+  },
+  "expect": "{\n  \"a\" : [ ],\n  \"b\" : { },\n  \"c\" : [ 1, 2 ],\n  \"d\" : [ {\n    \"x\" : 1\n  }, {\n    \"y\" : null\n  } ],\n  \"e\" : \"q\\\"\\n\"\n}"
+ },
+ {
+  "name": "compact JSON has no spaces",
+  "kind": "fmt",
+  "fn": "jsonCompact",
+  "input": {
+   "a": [
+    1,
+    {
+     "b": null
+    }
+   ],
+   "c": "x"
+  },
+  "expect": "{\"a\":[1,{\"b\":null}],\"c\":\"x\"}"
+ },
+ {
+  "name": "--version names the tool and what it embeds",
+  "kind": "version",
+  "has": [
+   "spectron 0.4.0",
+   "pronto v1.37.1",
+   "omnishell v0.53.0",
+   "deno 2.9.7",
+   "adapter protocol 1"
+  ]
+ }
+]

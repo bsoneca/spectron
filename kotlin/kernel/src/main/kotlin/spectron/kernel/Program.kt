@@ -111,10 +111,10 @@ class Program(
     rulesOf: Rules? = null,
 ) {
     /** Who answers the rule guards: the sidecar when some machine has a rules file (started on the first question), else nobody. A mutant of the program shares its answers. */
-    val answers: Rules = rulesOf ?: if (machines.values.any { it.rules != null }) DenoRules({ this }) else NoRules
+    val answers: Rules = rulesOf ?: if (machines.values.any { it.rules != null }) SidecarRules({ this }) else NoRules
 
     /** Ends the rules sidecar, if one was started (a program with no rule guard has none). */
-    fun close() { (answers as? DenoRules)?.stop() }
+    fun close() { (answers as? SidecarRules)?.stop() }
 
     fun machine(name: String) = machines[name] ?: error("no machine $name")
     val now0: Long get() = bounds.clock.firstOrNull() ?: 0L
@@ -134,9 +134,19 @@ class Program(
 
         fun parse(json: String, source: String = ""): Program {
             val root = try { mapper.readTree(json) } catch (e: Exception) { throw ProgramError("$source: not JSON: ${e.message}") }
+            checkRange(root, "", source)
             try { return build(root, source) } catch (e: ProgramError) { throw e } catch (e: Exception) {
                 throw ProgramError("$source: not a program: ${e.javaClass.simpleName} ${e.message}")
             }
+        }
+
+        /** Every integer of a program is within ±(2^53 - 1), the range both kernels and the schema share: a number outside it is refused, by its path and as written. */
+        private val LIMIT = java.math.BigInteger.valueOf(9007199254740991L)
+        private fun checkRange(n: JsonNode, path: String, source: String) {
+            if (n.isIntegralNumber) {
+                if (n.bigIntegerValue().abs() > LIMIT) throw ProgramError("$source: $path is ${n.bigIntegerValue()}, outside the integer range of a program (-9007199254740991 to 9007199254740991)")
+            } else if (n.isObject) n.fields().forEach { (k, v) -> checkRange(v, if (path.isEmpty()) k else "$path.$k", source) }
+            else if (n.isArray) n.forEachIndexed { i, v -> checkRange(v, if (path.isEmpty()) "$i" else "$path.$i", source) }
         }
 
         private fun JsonNode.fieldList() = fields().asSequence().map { it.key to it.value }.toList()

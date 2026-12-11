@@ -25,10 +25,14 @@ package spectron
 // A guard or an action is named in camelCase.
 #Ident: =~"^[a-z][A-Za-z0-9]*$"
 
+// An integer of a program: within ±(2^53 - 1), the range both kernels hold exactly (a clock value, a domain value, a literal, a count, a window).
+// A number outside it is refused here, and by each kernel when it loads a program, naming the field.
+#Integer: int & >=-9007199254740991 & <=9007199254740991
+
 // A value: "$now" (the commit's time, hours), "$event.<f>" (the event's payload),
 // "<f>" (the instance's own field), "<read>.<f>" (the first row a read returned),
 // or a literal.
-#Expr: string | int | bool
+#Expr: string | #Integer | bool
 
 // added: cmp: compares two values as ints; an absent (`int?` not set) operand makes it false for every operator.
 #CmpOp: "<" | "<=" | "==" | "!=" | ">=" | ">"
@@ -60,7 +64,7 @@ package spectron
 	orderBy?: #Name
 	states: [...#Name]           // only rows in these states
 	match: [#Name]: #Name        // their field: my field
-	within?: {field: #Name, hours: int & >0} // their field + hours > now
+	within?: {field: #Name, hours: #Integer & >0} // their field + hours > now
 	newest: bool | *true         // newest by key first
 })
 
@@ -140,12 +144,12 @@ package spectron
 	// fresh: for every such instance, the newest matching evidence item it carries, if
 	// any, is less than `withinHours` older than the commit that put it in the state.
 	every: {machine: #Name, state: #Name, where?: #Spec}
-	fresh: {machine: #Name, event: #Name, guard: #Ident, same: #Name, withinHours: int & >0}
+	fresh: {machine: #Name, event: #Name, guard: #Ident, same: #Name, withinHours: #Integer & >0}
 } | {
 	// No instance of `machine` ever emits `effect` more than `max` times.
 	effect:  #Name
 	machine: #Name
-	max:     int
+	max:     #Integer
 } | {
 	// added: stays: once an instance of `machine` is in one of these states, no command (env
 	// included) moves it out. A `final` state cannot move by construction; `stays` is the same fact
@@ -164,13 +168,13 @@ package spectron
 	coverage?: [#Name]: "partial" | "complete"
 	// How far the whole-app evaluation goes: instances per machine and clock values.
 	bounds: {
-		instances: int & >0
-		contacts: [...int]
-		clock: [...int]
+		instances: #Integer & >0
+		contacts: [...#Integer]
+		clock: [...#Integer]
 		// added: values: domains for int inputs and payload fields by name (`contacts` is the
 		// domain of the `contact` field and the default for an int without an entry).
-		values?: [#Name]: [...int]
+		values?: [#Name]: [...#Integer]
 		// added: depth: the most commands in a sequence; absent, exploration runs to a fixpoint.
-		depth?: int & >0
+		depth?: #Integer & >0
 	}
 }

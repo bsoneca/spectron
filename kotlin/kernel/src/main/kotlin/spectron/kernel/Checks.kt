@@ -15,10 +15,11 @@ fun shownPath(p: Path): String {
 }
 
 object Checks {
-    /** Check 1; exit 0 whenever it ran (verdicts are in the report). */
+    /** Check 1; exit 0 when every chart check passes and every property holds, 1 when one fails; an error is Main's exit 2. */
     fun spec(program: Program): CheckRun {
         val result = Explorer(program).run()
-        return CheckRun(0, SpecReport.text(result), SpecReport.json(result))
+        val holds = result.chart.all { it.ok } && result.properties.values.all { it.ok }
+        return CheckRun(if (holds) 0 else 1, SpecReport.text(result), SpecReport.json(result))
     }
 
     fun spec(path: Path): CheckRun = spec(Program.load(path))

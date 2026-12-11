@@ -1,14 +1,13 @@
 // The oracle: pronto's own released runtime, asked every question the kernel's table answers, and the two answers compared.
 //
-//   deno run --frozen --config deno/deno.json --allow-read=<table>,<program> --allow-write=<report> deno/oracle.ts \
-//     --program <program.json> --table <table.jsonl> --out <report.txt>
+//   spectron oracle <program.json> [--table <table.jsonl>] [--out <report.txt>]
 //
-// The table is what `kernel table` wrote (kotlin/kernel, Table.kt): one line per single-instance commit, with the kernel's answer. The questions are
-// not taken from it: they are derived here from the program (questions.ts), and the table must hold exactly those, with the same pairs not comparable
-// (exit 2 otherwise, naming the first one missing or extra). Here each
-// machine of the program is turned into a pronto machine (reducer.ts), compiled with pronto's released `compileMechaReducer`, and each line is run
-// with omnishell's released `mechaExecutor` (the compiled script evaluated in SES, as PLV8 steps it). A disagreement is a finding about one of the
-// two implementations of the chart semantics. Exit 0: every line agrees; 1: some differ; 2: an error (nothing was compared).
+// The table is what `spectron table` writes: one line per single-instance commit, with the kernel's answer; without `--table` the kernel computes it in this
+// process (table.ts). The questions are not taken from it: they are derived here from the program (questions.ts), and the table must hold exactly those,
+// with the same pairs not comparable (exit 2 otherwise, naming the first one missing or extra). Here each machine of the program is turned into a pronto
+// machine (reducer.ts), compiled with pronto's released `compileMechaReducer`, and each line is run with omnishell's released `mechaExecutor` (the compiled
+// script evaluated in SES, as PLV8 steps it). A disagreement is a finding about one of the two implementations of the chart semantics. Exit 0: every line
+// agrees; 1: some differ; 2: an error (nothing was compared).
 //
 // The imports are pinned by tag in deno.json and by hash in deno.lock; nothing of pronto's or omnishell's is copied here.
 import { compileMechaReducer } from "pronto/mecha-reducer.ts";
@@ -20,12 +19,6 @@ import { keyOf, notComparable, questions } from "./questions.ts";
 // deno-lint-ignore no-explicit-any
 type Json = any;
 
-const arg = (name: string): string => {
-  const i = Deno.args.indexOf(name);
-  if (i < 0 || !Deno.args[i + 1]) throw new Error(`usage: oracle.ts --program <program.json> --table <table.jsonl> --out <report.txt> (missing ${name})`);
-  return Deno.args[i + 1];
-};
-
 // a value as the kernel prints it, and as the reducer holds it
 const toState = (v: Json) => (v === null ? SENTINEL : v);
 const fromState = (v: Json) => (v === SENTINEL ? null : v);
@@ -33,9 +26,10 @@ const canon = (o: Record<string, Json>) => JSON.stringify(Object.fromEntries(Obj
 const show = (o: Record<string, Json>) => "{" + Object.entries(o).map(([k, v]) => `${k}=${v === null ? "-" : v}`).join(", ") + "}";
 const version = (spec: string) => /\/(v[0-9][^/]*)\/[^/]*$/.exec(import.meta.resolve(spec))?.[1] ?? "?";
 
-async function main(): Promise<number> {
-  const program = JSON.parse(await Deno.readTextFile(arg("--program")));
-  const rows = (await Deno.readTextFile(arg("--table"))).split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+/** The oracle's report and exit status for the program at `programPath`, against the table in `tableText` (JSON lines). `loaded` is called once everything it reads has been read. */
+export async function oracle(programPath: string, tableText: string, loaded: () => void = () => {}): Promise<{ exit: number; report: string }> {
+  const program = JSON.parse(await Deno.readTextFile(programPath));
+  const rows = tableText.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
   const header = rows[0];
   if (header?.kind !== "table") throw new Error("the table has no header line");
   if (header.program !== program.name || header.rules !== program.rules) throw new Error(`the table is of ${header.program} (rules ${header.rules}), and the program is ${program.name} (rules ${program.rules})`);
@@ -43,6 +37,9 @@ async function main(): Promise<number> {
   const skips = rows.filter((r) => r.kind === "skip");
   for (const r of [...lines, ...skips]) if (!(r.machine in program.machines)) throw new Error(`the table names the machine ${r.machine}, which the program does not have`);
   if (rows.some((r) => !["table", "line", "skip"].includes(r.kind))) throw new Error("the table holds a line of an unknown kind");
+  const authoredFiles = new Map<string, string>();
+  for (const machine of Object.values<Json>(program.machines)) if (machine.rules !== undefined) authoredFiles.set(machine.rules, await Deno.readTextFile(machine.rules));
+  loaded();
   const out: string[] = [];
   const pronto = version("pronto/mecha-reducer.ts"), omnishell = version("omnishell/instrument.ts");
   out.push(`Oracle: pronto's runtime stepped against the kernel's table`);
@@ -71,7 +68,7 @@ async function main(): Promise<number> {
     if (missing.length) throw new Error(`${name}: ${missing.length} questions are missing from the table, the first ${missing[0]}`);
     if (extra.length) throw new Error(`${name}: ${extra.length} lines are no question of the program, the first ${extra[0]}`);
     if (twice.length) throw new Error(`${name}: a question is answered twice, the first ${twice[0]}`);
-    const authored = machine.rules === undefined ? undefined : await Deno.readTextFile(machine.rules);
+    const authored = machine.rules === undefined ? undefined : authoredFiles.get(machine.rules);
     const built = build(machine, new Set(mustSkip.keys()), authored);
     const compiled = await compileMechaReducer(built.spec, built.source, { instrument, ses: "" });
     const step = await mechaExecutor(compiled.source, built.spec.fuel);
@@ -126,13 +123,5 @@ async function main(): Promise<number> {
   out.push("");
   out.push(`Totals: ${total} single-instance commits compared, ${agreed} agree, ${total - agreed} differ; ${notCount} (state, event) pairs not comparable`);
   out.push(differ.length ? `Verdict: DIFFER (${total - agreed} of ${total})` : `Verdict: AGREE (${agreed} of ${total})`);
-  await Deno.writeTextFile(arg("--out"), out.join("\n") + "\n");
-  return differ.length ? 1 : 0;
-}
-
-try {
-  Deno.exit(await main());
-} catch (e) {
-  console.error(`error: ${e instanceof Error ? e.stack ?? e.message : e}`);
-  Deno.exit(2);
+  return { exit: differ.length ? 1 : 0, report: out.join("\n") + "\n" };
 }

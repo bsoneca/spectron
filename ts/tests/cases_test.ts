@@ -1,0 +1,398 @@
+// The unit tests of the kernel, as data: every case is an object of ts/tests/cases/*.json, and this file is only the reader that runs a kind of case.
+// A case has a `name`, a `kind` and what that kind takes; `deno test` runs each as one test. The working directory is the repository root.
+//
+// A program is named (`"flows/cancel/cancel.json"`), or edited (`{"file": ..., "edit": [{"set": "a.b.c", "value": ...}, {"delete": "a.b"}], "text": [[from, to]]}`),
+// or a template with its holes filled (`{"template": ..., "with": {"@op": "<"}}`), or raw text (`{"text": "..."}`).
+// A command is the report's own JSON: `{"create": {machine, key, input, state}}`, `{"send": ...}`, `{"env": ...}`, `{"advance": n}`.
+import assert from "node:assert/strict";
+import { explore, chartChecks, specExit } from "../explorer.ts";
+import { jsonCompact, jsonPretty, showList, showMap } from "../fmt.ts";
+import { advance, cmdJson, create, describeCmd, env, Kernel, send, worldLine } from "../kernel.ts";
+import type { Cmd, Outcome, World } from "../kernel.ts";
+import { oracle } from "../oracle.ts";
+import { parseProgram, ProgramError } from "../program.ts";
+import type { Program } from "../program.ts";
+import { specJson, specText } from "../report.ts";
+import { describe, RulesError, withRules } from "../rules.ts";
+import type { Rules } from "../rules.ts";
+import { buildTable, toJsonLines } from "../table.ts";
+import { collisionChecks } from "../collision.ts";
+import { pins, versionLine } from "../version.ts";
+import type { V } from "../fmt.ts";
+
+// deno-lint-ignore no-explicit-any
+type Json = any;
+
+// ---- programs and commands
+
+function editAt(root: Json, path: string): [Json, string] {
+  const parts = path.split(".");
+  let o = root;
+  for (const p of parts.slice(0, -1)) o = o[p];
+  return [o, parts[parts.length - 1]];
+}
+
+function programText(p: Json): string {
+  if (typeof p === "string") return Deno.readTextFileSync(p);
+  if (p.text !== undefined && p.file === undefined) return p.text;
+  let text: string;
+  if (p.template !== undefined) {
+    text = Deno.readTextFileSync(p.template);
+    for (const [hole, v] of Object.entries<string>(p.with ?? {})) text = text.replaceAll(hole, v);
+  } else text = Deno.readTextFileSync(p.file);
+  for (const [from, to] of p.text ?? []) {
+    assert.ok(text.includes(from), `the program text has no ${from} to replace`);
+    text = text.replaceAll(from, to);
+  }
+  if (p.edit) {
+    const root = JSON.parse(text);
+    for (const e of p.edit) {
+      const [o, k] = editAt(root, e.set ?? e.delete);
+      if ("set" in e) o[k] = e.value;
+      else delete o[k];
+    }
+    text = JSON.stringify(root);
+  }
+  return text;
+}
+
+const label = (p: Json) => (typeof p === "string" ? p : p.file ?? p.template ?? "case");
+const load = (p: Json): Program => parseProgram(programText(p), label(p));
+const loadWithRules = (p: Json): Promise<Program> => withRules(load(p));
+
+const valueMap = (o: Json): Map<string, V> => new Map(Object.entries(o ?? {}) as [string, V][]);
+function cmdOf(j: Json): Cmd {
+  if (j.create) return create(j.create.machine, j.create.key, valueMap(j.create.input), j.create.state ?? null);
+  if (j.send) return send(j.send.machine, j.send.key, j.send.event, valueMap(j.send.payload));
+  if (j.env) return env(j.env.machine, j.env.key, j.env.event);
+  if ("advance" in j) return advance(j.advance);
+  throw new Error(`not a command: ${JSON.stringify(j)}`);
+}
+
+/** The world after the commands, each of which must apply (a refusal leaves the world and is the case's own business, so it is checked where the case says). */
+function drive(k: Kernel, steps: Json[], from?: World): { world: World; outcomes: Outcome[] } {
+  let world = from ?? k.initialWorld();
+  const outcomes: Outcome[] = [];
+  for (const s of steps) {
+    const o = k.commit(world, cmdOf(s));
+    outcomes.push(o);
+    world = o.world;
+  }
+  return { world, outcomes };
+}
+
+function checkOutcomes(outcomes: Outcome[], expect: Json[] | undefined, steps: Json[]) {
+  (expect ?? []).forEach((e, i) => {
+    const o = outcomes[i];
+    const at = `step ${i + 1} (${describeCmd(cmdOf(steps[i]))})`;
+    if (e.applied !== undefined) assert.equal(o.applied, e.applied, `${at}: applied (${o.reason})`);
+    if (e.reasonHas !== undefined) assert.ok(o.reason.includes(e.reasonHas), `${at}: reason "${o.reason}" lacks "${e.reasonHas}"`);
+    if (e.violations !== undefined) assert.deepEqual(o.violations.map((v) => v.property), e.violations, `${at}: violations`);
+    if (e.dropped !== undefined) assert.equal(o.dropped.length, e.dropped, `${at}: dropped triggers`);
+  });
+}
+
+function checkFields(program: Program, world: World, fields: Record<string, Record<string, V>> | undefined) {
+  for (const [name, want] of Object.entries(fields ?? {})) {
+    const [m, key] = name.split("/");
+    const row = world.rows.get(program.ref(m, Number(key)));
+    assert.ok(row, `${name} is not in the world`);
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map((f) => [f, row.fields.get(f) ?? null])), want, `${name}'s fields`);
+  }
+}
+
+function checkRows(program: Program, world: World, states: Record<string, string> | undefined) {
+  for (const [name, state] of Object.entries(states ?? {})) {
+    const [m, key] = name.split("/");
+    assert.equal(world.rows.get(program.ref(m, Number(key)))?.state, state, `${name}'s state`);
+  }
+}
+
+// ---- the kinds
+
+type Run = (c: Json) => void | Promise<void>;
+
+const kinds: Record<string, Run> = {
+  /** Commands on a program, each outcome and the rows after. */
+  commits(c) {
+    const program = load(c.program);
+    const k = new Kernel(program);
+    const { world, outcomes } = drive(k, c.steps);
+    checkOutcomes(outcomes, c.expect, c.steps);
+    checkRows(program, world, c.states);
+    checkFields(program, world, c.fields);
+  },
+
+  /** The exit status of check 1: 0 when every chart check passes and every property holds, 1 when one does not. */
+  async exit(c) {
+    assert.equal(specExit(explore(await loadWithRules(c.program))), c.exit);
+  },
+
+  /** The comparison guard: each operator compares as ints, and `yes` says for which `at` it holds against `lo` = 1. */
+  cmp(c) {
+    const moves = (op: string, lo: number | null, at: number | null): boolean => {
+      const k = new Kernel(load({ template: "ts/tests/programs/cmp.json", with: { "@op": op, "@a": "$event.at", "@b": "lo" } }));
+      const w = k.commit(k.initialWorld(), create("m", 1, lo === null ? new Map() : new Map([["lo", lo]]))).world;
+      return k.commit(w, send("m", 1, "poke", at === null ? new Map() : new Map([["at", at]]))).applied;
+    };
+    for (const [op, yes] of Object.entries<number[]>(c.yes)) for (const at of [0, 1, 2]) assert.equal(moves(op, 1, at), yes.includes(at), `at ${at} ${op} lo 1`);
+    for (const op of ["<", "<=", "==", "!=", ">=", ">"]) {
+      assert.equal(moves(op, null, 1), false, `absent lo, ${op}`);
+      assert.equal(moves(op, 1, null), false, `absent at, ${op}`);
+      assert.equal(moves(op, null, null), false, `both absent, ${op}`);
+    }
+  },
+
+  /** The commands enabled in the world after `steps`: the creates' inputs, or the sends' payloads. */
+  enabled(c) {
+    const program = load(c.program);
+    const k = new Kernel(program);
+    const { world } = drive(k, c.steps ?? []);
+    const cmds = k.enabledCommands(world);
+    if (c.creates) assert.deepEqual(cmds.filter((x) => x.k === "create").map((x) => x.k === "create" ? Object.fromEntries(x.input) : null), c.creates);
+    if (c.sends) assert.deepEqual(cmds.filter((x) => x.k === "send").map((x) => x.k === "send" ? Object.fromEntries(x.payload) : null), c.sends);
+    if (c.describe) assert.deepEqual(cmds.map(describeCmd), c.describe);
+  },
+
+  /** The chart checks of a program: all hold, or the failing ones name what they say. */
+  chart(c) {
+    const checks = chartChecks(load(c.program));
+    if (c.ok) assert.ok(checks.every((x) => x.ok), checks.filter((x) => !x.ok).map((x) => x.detail).join("; "));
+    const detail = checks.filter((x) => !x.ok).map((x) => x.detail).join("; ");
+    for (const s of c.problems ?? []) assert.ok(detail.includes(s), `the chart checks say "${detail}", which lacks "${s}"`);
+  },
+
+  /** A program that is refused when it is loaded: the error names the file and the field. */
+  "program-error"(c) {
+    assert.throws(() => parseProgram(programText(c.program), c.file ?? "case.json"), (e: Error) => {
+      assert.ok(e instanceof ProgramError, `${e}`);
+      for (const s of c.has) assert.ok(e.message.includes(s), `"${e.message}" lacks "${s}"`);
+      return true;
+    });
+  },
+
+  /** Check 1 on a program: the counts, which properties hold, the shortest ledgers, the states never reached. */
+  async explore(c) {
+    const program = await loadWithRules(c.program);
+    const r = explore(program);
+    const e = c.expect;
+    if (e.chartOk !== undefined) assert.equal(r.chart.every((x) => x.ok), e.chartOk, r.chart.filter((x) => !x.ok).map((x) => x.detail).join("; "));
+    if (e.explored !== undefined) assert.equal(r.explored, e.explored);
+    for (const f of ["worlds", "commits", "guardEvaluations", "depthLimited"] as const) if (e[f] !== undefined) assert.equal(r[f], e[f], f);
+    if (e.unreached) assert.deepEqual(r.unreached, e.unreached);
+    for (const [n, ok] of Object.entries<boolean>(e.holds ?? {})) assert.equal(r.properties.get(n)?.ok, ok, `property ${n}: ${r.properties.get(n)?.detail}`);
+    for (const [n, len] of Object.entries<number>(e.shortest ?? {})) assert.equal(r.properties.get(n)?.ledger?.length, len, `the shortest ledger of ${n}`);
+    for (const [n, cmds] of Object.entries<Json[]>(e.ledger ?? {})) assert.deepEqual(r.properties.get(n)?.ledger?.map(cmdJson), cmds.map((x) => cmdJson(cmdOf(x))), `the ledger of ${n}`);
+    for (const [n, s] of Object.entries<string>(e.detailHas ?? {})) assert.ok(r.properties.get(n)?.detail?.includes(s), `the detail of ${n}: ${r.properties.get(n)?.detail}`);
+    if (e.rulesAsked !== undefined) assert.equal(program.answers.stats?.asked, e.rulesAsked);
+    if (e.rulesQuestions !== undefined) assert.equal(program.answers.stats?.questions, e.rulesQuestions);
+    if (e.sameAs) { // the same worlds and commits as another program, and the same verdicts
+      const other = explore(await loadWithRules(e.sameAs));
+      assert.equal(r.worlds, other.worlds);
+      assert.equal(r.commits, other.commits);
+      assert.equal(r.guardEvaluations, other.guardEvaluations);
+      assert.deepEqual([...r.properties].map(([n, p]) => [n, p.ok]), [...other.properties].map(([n, p]) => [n, p.ok]));
+    }
+  },
+
+  /** The ledgers and counts of a program are a golden report's, command for command. */
+  golden(c) {
+    const r = explore(load(c.program));
+    const golden = JSON.parse(Deno.readTextFileSync(c.golden));
+    assert.ok(r.chart.every((x) => x.ok));
+    assert.equal(r.worlds, c.worlds);
+    assert.equal(r.worlds, golden.worlds, "worlds");
+    assert.equal(r.commits, golden.commits, "commits");
+    assert.equal(r.guardEvaluations, golden.guards.evaluations, "guard evaluations");
+    for (const p of c.ledgers ?? []) assert.deepEqual(r.properties.get(p)?.ledger?.map((x) => jsonCompact(cmdJson(x))), golden.properties[p].ledger.map((x: Json) => JSON.stringify(x)), p);
+  },
+
+  /** A program's report is what a file holds, text and JSON; `lines` are the lines allowed to differ (a regular expression each, and the line it must give). */
+  async report(c) {
+    const program = await loadWithRules(c.program);
+    const r = explore(program);
+    const swap = (text: string) => c.swap ? c.swap.reduce((t: string, [re, to]: [string, string]) => t.replace(new RegExp(re, "gm"), to), text) : text;
+    assert.equal(specText(r), swap(Deno.readTextFileSync(c.text)), "the text report");
+    assert.equal(jsonPretty(specJson(r)) + "\n", Deno.readTextFileSync(c.json), "the JSON report");
+  },
+
+  /** Two runs of the same program give the same report. */
+  async determinism(c) {
+    const a = specText(explore(await loadWithRules(c.program)));
+    const b = specText(explore(await loadWithRules(c.program)));
+    assert.equal(a, b);
+  },
+
+  /** The table of single-instance arrows: its counts, what it skips, and some lines. */
+  async table(c) {
+    const t = buildTable(await loadWithRules(c.program));
+    const e = c.expect;
+    if (e.lines !== undefined) assert.equal(t.lines.length, e.lines);
+    if (e.applied !== undefined) assert.equal(t.lines.filter((l) => l.target !== null).length, e.applied);
+    if (e.refused !== undefined) assert.equal(t.lines.filter((l) => l.target === null).length, e.refused);
+    if (e.skipped) assert.deepEqual(t.skipped.map((s) => [s.machine, s.state, s.event, s.why]), e.skipped);
+    if (e.byEvent) {
+      const by: Record<string, number> = {};
+      for (const l of t.lines) by[l.event] = (by[l.event] ?? 0) + 1;
+      assert.deepEqual(by, e.byEvent);
+    }
+    for (const q of e.answers ?? []) {
+      const hit = t.lines.filter((l) => l.state === q.state && l.event === q.event && l.machine === (q.machine ?? l.machine) &&
+        Object.entries<V>(q.fields ?? {}).every(([k, v]) => l.fields.get(k) === v) && Object.entries<V>(q.payload ?? {}).every(([k, v]) => l.payload.get(k) === v));
+      assert.equal(hit.length, 1, `${hit.length} lines for ${JSON.stringify(q)}`);
+      assert.equal(hit[0].target, q.target, `the answer for ${JSON.stringify(q)}`);
+    }
+    if (e.refusalsAreArrows) assert.ok(t.lines.filter((l) => l.target === null).every((l) => l.reason === `${l.state} ignores ${l.event}`));
+    if (e.start) { // the arrows of an inside event that stamp the clock
+      const start = t.lines.filter((l) => l.machine === e.start.machine && l.event === e.start.event && l.state === e.start.state);
+      assert.equal(start.length, e.start.count);
+      assert.ok(start.every((l) => l.target === e.start.target && l.after!.get(e.start.stamp) === l.now));
+      assert.deepEqual([...new Set(start.map((l) => l.now))].sort((a, b) => a - b), e.start.clock);
+    }
+    if (e.jsonl) {
+      const lines = toJsonLines(t).trim().split("\n");
+      assert.equal(lines.length, e.jsonl.count);
+      assert.equal(lines[0], e.jsonl.header);
+      assert.equal(lines[1], e.jsonl.first);
+      assert.ok(lines.slice(1).some((l) => l.endsWith(e.jsonl.refusedEnding)));
+    }
+  },
+
+  /** A fake in place of the rules: what the kernel asks of it, and what it does with the answers. */
+  rulesFake(c) {
+    const program = load(c.program);
+    const asked: string[] = [];
+    const answer = c.fake;
+    const fake: Rules = {
+      stats: null,
+      verdict(rule, event, fields, payload, now) {
+        asked.push(`${rule.machine}.${rule.rule} on ${event} ${showList(rule.fields.map((f) => fields.get(f) ?? null))} ${showList(rule.event.map((f) => payload.get(f) ?? null))}`);
+        if (answer === "true") return true;
+        if (answer === "false") return false;
+        if (answer === "throws") throw new RulesError("order.isLate: the rule threw");
+        // "late": the data flow's own isLate and isPermanent, written here
+        if (rule.rule === "isLate") return ((payload.get("canceled_at") as number | null) ?? -1) >= ((fields.get("shipped_at") as number | null) ?? Number.MAX_SAFE_INTEGER);
+        return payload.get("permanent") === true;
+      },
+    };
+    const k = new Kernel(program, fake);
+    for (const run of c.runs) {
+      const { outcomes } = drive(k, run.steps);
+      checkOutcomes(outcomes, run.expect, run.steps);
+    }
+    if (c.asked) assert.deepEqual(asked, c.asked);
+    if (c.error) {
+      const w = k.commit(k.initialWorld(), cmdOf(c.errorSteps[0])).world;
+      assert.throws(() => k.commit(w, cmdOf(c.errorSteps[1])), (e: Error) => e instanceof RulesError && e.message === c.error);
+    }
+  },
+
+  /** A rule is loaded as a rule, with what it declares it reads; the program's rules are none when it has none. */
+  rulesLoaded(c) {
+    const p = load(c.program);
+    for (const [g, want] of Object.entries<Json>(c.guards ?? {})) assert.deepEqual(p.machine(c.machine).guards.get(g)?.spec, { k: "rule", machine: c.machine, ...want });
+    assert.equal(p.machine(c.machine).rules, c.file ?? null);
+    if (c.noRules) assert.equal(p.answers.stats, null);
+    if (c.describe) assert.deepEqual(JSON.parse(JSON.stringify(describe(p))), c.describe);
+  },
+
+  /** The real rules, in pronto's runtime: exploring with this rules file is an error naming the guard, or runs and counts its questions. */
+  async rulesRun(c) {
+    const program = await loadWithRules(c.program);
+    if (c.error) {
+      assert.throws(() => explore(program), (e: Error) => {
+        assert.ok(e instanceof RulesError, `${e}`);
+        for (const s of c.error) assert.ok(e.message.includes(s), `"${e.message}" lacks "${s}"`);
+        return true;
+      });
+    }
+    if (c.boundary) { // a wrong rule at the boundary is another verdict
+      const k = new Kernel(program);
+      const { outcomes } = drive(k, c.boundary.steps);
+      checkOutcomes(outcomes, c.boundary.expect, c.boundary.steps);
+    }
+  },
+
+  /** The sidecar's protocol: lines in, lines out (the ids are the lines' own). */
+  async sidecar(c) {
+    const cmd = new Deno.Command(Deno.execPath(), {
+      args: ["run", "--frozen", "--config", "ts/deno.json", "--allow-import=raw.githubusercontent.com", "--allow-env=LOCKDOWN_*", "--allow-read", "ts/main.ts", "_rules-sidecar"],
+      stdin: "piped", stdout: "piped", stderr: "null",
+    });
+    const proc = cmd.spawn();
+    const w = proc.stdin.getWriter();
+    await w.write(new TextEncoder().encode(c.lines.map((l: Json) => JSON.stringify(l)).join("\n") + "\n"));
+    await w.close();
+    const out = new TextDecoder().decode((await proc.output()).stdout).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(out.length, c.expect.length);
+    c.expect.forEach((e: Json, i: number) => {
+      assert.equal(out[i].id, e.id, `the reply to line ${i + 1} carries its id`);
+      for (const k of ["ok", "verdict", "permissions"]) if (e[k] !== undefined) assert.equal(out[i][k], e[k]);
+      if (e.pins) assert.deepEqual(out[i].pins, pins(), "the init reply names the releases the sidecar embeds");
+      if (e.errorHas !== undefined) assert.ok(String(out[i].error).includes(e.errorHas), `the error "${out[i].error}" lacks "${e.errorHas}"`);
+    });
+  },
+
+  /** The oracle on the program's own table, or on a table altered line by line: the verdict, or the error. */
+  async oracle(c) {
+    const program = await loadWithRules(c.program);
+    let lines = toJsonLines(buildTable(program)).trim().split("\n").map((l) => JSON.parse(l));
+    for (const t of c.tamper ?? []) {
+      if (t.dropWhere) lines = lines.filter((l, i) => i === 0 || !Object.entries<Json>(t.dropWhere).every(([k, v]) => l[k] === v));
+      if (t.header) Object.assign(lines[0], t.header);
+      if (t.line !== undefined) { const [o, k] = editAt(lines[t.line], t.set); o[k] = t.value; }
+    }
+    const file = c.program as string;
+    const table = lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
+    if (c.error) {
+      await assert.rejects(() => oracle(file, table), (e: Error) => e.message.includes(c.error));
+      return;
+    }
+    const r = await oracle(file, table);
+    assert.equal(r.exit, c.exit);
+    for (const s of c.has ?? []) assert.ok(r.report.includes(s), `the report lacks "${s}"`);
+  },
+
+  /** The rule names of a machine whose guards and action lists would collide under a joined name: each arrow runs its own. */
+  async collision(_c) {
+    for (const [what, ok] of await collisionChecks()) assert.ok(ok, what);
+  },
+
+  /** How values are written: a map, a list, the pretty and the compact JSON. */
+  fmt(c) {
+    const input = c.input;
+    const got = c.fn === "showMap" ? showMap(valueMap(input))
+      : c.fn === "showList" ? showList(input)
+      : c.fn === "jsonPretty" ? jsonPretty(input)
+      : c.fn === "jsonCompact" ? jsonCompact(input)
+      : c.fn === "describe" ? describeCmd(cmdOf(input))
+      : c.fn === "worldLine" ? (() => {
+        const program = load(c.program);
+        const { world } = drive(new Kernel(program), c.steps);
+        return worldLine(program, world);
+      })()
+      : (() => { throw new Error(`no function ${c.fn}`); })();
+    assert.equal(got, c.expect);
+  },
+
+  /** `--version` names the tool and the releases it embeds. */
+  async version(c) {
+    const line = await versionLine();
+    for (const s of c.has) assert.ok(line.includes(s), `"${line}" lacks "${s}"`);
+  },
+};
+
+// ---- the files
+
+for (const entry of [...Deno.readDirSync("ts/tests/cases")].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+  if (!entry.name.endsWith(".json")) continue;
+  const cases: Json[] = JSON.parse(Deno.readTextFileSync(`ts/tests/cases/${entry.name}`));
+  const names = new Set<string>();
+  for (const c of cases) {
+    const run = kinds[c.kind];
+    if (!run) throw new Error(`${entry.name}: ${c.name}: no kind ${c.kind}`);
+    if (names.has(c.name)) throw new Error(`${entry.name}: two cases are named ${c.name}`);
+    names.add(c.name);
+    Deno.test({ name: `${entry.name.replace(".json", "")}: ${c.name}`, fn: () => run(c) });
+  }
+}

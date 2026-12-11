@@ -4,6 +4,6 @@ while read -r line; do
   n=$((n + 1))
   id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
   case "$line" in *'"permanent":true'*) v=true ;; *) v=false ;; esac
-  case "$line" in *'"op":"init"'*) printf '{"id":%s,"ok":true}\n' "$id"; continue ;; esac
+  case "$line" in *'"op":"init"'*) printf '{"id":%s,"ok":true,"pins":{"pronto":"vTest","omnishell":"vTest"}}\n' "$id"; continue ;; esac
   exit 0
 done

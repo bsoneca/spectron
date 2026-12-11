@@ -42,12 +42,12 @@ class SpectronSuiteExampleTest {
 
     /** A flow with rules starts one rules sidecar for the whole suite, and none outlives it. */
     @Test fun aSuiteOfAFlowWithRulesStartsOneSidecarAndEndsIt() {
-        val before = spectron.kernel.DenoRules.starts.get()
+        val before = spectron.kernel.SidecarRules.starts.get()
         val result = SpectronSuite.run(Path.of("flows/cancel-rules"), ::adapterByName, only = { it.check == "spec" || it.check == "trace" })
         assertEquals(emptyList(), result.failures.map { "${it.row.name}: ${it.problems}" })
         assertTrue(result.ran.size >= 10, "ran ${result.ran.size} rows")
-        assertEquals(1, spectron.kernel.DenoRules.starts.get() - before)
-        val left = ProcessHandle.current().children().filter { it.info().arguments().map { a -> a.any { x -> x.endsWith("deno/rules.ts") } }.orElse(false) }.count()
+        assertEquals(1, spectron.kernel.SidecarRules.starts.get() - before)
+        val left = ProcessHandle.current().children().filter { it.info().arguments().map { a -> a.any { x -> x == "_rules-sidecar" } }.orElse(false) }.count()
         assertEquals(0L, left, "a rules sidecar is still running after the suite")
     }
 
@@ -56,7 +56,7 @@ class SpectronSuiteExampleTest {
         val check = FlowCheck.load(Path.of("flows/cancel-rules"))
         val result = SpectronSuite.runRow(check, check.rows.first { it.check == "spec" }, ::adapterByName)
         assertTrue(result.ok, result.problems.toString())
-        val left = ProcessHandle.current().children().filter { it.info().arguments().map { a -> a.any { x -> x.endsWith("deno/rules.ts") } }.orElse(false) }.count()
+        val left = ProcessHandle.current().children().filter { it.info().arguments().map { a -> a.any { x -> x == "_rules-sidecar" } }.orElse(false) }.count()
         assertEquals(0L, left, "a rules sidecar is still running after the row")
     }
 }

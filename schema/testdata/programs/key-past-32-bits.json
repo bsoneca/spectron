@@ -1,0 +1,11 @@
+{"name":"key","rules":"t","properties":{},
+ "bounds":{"instances":1,"contacts":[],"clock":[0],"values":{"k":[4294967297]}},
+ "machines":{"a":{
+   "config":{"id":"a","initial":"s0","states":{"s0":{"on":{"go":[{"target":"done","actions":["mk"]}]}},"done":{"type":"final"}}},
+   "setup":{"types":{"key":"id","context":{"id":"int"},"spawnedBy":"outside","input":[],
+            "events":{"go":{"tier":"outside","payload":{"k":"int"}}}},
+            "reads":{},"guards":{},"actions":{"mk":[{"spawn":{"machine":"b","key":"$event.k","input":{}}}]}}},
+  "b":{
+   "config":{"id":"b","initial":"born","states":{"born":{}}},
+   "setup":{"types":{"key":"id","context":{"id":"int"},"spawnedBy":"inside","input":[],"events":{}},
+            "reads":{},"guards":{},"actions":{}}}}}

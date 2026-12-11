@@ -150,7 +150,7 @@ class ChartChecks(private val program: Program) {
                 if (my !in m.context) problems += "${m.name}.${r.name}: $my is not a field of ${m.name}"
             }
             r.within?.let { w -> if (w.field !in of.context) problems += "${m.name}.${r.name}: ${w.field} is not a field of ${of.name}" }
-            r.orderBy?.let { f -> if (f !in of.context) problems += "${m.name}.${r.name}: orderBy $f is not a field of ${of.name}" }
+            r.orderBy?.let { f -> if (f !in of.context) problems += "${m.name}.${r.name}: orderBy $f is not a field of ${of.name}" else if (of.context[f] == Ty.BOOL) problems += "${m.name}.${r.name}: orderBy $f is not an int field of ${of.name}" }
         }
         for (g in m.guards.values) {
             for (r in g.reads) if (r !in m.reads) problems += "${m.name}.${g.name}: names a read $r that ${m.name} does not declare"

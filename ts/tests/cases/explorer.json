@@ -1,0 +1,225 @@
+[
+ {
+  "name": "cancel: 25 worlds, every property holds",
+  "kind": "explore",
+  "program": "flows/cancel/cancel.json",
+  "expect": {
+   "chartOk": true,
+   "explored": true,
+   "worlds": 25,
+   "commits": 174,
+   "guardEvaluations": 160,
+   "holds": {
+    "cancel_final": true,
+    "no_dropped_triggers": true
+   },
+   "unreached": [],
+   "depthLimited": false
+  }
+ },
+ {
+  "name": "signup v1 violates the two properties, with the shortest ledgers",
+  "kind": "explore",
+  "program": "flows/signup/v1.json",
+  "expect": {
+   "worlds": 108393,
+   "commits": 185661,
+   "guardEvaluations": 225024,
+   "holds": {
+    "contact_proven": false,
+    "proof_fresh": false,
+    "one_code": true,
+    "no_dropped_triggers": true
+   },
+   "shortest": {
+    "contact_proven": 4,
+    "proof_fresh": 9
+   },
+   "unreached": []
+  }
+ },
+ {
+  "name": "signup v1 keyed matches the golden report, command for command",
+  "kind": "golden",
+  "program": "flows/signup/v1-keyed.json",
+  "golden": "flows/signup/golden/v1.json",
+  "worlds": 108321,
+  "ledgers": [
+   "contact_proven",
+   "proof_fresh"
+  ]
+ },
+ {
+  "name": "signup v2 matches the golden counts and every property holds",
+  "kind": "golden",
+  "program": "flows/signup/v2.json",
+  "golden": "flows/signup/golden/v2.json",
+  "worlds": 382275
+ },
+ {
+  "name": "signup v2: all hold, no state unreached",
+  "kind": "explore",
+  "program": "flows/signup/v2.json",
+  "expect": {
+   "chartOk": true,
+   "holds": {
+    "contact_proven": true,
+    "proof_fresh": true,
+    "one_code": true,
+    "no_dropped_triggers": true
+   },
+   "unreached": [],
+   "depthLimited": false
+  }
+ },
+ {
+  "name": "an env arrow out of canceled breaks cancel_final in two commands",
+  "kind": "explore",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.types.events.to_pending",
+     "value": {
+      "tier": "env",
+      "payload": {}
+     }
+    },
+    {
+     "set": "machines.order.config.states.canceled.on",
+     "value": {
+      "to_pending": [
+       {
+        "target": "pending",
+        "actions": []
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "expect": {
+   "chartOk": true,
+   "holds": {
+    "cancel_final": false
+   },
+   "shortest": {
+    "cancel_final": 2
+   },
+   "ledger": {
+    "cancel_final": [
+     {
+      "create": {
+       "machine": "order",
+       "key": 1,
+       "input": {},
+       "state": "canceled"
+      }
+     },
+     {
+      "env": {
+       "machine": "order",
+       "key": 1,
+       "event": "to_pending"
+      }
+     }
+    ]
+   },
+   "detailHas": {
+    "cancel_final": "left canceled for pending"
+   }
+  }
+ },
+ {
+  "name": "a depth bound stops the exploration short of a fixpoint",
+  "kind": "explore",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "bounds.depth",
+     "value": 1
+    }
+   ]
+  },
+  "expect": {
+   "explored": true,
+   "depthLimited": true
+  }
+ },
+ {
+  "name": "a failing chart check skips the exploration and says which",
+  "kind": "explore",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.config.initial",
+     "value": "nosuch"
+    }
+   ]
+  },
+  "expect": {
+   "chartOk": false,
+   "explored": false,
+   "worlds": 0,
+   "commits": 0,
+   "holds": {
+    "cancel_final": true
+   }
+  }
+ },
+ {
+  "name": "the chart check names the initial state that is not one",
+  "kind": "chart",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.config.initial",
+     "value": "nosuch"
+    }
+   ]
+  },
+  "problems": [
+   "order: initial nosuch is not a state"
+  ]
+ },
+ {
+  "name": "the cancel report is the committed one, text and JSON",
+  "kind": "report",
+  "program": "flows/cancel/cancel.json",
+  "text": "out/spec-cancel.txt",
+  "json": "out/spec-cancel.txt.json"
+ },
+ {
+  "name": "the signup v1 report is the committed one, ledgers and worlds lines included",
+  "kind": "report",
+  "program": "flows/signup/v1.json",
+  "text": "out/spec-signup-v1.txt",
+  "json": "out/spec-signup-v1.txt.json"
+ },
+ {
+  "name": "the rules report is the committed one but for the word the sidecar's line uses",
+  "kind": "report",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "text": "out/spec-cancel-rules.txt",
+  "json": "out/spec-cancel-rules.txt.json",
+  "swap": [
+   [
+    "put to its sidecar",
+    "put to the runtime"
+   ]
+  ]
+ },
+ {
+  "name": "the same program gives the same report twice (data guards)",
+  "kind": "determinism",
+  "program": "flows/signup/v1.json"
+ },
+ {
+  "name": "the same program gives the same report twice (rules)",
+  "kind": "determinism",
+  "program": "flows/cancel-rules/cancel-rules.json"
+ }
+]

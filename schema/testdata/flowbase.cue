@@ -14,6 +14,8 @@ flowknobs: {
 	matchMine:   *"tag" | string  // to this field of `a`
 	state:       *"done" | string // the state of it the read wants
 	property:    *"b" | string    // the machine a property is about
+	clock:       *0 | int         // the one instant of the bounds
+	contact:     *1 | int         // the one contact of the bounds
 }
 
 flowbase: #Flow & {
@@ -59,7 +61,7 @@ flowbase: #Flow & {
 				setup: {
 					version: 1
 					types: {
-						context: {type: "object", fields: {request: #Int, tag: #Int, at: #Int}}
+						context: {type: "object", fields: {request: #Int, tag: #Int, at: #Int, flag: #Bool}}
 						input:   {type: "object", fields: {tag: #Int}}
 						view:    {type: "object", fields: {}}
 						events: {
@@ -75,5 +77,5 @@ flowbase: #Flow & {
 		}
 	}
 	properties: reaches: {every: {machine: flowknobs.property, state: "done"}, tracesTo: {machine: "a", event: "go", guard: "g", same: "tag"}, note: "x"}
-	bounds: {instances: 1, contacts: [], clock: [0]}
+	bounds: {instances: 1, contacts: [flowknobs.contact], clock: [flowknobs.clock]}
 }

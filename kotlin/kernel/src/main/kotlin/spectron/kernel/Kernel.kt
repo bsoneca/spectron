@@ -8,7 +8,7 @@ sealed interface Cmd {
     data class Create(val machine: String, val key: Int, val input: Map<String, Any>, val state: String? = null) : Cmd
     data class Send(val machine: String, val key: Int, val event: String, val payload: Map<String, Any> = emptyMap()) : Cmd
     data class Env(val machine: String, val key: Int, val event: String) : Cmd
-    data class Advance(val to: Int) : Cmd
+    data class Advance(val to: Long) : Cmd
 }
 
 fun Cmd.describe(): String = when (this) {
@@ -95,7 +95,7 @@ class Kernel(val program: Program, private val rules: Rules = program.answers) {
                 }
             }
         }
-        for (c in b.clock) if (c > world.now) out += Cmd.Advance(c.toInt())
+        for (c in b.clock) if (c > world.now) out += Cmd.Advance(c)
         return out
     }
 
@@ -120,7 +120,7 @@ class Kernel(val program: Program, private val rules: Rules = program.answers) {
             when (cmd) {
                 is Cmd.Advance -> {
                     if (cmd.to <= now) throw Refuse("advance to ${cmd.to} is not after now=$now")
-                    return Outcome(start.copy(now = cmd.to.toLong()), true)
+                    return Outcome(start.copy(now = cmd.to), true)
                 }
                 is Cmd.Create -> {
                     val m = machine(cmd.machine)
@@ -235,7 +235,7 @@ class Kernel(val program: Program, private val rules: Rules = program.answers) {
             writes += ref to taken.target
         }
 
-        fun key(v: Any?): Int = (v as? Long)?.toInt() ?: throw Refuse("key $v is not an int")
+        fun key(v: Any?): Int = (v as? Long)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt() ?: throw Refuse("key $v is not an int")
 
         /** The read, against the rows as this commit has written them so far. */
         fun query(read: ReadDef, self: Ref, mine: Map<String, Any?>): List<Pair<Ref, Row>> =

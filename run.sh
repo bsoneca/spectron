@@ -3,12 +3,15 @@
 #   1. the programs and the checks satisfy the schema; every #Flow's chart satisfies pronto's machine schema, and what the schema must refuse is refused (schema/testdata);
 #      the committed exports (programs and flows/<flow>/check.json) are what the `cue` commands of flows/README.md export
 #      (this step only CHECKS that: it never overwrites them);
-#   2. every module's unit tests, built and run once;
-#   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps, oracle), its report in out/<row>.txt, timed and asserted;
+#   2. the binary (dist/spectron, built once by `deno compile`: the kernel in TypeScript, pronto's released compiler and runtime inside it) and its unit tests;
+#      every Kotlin module's unit tests, built and run once; the binary offline, and writing only its reports;
+#   3. every row (checks 1, 2 sequential, 2 interleaved, 2 faults, 3, gaps, oracle), its report in out/<row>.txt, timed and asserted. The spec and oracle rows run
+#      on the binary too, and the binary's report must be the JVM kernel's byte for byte (the lines allowed to differ are listed below, with why);
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (`deno` on PATH, or DENO=<the binary>; the first run fetches
-# pronto's and omnishell's released sources by tag, and a few npm packages, into Deno's cache), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
+# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (`deno` on PATH, or DENO=<the binary>; it builds
+# and tests the binary, and the first run fetches pronto's and omnishell's released sources by tag, and a few npm packages, into Deno's cache; the binary needs no Deno),
+# jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
@@ -24,11 +27,10 @@ echo "== 1. programs and checks satisfy the schema; committed exports are what c
 # the committed JSON is byte-compared with an export, and the export's key order is a property of the CUE evaluator
 cue_wanted="v0.18.0"
 [[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
-# Deno runs pronto's released runtime (deno/oracle.ts): the version pronto pins (its .mise.toml), and the tags deno/deno.json imports are the versions the CUE pins resolve
+# Deno builds the binary that holds pronto's released runtime (ts/): the version pronto pins (its .mise.toml), and the tags ts/deno.json imports are the versions the CUE pins resolve
 deno_wanted="2.9.7"; deno="${DENO:-deno}"
 [[ "$("$deno" --version 2>/dev/null | sed -n 1p | cut -d' ' -f2)" == "$deno_wanted" ]] || { echo "FAIL: deno $deno_wanted is required (pronto's pin; DENO=<binary> names another place); got: $("$deno" --version 2>&1 | sed -n 1p)"; exit 1; }
 echo "ok   deno $deno_wanted"
-export DENO="$deno"   # the kernel starts its rules sidecar with it
 # the flows: every folder of flows/ with a check.cue
 flows=(); for d in flows/*/; do [[ -f "$d/check.cue" ]] && flows+=("$(basename "$d")"); done
 # every program is generated. In a flow's folder:
@@ -95,7 +97,7 @@ while IFS='|' read -r json list; do
   diff -u "$json" "$work/lowered.json" >/dev/null || { echo "FAIL: $json drifted from its cue export (flows/README.md)"; exit 1; }
   cue vet -c -d '#Program' schema/program.cue "$json"; echo "ok   $json is what ${files[*]} lowers to"
 done <<<"$programs"
-# the tags of deno/deno.json are the releases the CUE pins resolve: pronto's from this module, omnishell's from the pronto release's own module
+# the tags of ts/deno.json are the releases the CUE pins resolve: pronto's from this module, omnishell's from the pronto release's own module
 pronto_tag="$(cue export cue.mod/module.cue -e 'deps."github.com/bonisoft3/pronto@v1".v' --out text)"
 if [[ -n "${CUE_CACHE_DIR:-}" ]]; then cue_cache="$CUE_CACHE_DIR"; elif [[ "$(uname)" == Darwin ]]; then cue_cache="$HOME/Library/Caches/cue"; else cue_cache="${XDG_CACHE_HOME:-$HOME/.cache}/cue"; fi
 pronto_mod="$cue_cache/mod/extract/github.com/bonisoft3/pronto@$pronto_tag/cue.mod/module.cue"
@@ -104,10 +106,10 @@ omnishell_tag="$(cue export "$pronto_mod" -e 'deps."github.com/bonisoft3/omnishe
 for pair in "pronto/|bonisoft3/pronto|$pronto_tag" "omnishell/|bonisoft3/omnishell|$omnishell_tag"; do
   IFS='|' read -r key repo tag <<<"$pair"
   want="https://raw.githubusercontent.com/$repo/$tag/"
-  got="$(jq -r --arg k "$key" '.imports[$k] // empty' deno/deno.json)"
-  [[ -n "$tag" && "$got" == "$want" ]] || { echo "FAIL: deno/deno.json imports $key as '$got', and the CUE pins resolve $repo to $tag ('$want')"; exit 1; }
+  got="$(jq -r --arg k "$key" '.imports[$k] // empty' ts/deno.json)"
+  [[ -n "$tag" && "$got" == "$want" ]] || { echo "FAIL: ts/deno.json imports $key as '$got', and the CUE pins resolve $repo to $tag ('$want')"; exit 1; }
 done
-echo "ok   deno/deno.json imports pronto $pronto_tag and omnishell $omnishell_tag, the releases the CUE pins resolve"
+echo "ok   ts/deno.json imports pronto $pronto_tag and omnishell $omnishell_tag, the releases the CUE pins resolve"
 # what the schema must refuse: each case is schema/testdata/base.cue (flowbase.cue for the bad-flow-* ones) plus one file, and the refusal must name the field
 negatives=(
   "bad-chart|bad.chart.config.startIn: field not allowed"
@@ -133,6 +135,9 @@ negatives=(
   "bad-flow-send-tier|flowbase.checks.sendTargetsAreInsideEvents.0.tier: conflicting values \"omnishell\" and \"mecha\""
   "bad-flow-read-of|flowbase.checks.readTargetsExist.0: undefined field: nosuch"
   "bad-flow-read-orderby|flowbase.checks.readOrderByIsAField.0: undefined field: nosuch"
+  "bad-flow-read-orderby-flag|flowbase.checks.readOrderByIsAField.0.type: conflicting values \"boolean\" and \"integer\""
+  "bad-flow-clock-range|flowbase.bounds.clock.0: invalid value 9007199254740992 (out of bound <=9007199254740991)"
+  "bad-flow-contact-range|flowbase.bounds.contacts.0: invalid value -9007199254740992 (out of bound >=-9007199254740991)"
   "bad-flow-read-within|flowbase.checks.readWithinIsAField.0: undefined field: nosuch"
   "bad-flow-read-match|flowbase.checks.readMatchAreFields.0.0: undefined field: nosuch"
   "bad-flow-read-match-own|flowbase.checks.readMatchAreFields.0.1: undefined field: nosuch"
@@ -172,7 +177,65 @@ echo "ok   flows/*/check.json are current (the file SpectronSuite reads)"
 
 # ---- 2, 3, 4
 t_inner="$(now)"
-echo "== 2. unit tests of every module, and the run classpath (one Gradle start)"
+echo "== 2. the binary: built once, tested, offline, and writing only its reports"
+spectron="$here/dist/spectron"
+diff_seed=1; diff_count=200   # the random differential: programs from this seed
+ses_url="$(jq -r '.imports["omnishell/"]' ts/deno.json)interpreter/vendor/ses.umd.min.js"
+mkdir -p dist
+# omnishell's interpreter loads SES with an import() the compiler cannot see: --include puts it in the binary. The binary reads and writes files (programs, rules files, reports)
+# and nothing else: it is given no network, and its code writes only the report paths it is given
+t0="$(now)"
+"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-env='LOCKDOWN_*' --include "$ses_url" -o "$spectron" ts/main.ts >"$work/compile.log" 2>&1 || { cat "$work/compile.log"; echo "FAIL: deno compile"; exit 1; }
+bin_bytes="$(wc -c <"$spectron" | tr -d ' ')"
+echo "ok   built $spectron ($((bin_bytes / 1048576)) MB) in $(since "$t0" "$(now)" 1) s"
+"$spectron" --version >/dev/null   # the first run of a fresh binary is slower (the system checks it once)
+version="$("$spectron" --version)"; echo "ok   $version"
+for tag in "pronto $pronto_tag" "omnishell $omnishell_tag"; do [[ "$version" == *"$tag"* ]] || { echo "FAIL: the binary does not say it embeds $tag"; exit 1; }; done
+export SPECTRON="$spectron"   # the JVM kernel's rules sidecar is the binary's `_rules-sidecar`
+# the binary's unit tests: data (ts/tests/cases/*.json) read by ts/tests/cases_test.ts
+NO_COLOR=1 "$deno" test --frozen --config ts/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' --allow-read --allow-run ts/tests/cases_test.ts >"$work/deno-test.log" 2>&1 || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/deno-test.log" | tail -40; echo "FAIL: the binary's unit tests"; exit 1; }
+ts_tests="$(sed -n 's/^ok | \([0-9]*\) passed.*/\1/p' "$work/deno-test.log")"
+[[ -n "$ts_tests" && "$ts_tests" -gt 0 ]] || { echo "FAIL: the binary's unit tests ran none"; exit 1; }
+echo "binary unit tests run: $ts_tests"
+# what the binary gives up: a verb opens its report files, gives up writing, compiles the rules, gives up reading, and only then runs them. A binary built with the flags of
+# this build honours that (a probe compiled with them: ts/tests/permissions_probe.ts), and each verb says what it may do while it checks (`--permissions`)
+probe="$work/probe"; mkdir -p "$probe/dir"
+"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-env='LOCKDOWN_*' -o "$probe/probe" ts/tests/permissions_probe.ts >"$probe/compile.log" 2>&1 || { cat "$probe/compile.log"; echo "FAIL: deno compile of the permissions probe"; exit 1; }
+"$probe/probe" "$probe/dir" ts/main.ts >"$probe/out" 2>&1 || { cat "$probe/out"; echo "FAIL: a compiled binary does not honour giving up a permission"; exit 1; }
+[[ ! -e "$probe/dir/after.txt" ]] || { echo "FAIL: the probe wrote a file after giving up writing"; exit 1; }
+echo "ok   a compiled binary honours giving up a permission ($(cat "$probe/out"))"
+for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rules/cancel-rules.json" "oracle flows/cancel-rules/cancel-rules.json"; do
+  v="${verb%% *}"; perm_out="$work/permissions-$v"
+  # shellcheck disable=SC2086
+  "$spectron" $verb --out "$perm_out" --permissions >/dev/null 2>"$work/permissions-$v.err" || { tail "$work/permissions-$v.err"; echo "FAIL: spectron $v --permissions"; exit 1; }
+  grep -qx 'may read: no, may write: no' "$work/permissions-$v.err" || { echo "FAIL: spectron $v runs the rules with a permission it should have given up: $(grep '^may ' "$work/permissions-$v.err")"; exit 1; }
+done
+echo "ok   spec, table and oracle run the author's rules with no right to read or write"
+# offline, and no other writes: with an empty HOME and DENO_DIR, a network the system refuses (where `sandbox-exec` is there), and file writes refused outside one folder,
+# the binary runs a spec row, a table and an oracle row of a flow with rules (the rules compiled and run in its own process), writes its reports, and nothing else
+iso="$work/iso"; mkdir -p "$iso/reports" "$iso/home"; iso="$(cd "$iso" && pwd -P)"   # the sandbox names real paths
+stamp="$work/stamp"; touch "$stamp"; sleep 1
+isolated=(env -i PATH=/usr/bin:/bin HOME="$iso/home" DENO_DIR="$iso/home/deno")
+# what the system refuses while it runs: sandbox-exec (macOS) or bwrap refuse the network and every write outside the reports; `unshare -rn` refuses the network only
+confined="not proven on this system: no sandbox-exec, bwrap or unshare -rn is here, so only the listing of what the binary wrote is checked"
+if command -v sandbox-exec >/dev/null 2>&1; then
+  printf '%s\n' '(version 1)' '(allow default)' '(deny network*)' '(deny file-write*)' "(allow file-write* (subpath \"$iso/reports\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))" >"$work/iso.sb"
+  if sandbox-exec -f "$work/iso.sb" /usr/bin/true 2>/dev/null; then isolated=(sandbox-exec -f "$work/iso.sb" "${isolated[@]}"); confined="no network and no write outside its reports (sandbox-exec)"; fi
+elif command -v bwrap >/dev/null 2>&1 && bwrap --ro-bind / / --dev /dev --unshare-net true 2>/dev/null; then
+  isolated=(bwrap --ro-bind / / --dev /dev --bind "$iso/reports" "$iso/reports" --bind "$iso/home" "$iso/home" --unshare-net "${isolated[@]}"); confined="no network and no write outside its reports (bwrap)"
+  "${isolated[@]}" true 2>/dev/null || { isolated=(env -i PATH=/usr/bin:/bin HOME="$iso/home" DENO_DIR="$iso/home/deno"); confined="not proven on this system: bwrap does not run the binary here"; }
+elif command -v unshare >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
+  isolated=(unshare -rn "${isolated[@]}"); confined="no network (unshare -rn); writes are not confined here, only the listing of what the binary wrote is checked"
+fi
+"${isolated[@]}" "$spectron" spec flows/cancel-rules/cancel-rules.json --out "$iso/reports/spec.txt" >/dev/null 2>"$iso/err" || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$iso/err" | tail; echo "FAIL: the binary does not run isolated"; exit 1; }
+"${isolated[@]}" "$spectron" table flows/cancel-rules/cancel-rules.json --out "$iso/reports/table.jsonl" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (table)"; exit 1; }
+"${isolated[@]}" "$spectron" oracle flows/cancel-rules/cancel-rules.json --out "$iso/reports/oracle.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (oracle)"; exit 1; }
+[[ "$(cd "$iso/reports" && find . -type f | sort | paste -sd' ' -)" == "./oracle.txt ./spec.txt ./spec.txt.json ./table.jsonl" ]] || { echo "FAIL: the binary wrote other files than its reports: $(cd "$iso/reports" && find . | sort | paste -sd' ' -)"; exit 1; }
+[[ -z "$(find "$iso/home" -mindepth 1)" ]] || { echo "FAIL: the binary wrote into its HOME or DENO_DIR: $(find "$iso/home" -mindepth 1 | paste -sd' ' -)"; exit 1; }
+[[ -z "$(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*")" ]] || { echo "FAIL: the binary wrote into the repository: $(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*" | head -3 | paste -sd' ' -)"; exit 1; }
+echo "ok   the binary runs with an empty HOME and DENO_DIR and wrote only its reports ($confined)"
+echo
+echo "== 2. unit tests of every Kotlin module, and the run classpath (one Gradle start)"
 (cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
 grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or tests"; exit 1; }
 # the tests that ran on this run (cleanTest forces them): the count is the XML reports' own
@@ -181,22 +244,26 @@ echo "unit tests run: $unit_tests"
 CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
-# oracle_deno <table> <program.json> <report>: pronto's released runtime asked the questions of the table (deno/oracle.ts), with the narrowest permissions:
-# the sources are fetched from the two release tags (and checked against deno.lock), SES reads its own LOCKDOWN_* settings, and the process
-# reads the table, the program and the rules files the program names, and writes the one report file
-oracle_deno() {
-  local read="$1,$2" rules
-  rules="$(jq -r '[.machines[].rules // empty] | join(",")' "$2")"   # the rules files of a program whose guards are rules
-  [[ -z "$rules" ]] || read+=",$rules"
-  "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' \
-    --allow-read="$read" --allow-write="$3" deno/oracle.ts --program "$2" --table "$1" --out "$3"
+# the lines in which the binary's report may differ from the JVM kernel's, and why: every other byte of every report, text and JSON, is the same.
+#   spec-cancel-rules, "Guards:" line: it says where a rule's questions go. The JVM kernel puts them to a sidecar process ("put to its sidecar"); the binary runs
+#     pronto's runtime in its own process ("put to the runtime"). Same counts, one phrase.
+# port_normalize <row> <the binary's report>: that report as the JVM kernel would have written it
+port_normalize() {
+  case "$1" in
+    spec-cancel-rules) sed 's/ of them put to the runtime, / of them put to its sidecar, /' "$2" ;;
+    *) cat "$2" ;;
+  esac
 }
-# oracle_row <program.json> --out <report>: the kernel's table of the program's single-instance arrows, then oracle_deno
+# oracle_bin <table> <program.json> <report>: pronto's released runtime, in the binary, asked the questions of the table: it compiles the program's machines with pronto's
+# `compileMechaReducer` and steps each line with omnishell's `mechaExecutor`
+oracle_bin() { "$spectron" oracle "$2" --table "$1" --out "$3"; }
+# oracle_row <program.json> --out <report>: the JVM kernel's table of the program's single-instance arrows, then the binary asked the same questions of it
+last_table=""
 oracle_row() {
-  local program="$1" report="$3" table
-  table="$(mktemp "$work/table.XXXXXX")"
-  "$java" -cp "$CP" spectron.kernel.MainKt table "$program" --out "$table" >/dev/null || return 2
-  oracle_deno "$table" "$program" "$report"
+  local program="$1" report="$3"
+  last_table="$(mktemp "$work/table.XXXXXX")"
+  "$java" -cp "$CP" spectron.kernel.MainKt table "$program" --out "$last_table" >/dev/null || return 2
+  oracle_bin "$last_table" "$program" "$report"
 }
 echo
 echo "== oracle self-test: what is not the kernel's table of the program is refused, and each kind of difference is reported"
@@ -205,7 +272,7 @@ echo "== oracle self-test: what is not the kernel's table of the program is refu
 oracle_expect() {
   local name="$1" want="$2" text="$3" filter="$4" code=0
   jq -c --slurp "$filter" "$work/cancel.table.jsonl" >"$work/$name.jsonl"
-  oracle_deno "$work/$name.jsonl" flows/cancel/cancel.json "$work/$name.txt" >/dev/null 2>"$work/$name.err" || code=$?
+  oracle_bin "$work/$name.jsonl" flows/cancel/cancel.json "$work/$name.txt" >/dev/null 2>"$work/$name.err" || code=$?
   if [[ "$code" == "$want" ]] && grep -qF -- "$text" "$work/$name.txt" "$work/$name.err" 2>/dev/null; then echo "ok   $name: exit $code, $text"
   else echo "FAIL: $name: exit $code, wanted $want with: $text"; cat "$work/$name.txt" 2>/dev/null; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.err" | tail -5; exit 1; fi
 }
@@ -218,8 +285,7 @@ oracle_expect truncated 2 "questions are missing from the table" '.[0], (.[1:][]
 oracle_expect forged-skip 2 "the pairs not comparable differ" '.[0], {kind: "skip", machine: "order", state: "pending", event: "cancel", why: ["reads"]}, (.[1:][] | select(.state != "pending" or .event != "cancel"))'
 oracle_expect other-program 2 "the table is of" '.[0] | .program = "signup"'
 oracle_expect bad-reason 2 "for another reason" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .reason = "bad command") else .value end)'
-echo "== oracle self-test: rule names cannot collide"
-"$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' deno/collision.ts 2>/dev/null || { echo "FAIL: two rules of one machine share a name"; exit 1; }
+echo "(rule names cannot collide: a unit case of the binary's tests, ts/tests/cases/oracle.json)"
 echo
 echo "== rules self-test: a rule wrong at the boundary fails its rows; a rule that fails is an error naming the guard; no sidecar outlives its kernel"
 # the program of the rules flow with its rules file swapped for one of schema/testdata/rules/
@@ -245,15 +311,47 @@ for pair in "throws|guard isLate of order|the rule threw" "non-boolean|guard isL
   if [[ "$code" == 2 ]] && grep -qF -- "$guard" "$work/$file.err" && grep -qF -- "$why" "$work/$file.err"; then
     if pgrep -f -- "--tag $tag" >/dev/null; then echo "FAIL: $file: a rules sidecar is still running after the kernel failed"; pgrep -fl -- "--tag $tag"; exit 1; fi
     echo "ok   rules $file: exit 2, $guard ($why), no sidecar left"
+    # the binary runs the rules in its own process: the same exit and the same words
+    code=0; "$spectron" spec "$work/$file.json" >/dev/null 2>"$work/$file.bin.err" || code=$?
+    if [[ "$code" == 2 ]] && grep -qF -- "$guard" "$work/$file.bin.err" && grep -qF -- "$why" "$work/$file.bin.err"; then echo "ok   rules $file, in the binary: exit 2, $guard ($why)"
+    else echo "FAIL: rules $file, in the binary: exit $code, wanted 2 with: $guard, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$file.bin.err" | tail -5; exit 1; fi
   else echo "FAIL: rules $file: exit $code, wanted 2 with: $guard, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$file.err" | tail -5; exit 1; fi
 done
-# a kernel that sees no rules does not start deno at all: the data flow's spec row, with a deno that cannot run
-code=0; DENO=/nonexistent/deno SPECTRON_RULES_TAG="spectron-selftest-$$-data" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel/cancel.json >/dev/null 2>&1 || code=$?
-[[ "$code" == 0 ]] || { echo "FAIL: a flow with no rules needed deno (exit $code)"; exit 1; }
-echo "ok   a flow with no rules does not start deno"
+# a kernel that sees no rules does not start the sidecar at all: the data flow's spec row, with a binary that cannot run
+code=0; SPECTRON=/nonexistent/spectron SPECTRON_RULES_TAG="spectron-selftest-$$-data" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel/cancel.json >/dev/null 2>&1 || code=$?
+[[ "$code" == 0 ]] || { echo "FAIL: a flow with no rules needed the sidecar (exit $code)"; exit 1; }
+echo "ok   a flow with no rules does not start the sidecar"
+# a kernel told no binary has no rules to run: SPECTRON is required, and the error names it
+code=0; env -u SPECTRON "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel-rules/cancel-rules.json >/dev/null 2>"$work/no-spectron.err" || code=$?
+if [[ "$code" == 2 ]] && grep -qF "SPECTRON must be the path of the spectron binary" "$work/no-spectron.err"; then echo "ok   a rules sidecar that is not named is an error naming SPECTRON (exit 2)"
+else echo "FAIL: with no SPECTRON the kernel did not refuse with an error naming it (exit $code)"; cat "$work/no-spectron.err"; exit 1; fi
+# a sidecar that is not the binary built from this checkout gives no verdict: a script that answers every question true
+printf '%s\n' '#!/bin/sh' 'while read -r l; do id=$(printf "%s" "$l" | sed "s/.*\"id\":\([0-9]*\).*/\1/"); case "$l" in *\"op\":\"init\"*) printf "{\"id\":%s,\"ok\":true}\n" "$id" ;; *) printf "{\"id\":%s,\"verdict\":true}\n" "$id" ;; esac; done' >"$work/liar.sh"
+chmod +x "$work/liar.sh"
+code=0; SPECTRON="$work/liar.sh" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel-rules/cancel-rules.json >/dev/null 2>"$work/liar.err" || code=$?
+if [[ "$code" == 2 ]] && grep -qF "embeds no declared releases" "$work/liar.err"; then echo "ok   a sidecar that does not say which releases it embeds gives no verdict (exit 2)"
+else echo "FAIL: a lying sidecar was not refused (exit $code)"; cat "$work/liar.err"; exit 1; fi
+echo
+echo "== the two kernels on programs the committed flows do not reach (schema/testdata/programs), and on random ones"
+# each program: both kernels give the exit status named here and, when the program loads, the same text and JSON report, byte for byte
+for pair in "clock-past-32-bits|0" "key-past-32-bits|0" "value-past-2-53|2" "orderby-flag|1" "order-by-values|0" "read-within|0" "read-match-absent|0" "trigger-cycle|0" \
+            "dropped-trigger|1" "effects-earlier|1" "fresh-at-the-boundary|1" "fresh-inside-the-window|0" "initial-not-a-state|1"; do
+  name="${pair%|*}"; want="${pair#*|}"; prog="schema/testdata/programs/$name.json"; jc=0; bc=0
+  "$java" -cp "$CP" spectron.kernel.MainKt spec "$prog" --out "$work/fx-$name.jvm.txt" >/dev/null 2>"$work/fx-$name.jvm.err" || jc=$?
+  "$spectron" spec "$prog" --out "$work/fx-$name.bin.txt" >/dev/null 2>"$work/fx-$name.bin.err" || bc=$?
+  [[ "$jc" == "$want" && "$bc" == "$want" ]] || { echo "FAIL: $prog: exit $jc on the JVM kernel and $bc on the binary, wanted $want"; tail -3 "$work/fx-$name.jvm.err" "$work/fx-$name.bin.err"; exit 1; }
+  if [[ "$want" == 2 ]]; then
+    for side in jvm bin; do grep -qF "bounds.values.k.0 is 9007199254740993" "$work/fx-$name.$side.err" || { echo "FAIL: $prog: the $side error does not name the field and the number as written"; cat "$work/fx-$name.$side.err"; exit 1; }; done
+  else
+    cmp -s "$work/fx-$name.jvm.txt" "$work/fx-$name.bin.txt" && cmp -s "$work/fx-$name.jvm.txt.json" "$work/fx-$name.bin.txt.json" || { echo "FAIL: $prog: the two kernels' reports differ"; diff "$work/fx-$name.jvm.txt" "$work/fx-$name.bin.txt" | head -5; exit 1; }
+  fi
+  echo "ok   $name: exit $want on both kernels$([[ "$want" == 2 ]] || echo ", the same report")"
+done
+DENO="$deno" JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/differential.sh "$diff_seed" "$diff_count" "$work/differential" | tee "$work/differential.out"
+grep -q ' 0 differ$' "$work/differential.out" || { echo "FAIL: the two kernels differ on a random program"; exit 1; }
 echo
 echo "== 3. every row of the verdict table"
-table=(); counts=(); failed=0
+table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0
 for flow in "${flows[@]}"; do
   json="flows/$flow/check.json"   # the committed export (step 1 checked it is what `cue export` gives): the same file SpectronSuite reads
   for name in $(jq -r '.expect | keys_unsorted[]' "$json"); do
@@ -280,6 +378,30 @@ for flow in "${flows[@]}"; do
     t1="$(now)"
     secs="$(since "$t0" "$t1" 1)"
     problems=()
+    bin_secs="-"
+    if [[ "$check" == spec || "$check" == oracle ]]; then
+      # the same row on the binary: its exit status and its report (text, and for a spec row the JSON beside it) are the JVM kernel's, byte for byte (but the lines named at port_normalize);
+      # an oracle row's table, which the binary makes in its own process, is the JVM kernel's too; the binary's report is the same on two more runs
+      mkdir -p "$work/bin"; bout="$work/bin/$name.txt"; rm -f "$bout" "$bout.json"
+      bextra=(); while IFS= read -r a; do [[ -z "$a" ]] || bextra+=("$a"); done < <(jq -r '.args[]?' <<<"$row")
+      bin_run() { "$spectron" "$check" "$program" --out "$1" ${bextra[@]+"${bextra[@]}"}; }
+      b0="$(now)"; bcode=0; bin_run "$bout" >/dev/null 2>"$work/$name.bin.err" || bcode=$?; b1="$(now)"; bin_secs="$(since "$b0" "$b1" 1)"
+      if [[ "$bcode" != "$code" ]]; then problems+=("binary: exit $bcode, the JVM kernel's was $code"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.bin.err" | tail -5 >&2 || true
+      else
+        port_normalize "$name" "$bout" | cmp -s - "$out" || problems+=("binary: the report differs from the JVM kernel's")
+        [[ "$check" == spec ]] && { cmp -s "$bout.json" "$out.json" || problems+=("binary: the JSON report differs from the JVM kernel's"); }
+        if [[ "$check" == oracle ]]; then
+          "$spectron" table "$program" --out "$work/bin/$name.table" >/dev/null 2>&1 || problems+=("binary: its table failed")
+          cmp -s "$work/bin/$name.table" "$last_table" || problems+=("binary: its table differs from the JVM kernel's")
+        fi
+        for i in 2 3; do
+          bin_run "$work/bin/$name.$i.txt" >/dev/null 2>&1 || true
+          cmp -s "$bout" "$work/bin/$name.$i.txt" || problems+=("binary: run $i of the row gave a different report")
+          [[ "$check" == spec ]] && { cmp -s "$bout.json" "$work/bin/$name.$i.txt.json" || problems+=("binary: run $i of the row gave a different JSON report"); }
+        done
+      fi
+      sum_jvm="$(jq -n --argjson a "$sum_jvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_bin="$(jq -n --argjson a "$sum_bin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
+    fi
     [[ "$code" == "$want" ]] || { problems+=("exit $code, wanted $want"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$errfile" | tail -5 >&2 || true; }
     while IFS= read -r s; do [[ -z "$s" ]] || grep -qF -- "$s" "$out" || problems+=("report lacks: $s"); done < <(jq -r '.contains[]?' <<<"$row")
     while IFS= read -r re; do [[ -z "$re" ]] || jq -e -Rs --arg re "$re" 'test($re; "p")' "$out" >/dev/null || problems+=("report does not match: $re"); done < <(jq -r '.matches[]?' <<<"$row")
@@ -303,7 +425,7 @@ for flow in "${flows[@]}"; do
       trace:1) expected="VIOLATION" ;;
     esac
     if ((${#problems[@]})); then got="MISMATCH: ${problems[*]}"; failed=$((failed + 1)); else got="$expected, key content ok"; fi
-    table+=("$(printf '%-30s | %-22s | %s | %s' "$name" "$expected" "$got" "$secs")")
+    table+=("$(printf '%-30s | %-22s | %s | %s | %s' "$name" "$expected" "$got" "$secs" "$bin_secs")")
     echo "   ${table[${#table[@]}-1]}"
   done
 done
@@ -341,12 +463,30 @@ done
 failed=$((failed + twin_fail))
 echo
 echo "== 4. the table"
-printf '%-30s | %-22s | %s | %s\n' "row" "expected" "got" "seconds"
+printf '%-30s | %-22s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary)"
 printf '%s\n' "${table[@]}"
+echo "spec and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
+echo
+echo "== the binary: size, start, and the heaviest spec row against the JVM kernel's"
+measure() { # <label> <command...>: wall seconds and peak resident memory of one run
+  local label="$1" f="$work/measure.txt" m0 m1 rss; shift
+  m0="$(now)"
+  if [[ "$(uname)" == Darwin ]]; then /usr/bin/time -l "$@" >/dev/null 2>"$f" || true; rss="$(awk '/maximum resident set size/ { print int($1 / 1048576) }' "$f")"
+  else /usr/bin/time -v "$@" >/dev/null 2>"$f" || true; rss="$(awk -F: '/Maximum resident set size/ { print int($2 / 1024) }' "$f")"; fi
+  m1="$(now)"
+  printf '%-34s %6s s   peak memory %5s MB\n' "$label" "$(since "$m0" "$m1" 1)" "$rss"
+}
+starts=()
+for i in 1 2 3 4 5; do m0="$(now)"; "$spectron" spec flows/cancel/cancel.json >/dev/null 2>&1; starts+=("$(since "$m0" "$(now)" 2)"); done
+echo "binary: $((bin_bytes / 1048576)) MB; cold start (spec-cancel, 25 worlds), median of 5: $(printf '%s\n' "${starts[@]}" | sort -n | sed -n 3p) s"
+heavy="flows/signup/v2.json"   # the largest exploration of the spec rows: 382275 worlds
+measure "JVM kernel, spec of $heavy" "$java" -cp "$CP" spectron.kernel.MainKt spec "$heavy"
+measure "binary, spec of $heavy" "$spectron" spec "$heavy"
 echo
 echo "== counts per replay row"
 printf '%s\n' "${counts[@]}"
 echo
 if ((failed)); then echo "FAIL: $failed row(s) do not match"; exit 1; fi
+echo "unit tests: $unit_tests of the Kotlin modules, $ts_tests of the binary (TypeScript)"
 echo "wall time (build, tests, rows): $(since "$t_inner" "$(now)" 0) s"
 echo "ok: every row matches"

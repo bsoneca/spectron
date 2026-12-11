@@ -52,7 +52,7 @@ check: #Check & {
 	// optional: reactions: [{effect: "send_code", event: "verify"}]            (an event the outside world sends only in answer to an effect)
 	// optional: aborts: ["to_shipped"]                                      (env events whose writer may give up on a lost race; any other abort of an env event is a difference)
 	expect: {
-		"spec-<flow>": {check: "spec", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["  <property>: HOLDS"]}
+		"spec-<flow>": {check: "spec", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["  <property>: HOLDS"]}   // exit 1 when a chart check fails or a property is violated: pin every property
 		"seq-<flow>":  {check: "seq", adapter: "<flow>-fixed", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["Verdict: CONFORMS"]}
 		"inter-<flow>": {check: "inter", adapter: "<flow>-fixed", program: "...", exit: 0, contains: ["Verdict: CONFORMS"]}
 	}
@@ -140,16 +140,16 @@ A flow whose arrows move one instance on its own can have a row that runs a seco
 "oracle-<flow>": {check: "oracle", program: "flows/<flow>/<name>.json", exit: 0, contains: [...]}
 ```
 
-`kernel table <program.json> --out <file>` writes, for each machine, one JSON line per single-instance commit within the bounds (a state, the field values, an
+`spectron table <program.json> --out <file>` writes, for each machine, one JSON line per single-instance commit within the bounds (a state, the field values, an
 event, a payload: the kernel's answer, or `refused` with its reason) and one line per (state, event) pair it leaves out, with why (an arrow that spawns, sends or reads
-another instance). `deno/oracle.ts` derives the questions itself from the program's bounds and exits 2 unless the table holds exactly those and the same pairs not comparable. It then
-turns each machine into a pronto machine (`deno/reducer.ts`), compiles it with pronto's released compiler, steps every line with the released runtime and compares the move and
+another instance). `spectron oracle <program.json>` derives the questions itself from the program's bounds and exits 2 unless the table holds exactly those and the same pairs not comparable. It then
+turns each machine into a pronto machine (`ts/reducer.ts`), compiles it with pronto's released compiler, steps every line with the released runtime and compares the move and
 the fields; `out/<row>.txt` says how many lines agreed, and lists the pairs not compared. Exit 0 every line agrees, 1 some differ, 2 an error.
 
 Say what it proves and no more: pronto decides refusal mechanics, final states, the order of `always` alternatives and the tier; guard truth, `set` values, the absent-value
 rule, `ignore` and the encoding of the alternatives are spectron's generated code. The row catches the kernel's evaluator departing from that reading, not an error in the
 reading or in the lowering. Pin the report's counts in `contains`; the first run tells them. A disagreement is a finding about the kernel or about the generated translation: pin it as the row's
-text with a note, and do not change either side to hide it. `run.sh` runs the row three times (the table too) and needs Deno 2.9.7 (see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
+text with a note, and do not change either side to hide it. `run.sh` runs the row on the JVM kernel's table and on the binary's own (the two tables and the two reports must be the same), three times, and builds the binary with Deno 2.9.7 (see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
 `flows/guards/` is a flow for this row alone (every guard form and operator); copy it to try a guard form the other flows do not use.
 
 ### 5c. Guards written as rules
@@ -159,7 +159,7 @@ text with a note, and do not change either side to hide it. `run.sh` runs the ro
 1. Write the rules file as a pronto app writes one: a function body that returns the rules, each rule a function of `{context, event}` that answers a boolean (`return {isLate: ({context, event}) => ...}`). Jessie's restrictions apply (no `Date`, no `Math.random`, no globals): pronto's compiler refuses the file otherwise. An absent optional integer is `Number.MIN_SAFE_INTEGER`. A data spec's comparison is false on an absent operand; a rule has no such thing: pronto's state has no absent integer, so a rule that compares without looking is true on one (`event.canceled_at >= context.shipped_at` is true when the shipment is absent). Test for `Number.MIN_SAFE_INTEGER` explicitly, as `flows/cancel-rules/rules.js` does; run.sh plants the natural form and the code-side rows must fail on it. `project` and `invariant`, which pronto asks of every rules file, may be left out: the rule is asked of a fragment of a state, and spectron supplies neutral ones; a rule may not be named `project` or `invariant` (the schema refuses it).
 2. In the machine's overlay, name the file and write each guard as a rule, declaring everything it reads: `uses.fields` (context fields), `uses.event` (payload fields of the events it is taken on), `uses.clock` (the step's time in the program's unit). The rule is handed those and nothing else. `cue vet` refuses a guard that is both a `spec` and a `rule`, or neither; a rule guard without a rules file, or a rules file without a rule guard; and a `uses` that names a field or payload field that does not exist.
 3. Rows are the same as for a data flow. A `gaps` row says once that comparison mutants cannot be made for rule guards, so its mutant count is lower than the data twin's by the comparison mutants the data guards have, and `flip-guard` negates the rule's answer. An `oracle` row runs the author's rule in pronto's runtime on the translation, as it is.
-4. `run.sh` needs Deno for any row of such a flow (a flow with no rules never starts it), and a kernel started by hand needs `DENO=<binary>` when `deno` is not on the `PATH`, and the repository root as its working directory.
+4. The binary runs a flow's rules inside itself, and the repository root is its working directory (the rules file's path is the program's). A JVM kernel started by hand asks the binary for them: `SPECTRON=<the binary>` when `spectron` is not on the `PATH`.
 
 To see a wrong rule fail, copy `schema/testdata/rules/late-gt.js`'s idea: write the boundary of a comparison wrong in the rules file and run the rows that name the boundary (`run.sh`'s rules self-test does this for `isLate`).
 

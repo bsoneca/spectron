@@ -1,0 +1,651 @@
+[
+ {
+  "name": "each operator compares as ints",
+  "kind": "cmp",
+  "yes": {
+   "<": [
+    0
+   ],
+   "<=": [
+    0,
+    1
+   ],
+   "==": [
+    1
+   ],
+   "!=": [
+    0,
+    2
+   ],
+   ">=": [
+    1,
+    2
+   ],
+   ">": [
+    2
+   ]
+  }
+ },
+ {
+  "name": "an absent payload is enumerated with its values",
+  "kind": "enabled",
+  "program": {
+   "template": "ts/tests/programs/cmp.json",
+   "with": {
+    "@op": "==",
+    "@a": "$event.at",
+    "@b": "lo"
+   }
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "lo": 1
+     }
+    }
+   }
+  ],
+  "sends": [
+   {},
+   {
+    "at": 0
+   },
+   {
+    "at": 1
+   },
+   {
+    "at": 2
+   }
+  ]
+ },
+ {
+  "name": "an absent input: the first create leaves it out, then lo = 1",
+  "kind": "enabled",
+  "program": {
+   "template": "ts/tests/programs/cmp.json",
+   "with": {
+    "@op": "==",
+    "@a": "$event.at",
+    "@b": "lo"
+   }
+  },
+  "creates": [
+   {},
+   {
+    "lo": 1
+   }
+  ]
+ },
+ {
+  "name": "the chart checks accept a comparison of a payload and a field",
+  "kind": "chart",
+  "program": {
+   "template": "ts/tests/programs/cmp.json",
+   "with": {
+    "@op": "==",
+    "@a": "$event.at",
+    "@b": "lo"
+   }
+  },
+  "ok": true
+ },
+ {
+  "name": "the chart checks name an unknown payload operand",
+  "kind": "chart",
+  "program": {
+   "template": "ts/tests/programs/cmp.json",
+   "with": {
+    "@op": "==",
+    "@a": "$event.nope",
+    "@b": "lo"
+   }
+  },
+  "problems": [
+   "cmp names payload nope"
+  ]
+ },
+ {
+  "name": "the chart checks name an unknown field operand",
+  "kind": "chart",
+  "program": {
+   "template": "ts/tests/programs/cmp.json",
+   "with": {
+    "@op": "==",
+    "@a": "$event.at",
+    "@b": "nolo"
+   }
+  },
+  "problems": [
+   "cmp names nolo, not a field of m"
+  ]
+ },
+ {
+  "name": "a comparison operator outside the set is a program error",
+  "kind": "program-error",
+  "program": {
+   "template": "ts/tests/programs/cmp.json",
+   "with": {
+    "@op": "=~",
+    "@a": "$event.at",
+    "@b": "lo"
+   }
+  },
+  "file": "cmp.json",
+  "has": [
+   "cmp.json",
+   "machines.m.setup.guards.g.spec.cmp",
+   "cmp is [op, a, b]"
+  ]
+ },
+ {
+  "name": "an advance to the present is refused",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "advance": 0
+   }
+  ],
+  "expect": [
+   {
+    "applied": false,
+    "reasonHas": "advance to 0 is not after now=0"
+   }
+  ]
+ },
+ {
+  "name": "an advance moves the clock",
+  "kind": "commits",
+  "program": "flows/signup/v2.json",
+  "steps": [
+   {
+    "advance": 5
+   },
+   {
+    "advance": 5
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "not after now=5"
+   }
+  ]
+ },
+ {
+  "name": "a command for no machine is refused",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "send": {
+     "machine": "nosuch",
+     "key": 1,
+     "event": "cancel",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": false,
+    "reasonHas": "no machine nosuch"
+   }
+  ]
+ },
+ {
+  "name": "an order cannot be born in a state it may not start in",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "nosuch"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": false,
+    "reasonHas": "order cannot start in nosuch"
+   }
+  ]
+ },
+ {
+  "name": "an input the machine does not take is refused",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "nosuch": 1
+     },
+     "state": null
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": false,
+    "reasonHas": "nosuch is not an input of order"
+   }
+  ]
+ },
+ {
+  "name": "an instance is created once",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   },
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "order/1 already exists"
+   }
+  ]
+ },
+ {
+  "name": "a send to no instance is refused",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": false
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": false,
+    "reasonHas": "no instance order/1"
+   }
+  ]
+ },
+ {
+  "name": "an event the machine does not have is refused",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "nope",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "order has no event nope"
+   }
+  ]
+ },
+ {
+  "name": "an env event is not an outside one",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "to_confirmed",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "order.to_confirmed is not an outside event"
+   }
+  ]
+ },
+ {
+  "name": "an outside event is not an env one",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   },
+   {
+    "env": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "order.cancel is not an env event"
+   }
+  ]
+ },
+ {
+  "name": "an env event moves the instance",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   },
+   {
+    "env": {
+     "machine": "order",
+     "key": 1,
+     "event": "to_awaiting_payment"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "states": {
+   "order/1": "awaiting_payment"
+  }
+ },
+ {
+  "name": "a cancel at the shipment's hour is late, and moves it",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": false,
+      "canceled_at": 1
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "states": {
+   "order/1": "canceled_after_shipment"
+  }
+ },
+ {
+  "name": "a cancel before the shipment is refused: the state ignores it",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": false,
+      "canceled_at": 0
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "shipped ignores cancel"
+   }
+  ],
+  "states": {
+   "order/1": "shipped"
+  }
+ },
+ {
+  "name": "a cancel with the shipment unknown is refused for every operator",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "shipped"
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": false,
+      "canceled_at": 1
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "shipped ignores cancel"
+   }
+  ]
+ },
+ {
+  "name": "a cancel with the instant unknown is refused",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": false
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "shipped ignores cancel"
+   }
+  ]
+ },
+ {
+  "name": "a permanent cancel from a pending order",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": null
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": true
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true,
+    "violations": []
+   }
+  ],
+  "states": {
+   "order/1": "canceled"
+  }
+ },
+ {
+  "name": "a canceled order ignores a cancel, though permanent",
+  "kind": "commits",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "canceled"
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": true,
+      "canceled_at": 1
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "canceled ignores cancel"
+   }
+  ]
+ }
+]

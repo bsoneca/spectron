@@ -11,12 +11,13 @@ check: #Check & {
 	replay: {depth: 99, interleave: {prefix: 3, suffix: 2}}
 	expect: {
 		"spec-signup-v1": {
-			check: "spec", program: "flows/signup/v1.json", exit: 0
+			check: "spec", program: "flows/signup/v1.json", exit: 1
+			contains: ["  one_code: HOLDS", "  no_dropped_triggers: HOLDS"]
 			matches: ["contact_proven: VIOLATED\\n[^\\n]*\\n +shortest ledger: 4 commands", "proof_fresh: VIOLATED\\n[^\\n]*\\n +shortest ledger: 9 commands", "one_code: HOLDS"]
 		}
 		"spec-signup-v2": {
 			check: "spec", program: "flows/signup/v2.json", exit: 0
-			contains: ["  contact_proven: HOLDS", "  proof_fresh: HOLDS", "  one_code: HOLDS"]
+			contains: ["  contact_proven: HOLDS", "  proof_fresh: HOLDS", "  one_code: HOLDS", "  no_dropped_triggers: HOLDS"]
 		}
 		"seq-signup-v1-keyed": {
 			check: "seq", adapter: "signup-v1", program: "flows/signup/v1-keyed.json", exit: 1

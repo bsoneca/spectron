@@ -45,7 +45,7 @@ package spectron
 // One row of the verdict table. The row's name is the base name of its report, out/<name>.txt.
 #Expect: {
 	// spec: check 1 (kernel `spec`); seq and inter: check 2 (`replay --mode`); trace: check 3 (kernel `trace`); gaps: the check's `gaps` block;
-	// oracle: the kernel's table of single-instance arrows (`table`) asked of pronto's released runtime, and the answers compared (deno/oracle.ts)
+	// oracle: the kernel's table of single-instance arrows (`table`) asked of pronto's released runtime, and the answers compared (ts/oracle.ts)
 	check: "spec" | "seq" | "inter" | "fault" | "trace" | "gaps" | "oracle"
 	// the program the code or trace is checked against, relative to the repository root
 	program: string

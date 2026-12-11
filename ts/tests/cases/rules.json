@@ -1,0 +1,881 @@
+[
+ {
+  "name": "a rule guard is loaded as a rule with what it declares it reads",
+  "kind": "rulesLoaded",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "machine": "order",
+  "guards": {
+   "isLate": {
+    "rule": "isLate",
+    "fields": [
+     "shipped_at"
+    ],
+    "event": [
+     "canceled_at"
+    ],
+    "clock": false
+   },
+   "isPermanent": {
+    "rule": "isPermanent",
+    "fields": [],
+    "event": [
+     "permanent"
+    ],
+    "clock": false
+   }
+  },
+  "file": "flows/cancel-rules/rules.js",
+  "describe": {
+   "order": {
+    "file": "flows/cancel-rules/rules.js",
+    "context": {
+     "id": "int",
+     "shipped_at": "int?"
+    },
+    "events": {
+     "cancel": {
+      "tier": "outside",
+      "payload": {
+       "permanent": "bool",
+       "canceled_at": "int?"
+      }
+     },
+     "to_awaiting_payment": {
+      "tier": "env",
+      "payload": {}
+     },
+     "to_payment_started": {
+      "tier": "env",
+      "payload": {}
+     },
+     "to_payment_received": {
+      "tier": "env",
+      "payload": {}
+     },
+     "to_payment_settled": {
+      "tier": "env",
+      "payload": {}
+     },
+     "to_confirmed": {
+      "tier": "env",
+      "payload": {}
+     },
+     "to_shipped": {
+      "tier": "env",
+      "payload": {}
+     },
+     "to_error": {
+      "tier": "env",
+      "payload": {}
+     }
+    },
+    "rules": {
+     "isPermanent": {
+      "name": "isPermanent",
+      "fields": [],
+      "event": [
+       "permanent"
+      ],
+      "clock": false,
+      "on": [
+       "cancel"
+      ]
+     },
+     "isLate": {
+      "name": "isLate",
+      "fields": [
+       "shipped_at"
+      ],
+      "event": [
+       "canceled_at"
+      ],
+      "clock": false,
+      "on": [
+       "cancel"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a rule program passes the chart checks",
+  "kind": "chart",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "ok": true
+ },
+ {
+  "name": "a program with no rules has no rules to start",
+  "kind": "rulesLoaded",
+  "program": "flows/cancel/cancel.json",
+  "machine": "order",
+  "guards": {},
+  "noRules": true
+ },
+ {
+  "name": "the kernel takes the verdict of its rules: true",
+  "kind": "rulesFake",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "fake": "true",
+  "runs": [
+   {
+    "steps": [
+     {
+      "create": {
+       "machine": "order",
+       "key": 1,
+       "input": {
+        "shipped_at": 1
+       },
+       "state": "shipped"
+      }
+     },
+     {
+      "send": {
+       "machine": "order",
+       "key": 1,
+       "event": "cancel",
+       "payload": {
+        "permanent": false,
+        "canceled_at": 1
+       }
+      }
+     }
+    ],
+    "expect": [
+     {
+      "applied": true
+     },
+     {
+      "applied": true
+     }
+    ]
+   }
+  ],
+  "asked": [
+   "order.isLate on cancel [1] [1]"
+  ]
+ },
+ {
+  "name": "the kernel takes the verdict of its rules: false",
+  "kind": "rulesFake",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "fake": "false",
+  "runs": [
+   {
+    "steps": [
+     {
+      "create": {
+       "machine": "order",
+       "key": 1,
+       "input": {
+        "shipped_at": 1
+       },
+       "state": "shipped"
+      }
+     },
+     {
+      "send": {
+       "machine": "order",
+       "key": 1,
+       "event": "cancel",
+       "payload": {
+        "permanent": false,
+        "canceled_at": 1
+       }
+      }
+     }
+    ],
+    "expect": [
+     {
+      "applied": true
+     },
+     {
+      "applied": false
+     }
+    ]
+   }
+  ],
+  "asked": [
+   "order.isLate on cancel [1] [1]"
+  ]
+ },
+ {
+  "name": "a rule is handed the fields, the payload and the event it declares",
+  "kind": "rulesFake",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "fake": "late",
+  "runs": [
+   {
+    "steps": [
+     {
+      "create": {
+       "machine": "order",
+       "key": 1,
+       "input": {
+        "shipped_at": 1
+       },
+       "state": "shipped"
+      }
+     },
+     {
+      "send": {
+       "machine": "order",
+       "key": 1,
+       "event": "cancel",
+       "payload": {
+        "permanent": false,
+        "canceled_at": 1
+       }
+      }
+     }
+    ],
+    "expect": [
+     {
+      "applied": true
+     },
+     {
+      "applied": true
+     }
+    ]
+   },
+   {
+    "steps": [
+     {
+      "create": {
+       "machine": "order",
+       "key": 1,
+       "input": {
+        "shipped_at": 1
+       },
+       "state": "shipped"
+      }
+     },
+     {
+      "send": {
+       "machine": "order",
+       "key": 1,
+       "event": "cancel",
+       "payload": {
+        "permanent": false,
+        "canceled_at": 0
+       }
+      }
+     }
+    ],
+    "expect": [
+     {
+      "applied": true
+     },
+     {
+      "applied": false
+     }
+    ]
+   },
+   {
+    "steps": [
+     {
+      "create": {
+       "machine": "order",
+       "key": 1,
+       "input": {},
+       "state": "shipped"
+      }
+     },
+     {
+      "send": {
+       "machine": "order",
+       "key": 1,
+       "event": "cancel",
+       "payload": {
+        "permanent": false
+       }
+      }
+     }
+    ],
+    "expect": [
+     {
+      "applied": true
+     },
+     {
+      "applied": false
+     }
+    ]
+   }
+  ],
+  "asked": [
+   "order.isLate on cancel [1] [1]",
+   "order.isLate on cancel [1] [0]",
+   "order.isLate on cancel [null] [null]"
+  ]
+ },
+ {
+  "name": "a rule that fails names its guard and is never a verdict",
+  "kind": "rulesFake",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "fake": "throws",
+  "runs": [],
+  "error": "guard isLate of order: order.isLate: the rule threw",
+  "errorSteps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   },
+   {
+    "send": {
+     "machine": "order",
+     "key": 1,
+     "event": "cancel",
+     "payload": {
+      "permanent": false,
+      "canceled_at": 1
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "the real rules explore the data flow's worlds and count their questions",
+  "kind": "explore",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "expect": {
+   "worlds": 25,
+   "commits": 174,
+   "guardEvaluations": 160,
+   "rulesAsked": 160,
+   "rulesQuestions": 10,
+   "holds": {
+    "cancel_final": true
+   },
+   "sameAs": "flows/cancel/cancel.json"
+  }
+ },
+ {
+  "name": "a rules file throws.js is an error naming the guard",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/throws.js"
+    ]
+   ]
+  },
+  "error": [
+   "guard isLate of order",
+   "the rule threw"
+  ]
+ },
+ {
+  "name": "a rules file non-boolean.js is an error naming the guard",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/non-boolean.js"
+    ]
+   ]
+  },
+  "error": [
+   "guard isLate of order",
+   "must return a boolean"
+  ]
+ },
+ {
+  "name": "a rules file missing.js is an error naming the guard",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/missing.js"
+    ]
+   ]
+  },
+  "error": [
+   "order.isLate",
+   "mecha missing function isLate"
+  ]
+ },
+ {
+  "name": "a rules file reaches.js is an error naming the guard",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/reaches.js"
+    ]
+   ]
+  },
+  "error": [
+   "guard isPermanent of order",
+   "schema/testdata/rules/reaches.js",
+   "mecha rules reach Date"
+  ]
+ },
+ {
+  "name": "a rules file undeclared-read.js is an error naming the guard",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/undeclared-read.js"
+    ]
+   ]
+  },
+  "error": [
+   "guard isPermanent of order",
+   "reads canceled_at outside its contract"
+  ]
+ },
+ {
+  "name": "a rule wrong at the boundary is another verdict",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/late-gt.js"
+    ]
+   ]
+  },
+  "boundary": {
+   "steps": [
+    {
+     "create": {
+      "machine": "order",
+      "key": 1,
+      "input": {
+       "shipped_at": 1
+      },
+      "state": "shipped"
+     }
+    },
+    {
+     "send": {
+      "machine": "order",
+      "key": 1,
+      "event": "cancel",
+      "payload": {
+       "permanent": false,
+       "canceled_at": 1
+      }
+     }
+    }
+   ],
+   "expect": [
+    {
+     "applied": true
+    },
+    {
+     "applied": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "a rule wrong at the boundary takes the cancel that is later",
+  "kind": "rulesRun",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "text": [
+    [
+     "flows/cancel-rules/rules.js",
+     "schema/testdata/rules/late-gt.js"
+    ]
+   ]
+  },
+  "boundary": {
+   "steps": [
+    {
+     "create": {
+      "machine": "order",
+      "key": 1,
+      "input": {
+       "shipped_at": 1
+      },
+      "state": "shipped"
+     }
+    },
+    {
+     "send": {
+      "machine": "order",
+      "key": 1,
+      "event": "cancel",
+      "payload": {
+       "permanent": false,
+       "canceled_at": 2
+      }
+     }
+    }
+   ],
+   "expect": [
+    {
+     "applied": true
+    },
+    {
+     "applied": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "the chart checks refuse a rule guard when the machine names no rules file",
+  "kind": "chart",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "edit": [
+    {
+     "delete": "machines.order.rules"
+    }
+   ]
+  },
+  "problems": [
+   "is a rule, and order names no rules file"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule that reads a field the machine lacks",
+  "kind": "chart",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.guards.isLate.rule.fields",
+     "value": [
+      "shipped_at",
+      "nosuch"
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "rule isLate reads nosuch, not a field of order"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule that reads a payload the event lacks",
+  "kind": "chart",
+  "program": {
+   "file": "flows/cancel-rules/cancel-rules.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.guards.isLate.rule.event",
+     "value": [
+      "canceled_at",
+      "nosuch"
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "rule isLate reads payload nosuch, not carried by cancel"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rules file no guard uses",
+  "kind": "chart",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.rules",
+     "value": "flows/cancel-rules/rules.js"
+    }
+   ]
+  },
+  "problems": [
+   "names the rules file flows/cancel-rules/rules.js and no guard is a rule"
+  ]
+ },
+ {
+  "name": "the sidecar answers an init, asks, and errors by id",
+  "kind": "sidecar",
+  "lines": [
+   {
+    "id": 1,
+    "op": "init",
+    "machines": {
+     "order": {
+      "file": "flows/cancel-rules/rules.js",
+      "context": {
+       "id": "int",
+       "shipped_at": "int?"
+      },
+      "events": {
+       "cancel": {
+        "tier": "outside",
+        "payload": {
+         "permanent": "bool",
+         "canceled_at": "int?"
+        }
+       },
+       "to_awaiting_payment": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_payment_started": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_payment_received": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_payment_settled": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_confirmed": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_shipped": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_error": {
+        "tier": "env",
+        "payload": {}
+       }
+      },
+      "rules": {
+       "isPermanent": {
+        "name": "isPermanent",
+        "fields": [],
+        "event": [
+         "permanent"
+        ],
+        "clock": false,
+        "on": [
+         "cancel"
+        ]
+       },
+       "isLate": {
+        "name": "isLate",
+        "fields": [
+         "shipped_at"
+        ],
+        "event": [
+         "canceled_at"
+        ],
+        "clock": false,
+        "on": [
+         "cancel"
+        ]
+       }
+      }
+     }
+    }
+   },
+   {
+    "id": 2,
+    "op": "ask",
+    "machine": "order",
+    "rule": "isPermanent",
+    "fields": {},
+    "event": {
+     "permanent": true
+    },
+    "on": "cancel",
+    "now": 0
+   },
+   {
+    "id": 3,
+    "op": "ask",
+    "machine": "order",
+    "rule": "isPermanent",
+    "fields": {},
+    "event": {
+     "permanent": false
+    },
+    "on": "cancel",
+    "now": 0
+   },
+   {
+    "id": 4,
+    "op": "ask",
+    "machine": "order",
+    "rule": "isLate",
+    "fields": {
+     "shipped_at": 1
+    },
+    "event": {
+     "canceled_at": 1
+    },
+    "on": "cancel",
+    "now": 0
+   },
+   {
+    "id": 5,
+    "op": "ask",
+    "machine": "order",
+    "rule": "isLate",
+    "fields": {
+     "shipped_at": null
+    },
+    "event": {
+     "canceled_at": 1
+    },
+    "on": "cancel",
+    "now": 0
+   },
+   {
+    "id": 6,
+    "op": "ask",
+    "machine": "order",
+    "rule": "nosuch",
+    "fields": {},
+    "event": {},
+    "on": "cancel",
+    "now": 0
+   },
+   {
+    "id": 7,
+    "op": "nosuch"
+   },
+   {
+    "id": 8,
+    "op": "permissions"
+   }
+  ],
+  "expect": [
+   {
+    "id": 1,
+    "ok": true,
+    "pins": true
+   },
+   {
+    "id": 2,
+    "verdict": true
+   },
+   {
+    "id": 3,
+    "verdict": false
+   },
+   {
+    "id": 4,
+    "verdict": true
+   },
+   {
+    "id": 5,
+    "verdict": false
+   },
+   {
+    "id": 6,
+    "errorHas": "no rule order.nosuch"
+   },
+   {
+    "id": 7,
+    "errorHas": "unknown op nosuch"
+   },
+   {
+    "id": 8,
+    "permissions": "may read: no, may write: no"
+   }
+  ]
+ },
+ {
+  "name": "the sidecar reports a rules file that is not there at init, by id",
+  "kind": "sidecar",
+  "lines": [
+   {
+    "id": 1,
+    "op": "init",
+    "machines": {
+     "order": {
+      "file": "schema/testdata/rules/absent.js",
+      "context": {
+       "id": "int",
+       "shipped_at": "int?"
+      },
+      "events": {
+       "cancel": {
+        "tier": "outside",
+        "payload": {
+         "permanent": "bool",
+         "canceled_at": "int?"
+        }
+       },
+       "to_awaiting_payment": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_payment_started": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_payment_received": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_payment_settled": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_confirmed": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_shipped": {
+        "tier": "env",
+        "payload": {}
+       },
+       "to_error": {
+        "tier": "env",
+        "payload": {}
+       }
+      },
+      "rules": {
+       "isPermanent": {
+        "name": "isPermanent",
+        "fields": [],
+        "event": [
+         "permanent"
+        ],
+        "clock": false,
+        "on": [
+         "cancel"
+        ]
+       },
+       "isLate": {
+        "name": "isLate",
+        "fields": [
+         "shipped_at"
+        ],
+        "event": [
+         "canceled_at"
+        ],
+        "clock": false,
+        "on": [
+         "cancel"
+        ]
+       }
+      }
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "id": 1,
+    "errorHas": "absent.js"
+   }
+  ]
+ }
+]

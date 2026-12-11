@@ -1,0 +1,75 @@
+{
+ "name": "cycle",
+ "rules": "t",
+ "properties": {},
+ "bounds": {
+  "instances": 1,
+  "contacts": [],
+  "clock": [
+   0
+  ]
+ },
+ "machines": {
+  "m": {
+   "config": {
+    "id": "m",
+    "initial": "s",
+    "states": {
+     "s": {
+      "on": {
+       "go": [
+        {
+         "target": "s",
+         "actions": [
+          "kick"
+         ]
+        }
+       ],
+       "tick": [
+        {
+         "target": "s",
+         "actions": [
+          "kick"
+         ]
+        }
+       ]
+      }
+     }
+    }
+   },
+   "setup": {
+    "types": {
+     "key": "id",
+     "context": {
+      "id": "int"
+     },
+     "spawnedBy": "outside",
+     "input": [],
+     "events": {
+      "go": {
+       "tier": "outside",
+       "payload": {}
+      },
+      "tick": {
+       "tier": "inside",
+       "payload": {}
+      }
+     }
+    },
+    "reads": {},
+    "guards": {},
+    "actions": {
+     "kick": [
+      {
+       "send": {
+        "machine": "m",
+        "key": "id",
+        "event": "tick"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

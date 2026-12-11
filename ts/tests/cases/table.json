@@ -1,0 +1,193 @@
+[
+ {
+  "name": "cancel has every state, field, event and payload",
+  "kind": "table",
+  "program": "flows/cancel/cancel.json",
+  "expect": {
+   "lines": 360,
+   "skipped": [],
+   "applied": 150,
+   "refused": 210,
+   "byEvent": {
+    "cancel": 192,
+    "to_awaiting_payment": 24,
+    "to_payment_started": 24,
+    "to_payment_received": 24,
+    "to_payment_settled": 24,
+    "to_confirmed": 24,
+    "to_shipped": 24,
+    "to_error": 24
+   },
+   "refusalsAreArrows": true
+  }
+ },
+ {
+  "name": "cancel's answers are the kernel's own",
+  "kind": "table",
+  "program": "flows/cancel/cancel.json",
+  "expect": {
+   "answers": [
+    {
+     "state": "pending",
+     "fields": {
+      "shipped_at": null
+     },
+     "payload": {
+      "permanent": true,
+      "canceled_at": null
+     },
+     "event": "cancel",
+     "target": "canceled"
+    },
+    {
+     "state": "pending",
+     "fields": {
+      "shipped_at": 1
+     },
+     "payload": {
+      "permanent": false,
+      "canceled_at": 2
+     },
+     "event": "cancel",
+     "target": "canceling"
+    },
+    {
+     "state": "canceling",
+     "fields": {
+      "shipped_at": 1
+     },
+     "payload": {
+      "permanent": false,
+      "canceled_at": 2
+     },
+     "event": "cancel",
+     "target": null
+    },
+    {
+     "state": "shipped",
+     "fields": {
+      "shipped_at": 1
+     },
+     "payload": {
+      "permanent": false,
+      "canceled_at": 1
+     },
+     "event": "cancel",
+     "target": "canceled_after_shipment"
+    },
+    {
+     "state": "shipped",
+     "fields": {
+      "shipped_at": 1
+     },
+     "payload": {
+      "permanent": false,
+      "canceled_at": 0
+     },
+     "event": "cancel",
+     "target": null
+    },
+    {
+     "state": "shipped",
+     "fields": {
+      "shipped_at": null
+     },
+     "payload": {
+      "permanent": false,
+      "canceled_at": 1
+     },
+     "event": "cancel",
+     "target": null
+    },
+    {
+     "state": "shipped",
+     "fields": {
+      "shipped_at": 1
+     },
+     "payload": {
+      "permanent": false,
+      "canceled_at": null
+     },
+     "event": "cancel",
+     "target": null
+    },
+    {
+     "state": "canceled",
+     "fields": {
+      "shipped_at": 1
+     },
+     "payload": {
+      "permanent": true,
+      "canceled_at": 1
+     },
+     "event": "cancel",
+     "target": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "an arrow that spawns, sends or reads is listed, not tabled",
+  "kind": "table",
+  "program": "flows/signup/v2.json",
+  "expect": {
+   "skipped": [
+    [
+     "signup",
+     "opened",
+     "check_contact",
+     [
+      "spawn",
+      "send"
+     ]
+    ],
+    [
+     "contact_check",
+     "code_sent",
+     "verify",
+     [
+      "send"
+     ]
+    ]
+   ],
+   "lines": 1124,
+   "start": {
+    "machine": "contact_check",
+    "state": "new",
+    "event": "start",
+    "count": 108,
+    "target": "code_sent",
+    "stamp": "created_at",
+    "clock": [
+     0,
+     20,
+     40
+    ]
+   }
+  }
+ },
+ {
+  "name": "the lines are JSON, one to a line, with their answer",
+  "kind": "table",
+  "program": "flows/cancel/cancel.json",
+  "expect": {
+   "jsonl": {
+    "count": 361,
+    "header": "{\"kind\":\"table\",\"program\":\"cancel\",\"rules\":\"v1\"}",
+    "first": "{\"kind\":\"line\",\"machine\":\"order\",\"state\":\"pending\",\"fields\":{\"id\":1,\"shipped_at\":null},\"now\":0,\"event\":\"cancel\",\"tier\":\"outside\",\"payload\":{\"permanent\":false,\"canceled_at\":null},\"result\":{\"target\":\"canceling\",\"fields\":{\"id\":1,\"shipped_at\":null}},\"reason\":\"\"}",
+    "refusedEnding": "\"result\":\"refused\",\"reason\":\"canceled ignores cancel\"}"
+   }
+  }
+ },
+ {
+  "name": "the rules twin has the same table",
+  "kind": "table",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "expect": {
+   "lines": 360,
+   "applied": 150,
+   "refused": 210,
+   "skipped": []
+  }
+ }
+]

@@ -1,0 +1,13 @@
+{"name":"orderby","rules":"t","properties":{},
+ "bounds":{"instances":2,"contacts":[],"clock":[0]},
+ "machines":{"c":{
+   "config":{"id":"c","initial":"s","states":{"s":{}}},
+   "setup":{"types":{"key":"id","context":{"id":"int","f":"bool"},"spawnedBy":"outside","input":["f"],"events":{}},
+            "reads":{},"guards":{},"actions":{}}},
+  "r":{
+   "config":{"id":"r","initial":"w","states":{"w":{"on":{"check":[{"target":"hit","guard":"g","actions":["take"]}]}},"hit":{"type":"final"}}},
+   "setup":{"types":{"key":"id","context":{"id":"int","got":"int?"},"spawnedBy":"outside","input":[],
+            "events":{"check":{"tier":"outside","payload":{}}}},
+            "reads":{"rd":{"of":"c","states":["s"],"match":{},"orderBy":"f"}},
+            "guards":{"g":{"reads":["rd"],"spec":{"exists":"rd"},"note":"t"}},
+            "actions":{"take":[{"set":{"got":"rd.id"}}]}}}}}
