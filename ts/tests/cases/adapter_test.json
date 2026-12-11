@@ -1,0 +1,693 @@
+[
+ {
+  "name": "a conforming adapter passes every check it declares",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "exit": 0,
+  "ok": [
+   "hello",
+   "open",
+   "reset",
+   "steps",
+   "changes",
+   "fault",
+   "pause-run",
+   "pause-abort",
+   "observation-typing",
+   "bye",
+   "unreadable-line",
+   "parent-watch",
+   "bye-held"
+  ],
+  "contains": [
+   "0 failed"
+  ]
+ },
+ {
+  "name": "an adapter that declares less is not asked for more",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,fingerprint,batch"
+  ],
+  "exit": 0,
+  "na": [
+   "variants",
+   "changes",
+   "fault",
+   "pause-run",
+   "bye-held"
+  ]
+ },
+ {
+  "name": "a hello of the wrong protocol fails the handshake",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "bad-version"
+  ],
+  "exit": 1,
+  "only": [
+   "hello"
+  ],
+  "fail": [
+   "hello"
+  ]
+ },
+ {
+  "name": "a line that is not a reply before the first reply loses the channel",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "junk-before"
+  ],
+  "exit": 1,
+  "only": [
+   "hello"
+  ],
+  "fail": [
+   "hello"
+  ]
+ },
+ {
+  "name": "a program echo that is not the one sent fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "bad-program-echo"
+  ],
+  "exit": 1,
+  "only": [
+   "hello"
+  ],
+  "fail": [
+   "hello"
+  ]
+ },
+ {
+  "name": "a reply with another id fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "wrong-id"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "a reply with no id fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "no-id"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "a truncated reply fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "truncated"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "an adapter that dies fails the check it died in",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "die"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "an error reply to a good request fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "error-reply"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "fewer results than items fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "short-results"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "two different answers to one request fail determinism",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "flaky"
+  ],
+  "exit": 1,
+  "only": [
+   "reset"
+  ],
+  "fail": [
+   "reset"
+  ]
+ },
+ {
+  "name": "a handle given twice fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "same-snap"
+  ],
+  "exit": 1,
+  "only": [
+   "steps"
+  ],
+  "fail": [
+   "steps"
+  ]
+ },
+ {
+  "name": "a null in a world fails the typing check",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "null-field"
+  ],
+  "exit": 1,
+  "only": [
+   "observation-typing"
+  ],
+  "fail": [
+   "observation-typing"
+  ]
+ },
+ {
+  "name": "a string value in a world fails the typing check",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "string-value"
+  ],
+  "exit": 1,
+  "only": [
+   "observation-typing"
+  ],
+  "fail": [
+   "observation-typing"
+  ]
+ },
+ {
+  "name": "a fractional number in a world fails the typing check",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "float-value"
+  ],
+  "exit": 1,
+  "only": [
+   "observation-typing"
+  ],
+  "fail": [
+   "observation-typing"
+  ]
+ },
+ {
+  "name": "a first world that is not empty fails reset",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "bad-initial"
+  ],
+  "exit": 1,
+  "only": [
+   "reset"
+  ],
+  "fail": [
+   "reset"
+  ]
+ },
+ {
+  "name": "a wrong digest fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "wrong-digest"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "changes"
+  ],
+  "fail": [
+   "changes"
+  ]
+ },
+ {
+  "name": "a failed run that makes fewer calls than the dry run fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "fewer-calls"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "fault"
+  ],
+  "fail": [
+   "fault"
+  ]
+ },
+ {
+  "name": "a failed run that skips the command fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "skip-on-fail"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "fault"
+  ],
+  "fail": [
+   "fault"
+  ]
+ },
+ {
+  "name": "calls that are not the dry run's fail",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "wrong-calls"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "fault"
+  ],
+  "fail": [
+   "fault"
+  ]
+ },
+ {
+  "name": "a held run parked after its call ran fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "park-ran-call"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "pause-run"
+  ],
+  "fail": [
+   "pause-run"
+  ]
+ },
+ {
+  "name": "a held run parked at another call fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "wrong-point"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "pause-run"
+  ],
+  "fail": [
+   "pause-run"
+  ]
+ },
+ {
+  "name": "a resume that names another call fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "resume-wrong-label"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "pause-run"
+  ],
+  "fail": [
+   "pause-run"
+  ]
+ },
+ {
+  "name": "an adapter that never parks fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "never-park"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "pause-run"
+  ],
+  "fail": [
+   "pause-run"
+  ]
+ },
+ {
+  "name": "an abort that is not echoed fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "no-abort-echo"
+  ],
+  "exit": 1,
+  "only": [
+   "steps",
+   "points-record",
+   "pause-abort"
+  ],
+  "fail": [
+   "pause-abort"
+  ]
+ },
+ {
+  "name": "an adapter that is slow to end after bye fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "slow-exit"
+  ],
+  "exit": 1,
+  "only": [
+   "bye"
+  ],
+  "fail": [
+   "bye"
+  ]
+ },
+ {
+  "name": "a bye with no reply fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--mode",
+   "no-bye-reply"
+  ],
+  "exit": 1,
+  "only": [
+   "bye"
+  ],
+  "fail": [
+   "bye"
+  ]
+ },
+ {
+  "name": "an adapter that declares points and makes no outside call fails (it may skip the code)",
+  "kind": "adapterTest",
+  "adapter": [
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "exit": 1,
+  "fail": [
+   "points-record",
+   "observe-calls",
+   "fault",
+   "pause-run",
+   "pause-abort",
+   "bye-held"
+  ],
+  "contains": [
+   "no command of the program made an outside call"
+  ]
+ },
+ {
+  "name": "an adapter that declares pause and can hold no call fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--no-pause",
+   "Port.a,Port.b"
+  ],
+  "exit": 1,
+  "only": [
+   "points-record",
+   "pause-run",
+   "pause-held"
+  ],
+  "fail": [
+   "pause-run",
+   "pause-held"
+  ],
+  "contains": [
+   "pausable false"
+  ]
+ },
+ {
+  "name": "a resume answered hung fails: the kit's commands cannot deadlock",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--lock",
+   "--mode",
+   "deadlock"
+  ],
+  "exit": 1,
+  "only": [
+   "points-record",
+   "pause-run"
+  ],
+  "fail": [
+   "pause-run"
+  ],
+  "contains": [
+   "cannot deadlock",
+   "below hangMs"
+  ]
+ },
+ {
+  "name": "a failed run that says applied and leaves another world fails",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes",
+   "--fault",
+   "lie"
+  ],
+  "exit": 1,
+  "only": [
+   "points-record",
+   "fault"
+  ],
+  "fail": [
+   "fault"
+  ],
+  "contains": [
+   "applied claims the command took effect"
+  ]
+ },
+ {
+  "name": "an adapter without batch is sent one item a request",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,variants,changes"
+  ],
+  "exit": 0,
+  "ok": [
+   "steps-determinism",
+   "steps-current",
+   "changes",
+   "fault"
+  ],
+  "na": [
+   "batching"
+  ],
+  "contains": [
+   "0 failed"
+  ]
+ },
+ {
+  "name": "a check --only does not know is refused",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "only": [
+   "nosuch-check"
+  ],
+  "error": [
+   "nosuch-check",
+   "is not a check"
+  ]
+ }
+]

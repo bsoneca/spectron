@@ -5,7 +5,7 @@
 //   deno run ts/tests/fake_adapter.ts <program.json> [--name <adapter>] [--tag <t>] [--mode <m>,<m>] [--calls a,b] [--fault clean|partial|lie]
 //                                     [--refuse <event>] [--abort <event>] [--crash <event>] [--variants a,b] [--variant-refuse <v>] [--caps a,b,c]
 //                                     [--max-items n] [--item-timeout ms] [--slow-item ms] [--call-first] [--lost-update] [--early-effects] [--no-pause label,label]
-//                                     [--lock] [--abort-log <file>]
+//                                     [--lock] [--abort-log <file>] [--lax-caps]
 //
 // Where it talks: on the two named pipes the tool hands it (SPECTRON_ADAPTER_REQUESTS, SPECTRON_ADAPTER_REPLIES), else on its stdin and stdout.
 //
@@ -21,6 +21,7 @@
 //                     before that call shows it)
 //  --no-pause l,l     the outside calls with these labels cannot be held before (a runtime that cannot stop a thread there): the dry run says `pausable: false`
 //  --lock             a held command holds a lock the command that runs beside it needs: B is `blocked` while A is held, A is resumed, and B ends after it (the order A;B)
+//  --lax-caps         answers the ops of a capability it does not declare (a conforming adapter says `unsupported`)
 //  --abort-log f      each `abort` received is written to the file f (a case proves the tool sent it)
 //  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants)
 //  --max-items n      the most items the adapter says it takes in one steps    --item-timeout ms   the time it says an item takes      --slow-item ms   what an item really takes
@@ -65,15 +66,22 @@ let world: World = kernel.initialWorld();
 const snaps = new Map<number, World>();
 let nextSnap = 1;
 let observes = 0;
+let opened = false;
 let stepsSeen = 0;
 /** The command held at an outside call: the world before it ran, the world after (what it computed), its reply and what it is. */
-let held: { run: number; cmd: Cmd; variant: string; base: World; end: World; reply: Reply; k: number; labels: string[]; b: { cmd: Cmd; variant: string } | null; shown: World } | null = null;
+let held: { run: number; origin: unknown; cmd: Cmd; variant: string; base: World; end: World; reply: Reply; k: number; labels: string[]; b: { cmd: Cmd; variant: string } | null; shown: World } | null = null;
 /** What the code showed after the last item, and what each kept handle showed: what an observation of changes is relative to. */
 let lastObs: Observed | null = null;
 const handleObs = new Map<number, Observed>();
 const noPause = new Set(list("--no-pause"));
 
 // ---- the channel
+
+// An adapter ends with the process that started it: where that process is gone, so is this one (the pipes stay open, the tool holds both ends of them).
+{
+  const parent = Deno.ppid;
+  Deno.unrefTimer(setInterval(() => { if (Deno.ppid !== parent) Deno.exit(0); }, 100));
+}
 
 const requestsPath = Deno.env.get("SPECTRON_ADAPTER_REQUESTS");
 const repliesPath = Deno.env.get("SPECTRON_ADAPTER_REPLIES");
@@ -191,6 +199,11 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
   if (mode("wrong-id")) return say({ id: id + 1, results: [] });
   const results: unknown[] = [];
   for (const item of req.items) {
+    const want = item.points as "none" | "record" | { fail: number };
+    const missing = item.observe === "changes" && !caps.includes("changes") ? "changes" : want !== "none" && !caps.includes("points") ? "points" : typeof want === "object" && !caps.includes("fault") ? "fault" : null;
+    if (missing !== null && !args.includes("--lax-caps")) return say({ id, error: { kind: "unsupported", message: `${missing} is not declared` } });
+  }
+  for (const item of req.items) {
     if (opt("--slow-item")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(opt("--slow-item")));
     const cmd = cmdOf(item.cmd as never);
     const from = item.from;
@@ -270,7 +283,7 @@ function start(id: number, req: { run: number; from: unknown; cmd: never; varian
   const end = world;
   if (mode("never-park") || record.length < req.park) return say({ id, run: req.run, finished: { reply, calls: mode("never-park") ? 0 : record.length } });
   const early = args.includes("--early-effects") && req.park >= 2;
-  held = { run: req.run, cmd, variant, base, end, reply, k: req.park, labels: record, b: null, shown: world };
+  held = { run: req.run, origin: req.from, cmd, variant, base, end, reply, k: req.park, labels: record, b: null, shown: world };
   // what is written while the command is held: nothing, but with early effects its effect; a lie writes more
   if (early || mode("park-ran-call") || mode("resume-unasked")) world = end; else world = base;
   let shown = mode("park-ran-call") ? end : mode("resume-unasked") || mode("b-before-park") ? (early ? end : base) : world;
@@ -325,12 +338,45 @@ async function serve() {
       const line = carry.slice(0, i);
       carry = carry.slice(i + 1);
       if (line.trim() === "") continue;
-      const req = JSON.parse(line);
+      let req: Record<string, unknown> & { id: number; op: string; items: Record<string, unknown>[] };
+      try { req = JSON.parse(line); } catch { req = null as never; }
+      if (req === null || typeof req !== "object" || Array.isArray(req) || !Number.isSafeInteger(req.id)) { say({ id: null, error: { kind: "bad-request", message: "a request is a JSON object with an integer id" } }); continue; }
       const id = req.id as number;
+      const refuse = (kind: string, message: string) => { say({ id, error: { kind, message } }); };
+      if (req.op === "hello" && typeof req.protocol === "string" && !/^spectron-adapter\/1(\.[0-9]+)?$/.test(req.protocol)) { refuse("bad-request", `this adapter speaks spectron-adapter/1, not ${req.protocol}`); continue; }
+      if (["observe", "reset", "steps", "variants", "start", "resume", "abort"].includes(req.op) && !opened) { refuse("bad-request", `${req.op} before open`); continue; }
+      if (held !== null && (req.op === "reset" || req.op === "open")) { refuse("bad-request", `${req.op} while a run is held`); continue; }
+      if (held !== null && req.op === "release" && Array.isArray(req.snaps) && req.snaps.includes(held.origin as number)) { refuse("bad-request", "the handle the held run was started from"); continue; }
+      if (req.op === "release" && !Array.isArray(req.snaps)) { refuse("bad-request", "snaps is a list"); continue; }
+      if (req.op === "steps") {
+        const items = req.items;
+        const bad = (m: string) => { refuse("bad-request", m); return true; };
+        if (!Array.isArray(items)) { bad("items is a list"); continue; }
+        if (held !== null && (items.length !== 1 || items[0].from !== "current" || items[0].points !== "none" || items[0].keep === true) && bad("beside a held run a steps is one item from current, points none, no keep")) continue;
+        // an adapter that does not declare batch is sent one item at a time; this one says so when it is sent more
+        if (held === null && items.length > 1 && !caps.includes("batch") && !args.includes("--lax-caps")) { refuse("unsupported", "batch is not declared: one item a request"); continue; }
+        let stop = false;
+        for (const [i, it] of items.entries()) {
+          const c = it?.cmd as Record<string, { key?: unknown }> | undefined;
+          const body = c === undefined || c === null ? undefined : Object.values(c)[0];
+          const now = it?.now as number;
+          const pts = it?.points as unknown;
+          if (it === null || typeof it !== "object" || c === undefined || typeof c !== "object" || c === null) stop = bad(`item ${i}: no command`);
+          else if (!Number.isSafeInteger(now) || now < 0 || now > 2 ** 31 - 1) stop = bad(`item ${i}: now is from 0 to 2^31 - 1`);
+          else if (body !== null && typeof body === "object" && body.key !== undefined && (!Number.isSafeInteger(body.key) || (body.key as number) < -(2 ** 31) || (body.key as number) >= 2 ** 31)) stop = bad(`item ${i}: key is an integer of 32 bits`);
+          else if (typeof pts === "object" && pts !== null && !((pts as { fail: number }).fail >= 1)) stop = bad(`item ${i}: fail is 1 or more`);
+          else if (it.from !== "current" && !snaps.has(it.from as number)) { refuse("not-found", `item ${i}: no snapshot ${it.from}`); stop = true; }
+          if (stop) break;
+        }
+        if (stop) continue;
+      }
       switch (req.op) {
         case "hello": hello(id, req); break;
-        case "open": say({ id, ok: true }); break;
-        case "variants": say({ id, variants: req.cmds.map((c: { send?: unknown }) => (c.send && variants.length ? ["", ...variants] : [""])) }); break;
+        case "open":
+          if (req.adapter !== (mode("other-name") ? "something-else" : name)) { refuse("not-found", `no adapter ${req.adapter}`); break; }
+          if (req.mutant !== undefined && req.mutant !== "m1") { refuse("not-found", `no mutant ${req.mutant}`); break; }
+          opened = true; say({ id, ok: true }); break;
+        case "variants": if (!caps.includes("variants") && !args.includes("--lax-caps")) { say({ id, error: { kind: "unsupported", message: "variants is not declared" } }); break; } say({ id, variants: req.cmds.map((c: { send?: unknown }) => (c.send && variants.length ? ["", ...variants] : [""])) }); break;
         case "reset": {
           world = kernel.initialWorld();
           snaps.set(nextSnap, world);
@@ -341,7 +387,7 @@ async function serve() {
         }
         case "observe": { const o = (held !== null ? observeWorld(held.shown) : observe()) as Observed; if (held === null) lastObs = o; say({ id, observe: o }); break; }
         case "steps": steps(id, req); break;
-        case "start": start(id, req); break;
+        case "start": if (!caps.includes("pause") && !args.includes("--lax-caps")) { say({ id, error: { kind: "unsupported", message: "pause is not declared" } }); break; } start(id, req); break;
         case "resume": resume(id, req); break;
         case "abort": {
           if (opt("--abort-log") !== undefined) Deno.writeTextFileSync(opt("--abort-log")!, `abort ${req.run}\n`, { append: true });

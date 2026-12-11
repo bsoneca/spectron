@@ -101,18 +101,26 @@ class Scheduler(private val waitMs: Long = 2000) {
         } finally {
             // a parked A is cancelled first: it leaves its port with Cancelled and lets go of what it holds, so that a B waiting for it can go on and end;
             // then the threads are interrupted, A before B, and joined
-            if (parked.get()) { cancelled.set(true); toA.offer(false, waitMs, TimeUnit.MILLISECONDS) }
-            for (t in listOf(thread) + bThreads) endThread(t, waitMs)
+            // one deadline for the whole unwind: the hand-over, A's own end and the interrupts together take at most waitMs (see HeldRun.unwind)
+            val end = System.nanoTime() + waitMs * 1_000_000
+            if (parked.get()) { cancelled.set(true); toA.offer(false, msUntil(end), TimeUnit.MILLISECONDS); thread.join(msUntil(midway(end))) } // a cancelled A ends on its own before any interrupt
+            endThreads(listOf(thread) + bThreads, end)
             if ((bThreads + thread).any { it.isAlive } || kept.get()) throw KeptRunning("a command went on running after the run was given up")
         }
     }
 }
 
 /**
- * Ends a thread of a run that was given up: interrupted again and again until it ends or `waitMs` has passed, because one that catches the interrupt (a use case that turns every exception
- * into a reply) goes on to the next blocking call with its flag cleared.
+ * Ends the threads of a run that was given up, by the deadline `end` (System.nanoTime): each is interrupted again and again until it ends or the deadline has passed, because one that
+ * catches the interrupt (a use case that turns every exception into a reply) goes on to the next blocking call with its flag cleared. The threads share the deadline: the whole
+ * unwind takes at most the time it was given, however many threads there are.
  */
-internal fun endThread(t: Thread, waitMs: Long) {
-    val end = System.nanoTime() + waitMs * 1_000_000
-    while (t.isAlive && System.nanoTime() < end) { t.interrupt(); t.join(10) }
+internal fun endThreads(ts: List<Thread>, end: Long) {
+    while (ts.any { it.isAlive } && System.nanoTime() < end) for (t in ts) if (t.isAlive) { t.interrupt(); t.join(10) }
 }
+
+/** The milliseconds left until the deadline `end` (System.nanoTime), at least 1: `join(0)` and `offer(0)` would mean for ever and not at all. */
+internal fun msUntil(end: Long): Long = maxOf(1L, (end - System.nanoTime()) / 1_000_000)
+
+/** The instant halfway from now to the deadline `end`: a cancelled A gets that long to end on its own, and the interrupts the rest. */
+internal fun midway(end: Long): Long { val now = System.nanoTime(); return now + maxOf(0L, end - now) / 2 }

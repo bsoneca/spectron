@@ -5,3 +5,6 @@ build/
 .idea/
 .DS_Store
 dist/
+__pycache__/
+*.pyc
+isolate-*.log

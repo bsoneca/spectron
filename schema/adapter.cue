@@ -138,4 +138,4 @@ package spectron
 #AbortReply: {id: int, run: int, ok: true, leaked?: bool, ...}
 // the kinds this version names are: bad-request (a request the adapter cannot read or that is out of range or out of order), unsupported (an op or a capability it has not),
 // not-found (a name or a handle it does not know), internal (its own failure); the tool reads any other kind as an error too, and prints it
-#ErrorReply: {id: int, error: {kind: string, message: string, ...}, ...}
+#ErrorReply: {id: int | null, error: {kind: string, message: string, ...}, ...}

@@ -27,6 +27,7 @@ import { CheckError, parseCheck } from "../flowcheck.ts";
 import { replayRow } from "../replaycmd.ts";
 import { canonText, digestOf } from "../canon.ts";
 import { ReplayError } from "../replay.ts";
+import { adapterTest, BUILT_IN_PROGRAM } from "../adaptertest.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -534,6 +535,39 @@ const kinds: Record<string, Run> = {
       assert.equal(sent.split("\n").filter((l) => l !== "").length, e.aborted, `the adapter was sent ${JSON.stringify(sent)}, and ${e.aborted} abort(s) were expected`);
     }
     // the adapter is not running any more
+    const left = new Deno.Command("pgrep", { args: ["-f", "--", tag], stdout: "piped", stderr: "piped" }).outputSync();
+    assert.equal(left.code, 1, `a process of ${tag} is still running: ${new TextDecoder().decode(left.stdout)}`);
+  },
+  /**
+   * The conformance kit (`spectron adapter-test`, ts/adaptertest.ts) against the scripted adapter, with the misbehaviour `adapter` asks for. `only` names the checks that run
+   * (the handshake, open, reset and steps always do); `ok` and `fail` are checks that must pass and fail, `na` those not applicable; `error`, the words of the kit's refusal to
+   * run (an `only` it does not know). No process of this case's tag is left.
+   */
+  async adapterTest(c) {
+    const tag = `spectron-kit-${Deno.pid}-${++fakeCount}`;
+    const cmd = [
+      Deno.execPath(), "run", "--frozen", "--config", "ts/deno.json", "--allow-read", "--allow-write", "--allow-env", "--allow-import=raw.githubusercontent.com",
+      "ts/tests/fake_adapter.ts", "ts/tests/programs/chain.json", ...(c.adapter ?? []), "--tag", tag,
+    ].join(" ");
+    const lines: string[] = [];
+    const run = () => adapterTest({
+      adapterCmd: cmd, adapter: null, channel: c.channel ?? "pipes", programText: BUILT_IN_PROGRAM, programName: "the built-in program", timeoutMs: c.timeout ?? 4000, hangMs: 100,
+      only: c.only ?? [],
+    }, async (l) => { lines.push(l); });
+    if (c.error !== undefined) {
+      // the kit refuses to run: no adapter is started, and the error says why
+      await assert.rejects(run, (e: unknown) => e instanceof AdapterError && [].concat(c.error).every((w: string) => e.message.includes(w)), c.error);
+      assert.equal(lines.length, 0, `the kit ran:\n${lines.join("\n")}`);
+      return;
+    }
+    const exit = await run();
+    const text = lines.join("\n");
+    assert.equal(exit, c.exit, `exit; the output:\n${text}`);
+    for (const id of c.ok ?? []) assert.ok(lines.some((l) => l.startsWith(`ok   ${id} `)), `${id} did not pass:\n${text}`);
+    for (const id of c.fail ?? []) assert.ok(lines.some((l) => l.startsWith(`FAIL ${id} `)), `${id} did not fail:\n${text}`);
+    for (const id of c.na ?? []) assert.ok(lines.some((l) => l.startsWith(`n/a  ${id} `)), `${id} was not n/a:\n${text}`);
+    for (const w of c.contains ?? []) assert.ok(text.includes(w), `the output lacks "${w}":\n${text}`);
+    assert.ok(text.includes("what this kit cannot establish"), "the output says what the kit cannot establish");
     const left = new Deno.Command("pgrep", { args: ["-f", "--", tag], stdout: "piped", stderr: "piped" }).outputSync();
     assert.equal(left.code, 1, `a process of ${tag} is still running: ${new TextDecoder().decode(left.stdout)}`);
   },

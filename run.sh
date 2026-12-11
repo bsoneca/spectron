@@ -12,10 +12,16 @@
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
 # Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (`deno` on PATH, or DENO=<the binary>; it builds
 # and tests the binary, and the first run fetches pronto's and omnishell's released sources by tag, and a few npm packages, into Deno's cache; the binary needs no Deno),
-# jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
+# python3 3.9 or newer (the Python adapter, adapters/python; standard library only), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
+
+# the Python adapter's one tool: python3, 3.9 or newer, standard library only
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 is missing: the Python adapter (adapters/python) needs python3 3.9 or newer on PATH"; exit 1; }
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || { echo "FAIL: python3 is $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])'), the Python adapter (adapters/python) needs python3 3.9 or newer"; exit 1; }
+py_version="$(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+export PYTHONDONTWRITEBYTECODE=1
 
 now() { jq -n 'now * 1000 | floor / 1000'; }
 since() { jq -n --argjson a "$1" --argjson b "$2" --argjson d "$3" '($b - $a) * pow(10; $d) | round / pow(10; $d)'; }
@@ -574,7 +580,9 @@ rm -f "$work/abort.log"; code=0
 echo "ok   a row that stops with a run held sends abort (the adapter received: $(head -1 "$work/abort.log"))"
 echo
 echo "== 3. every row of the verdict table"
-table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0; sum_rjvm=0; sum_rbin=0; heavy_rjvm=0; heavy_rbin=0; heavy_name=""; sum_ijvm=0; sum_ibin=0; heavy_ijvm=0; heavy_ibin=0; heavy_iname=""; inter_rows=0
+table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0; sum_rjvm=0; sum_rbin=0; heavy_rjvm=0; heavy_rbin=0; heavy_name=""; sum_ijvm=0; sum_ibin=0; heavy_ijvm=0; heavy_ibin=0; heavy_iname=""; inter_rows=0; py_rows=0; sum_py=0; sum_pyjvm=0
+py_cmd="python3 -B $here/adapters/python/host.py"
+py_adapters="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from standin_cancel import served; print(" ".join(s.name for s in served()))' "$here/adapters/python")"
 for flow in "${flows[@]}"; do
   json="flows/$flow/check.json"   # the committed export (step 1 checked it is what `cue export` gives): the same file SpectronSuite reads
   for name in $(jq -r '.expect | keys_unsorted[]' "$json"); do
@@ -601,7 +609,7 @@ for flow in "${flows[@]}"; do
     t1="$(now)"
     secs="$(since "$t0" "$t1" 1)"
     problems=()
-    bin_secs="-"
+    bin_secs="-"; py_secs="-"
     if [[ "$check" == seq || "$check" == fault || "$check" == inter ]]; then
       # the same row through the adapter protocol: the binary decides (the model, the enumeration, the comparison, the verdict) and the JVM adapter host answers for the code under test.
       # The JVM kernel's in-process replay above is the reference: the binary's exit status and report are its, byte for byte, and the binary gives the same report on two more runs
@@ -620,6 +628,24 @@ for flow in "${flows[@]}"; do
           cmp -s "$bout" "$work/bin/$name.$i.txt" || problems+=("binary through the adapter: run $i of the row gave a different report")
         done
       fi
+      # the same row once more, with the adapter written in Python (adapters/python) in place of the JVM host: the binary's report is the JVM adapter's, except the line that says which
+      # adapter answered (the implementation and the digests of its sources are its own); the same exit status, the same counts, and the same report on two more runs
+      py_secs="-"
+      case " $py_adapters " in *" $adapter "*)
+        pout="$work/py/$name.txt"; mkdir -p "$work/py"; rm -f "$pout"
+        py_run() { "$spectron" replay --adapter "$adapter" --adapter-cmd "$py_cmd" --spec "$program" --mode "$check" --check "$json" --out "$1" ${bextra[@]+"${bextra[@]}"}; }
+        p0="$(now)"; pcode=0; py_run "$pout" >/dev/null 2>"$work/$name.py.err" || pcode=$?; p1="$(now)"; py_secs="$(since "$p0" "$p1" 1)"
+        if [[ "$pcode" != "$code" ]]; then problems+=("Python adapter: exit $pcode, the JVM adapter's was $code"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.py.err" | tail -5 >&2 || true
+        else
+          sed '/^Adapter: /d' "$pout" | cmp -s - <(sed '/^Adapter: /d' "$bout") || { problems+=("Python adapter: the report differs from the JVM adapter's"); diff <(sed '/^Adapter: /d' "$bout") <(sed '/^Adapter: /d' "$pout") | head -5 >&2 || true; }
+          grep -q '^Adapter: ' "$pout" || problems+=("Python adapter: the report does not say which adapter answered")
+          for i in 2 3; do
+            py_run "$work/py/$name.$i.txt" >/dev/null 2>&1 || true
+            cmp -s "$pout" "$work/py/$name.$i.txt" || problems+=("Python adapter: run $i of the row gave a different report")
+          done
+        fi
+        py_rows=$((py_rows + 1)); sum_py="$(jq -n --argjson a "$sum_py" --argjson b "$py_secs" '(($a + $b) * 10 | round) / 10')"; sum_pyjvm="$(jq -n --argjson a "$sum_pyjvm" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')" ;;
+      esac
       if [[ "$check" == inter ]]; then
         inter_rows=$((inter_rows + 1))
         sum_ijvm="$(jq -n --argjson a "$sum_ijvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_ibin="$(jq -n --argjson a "$sum_ibin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
@@ -676,7 +702,7 @@ for flow in "${flows[@]}"; do
       trace:1) expected="VIOLATION" ;;
     esac
     if ((${#problems[@]})); then got="MISMATCH: ${problems[*]}"; failed=$((failed + 1)); else got="$expected, key content ok"; fi
-    table+=("$(printf '%-30s | %-22s | %s | %s | %s' "$name" "$expected" "$got" "$secs" "$bin_secs")")
+    table+=("$(printf '%-30s | %-22s | %s | %s | %s | %s' "$name" "$expected" "$got" "$secs" "$bin_secs" "$py_secs")")
     echo "   ${table[${#table[@]}-1]}"
   done
 done
@@ -741,12 +767,60 @@ twin_rows cancel-rules 0
 twin_rows cancel-app 1
 failed=$((failed + twin_fail))
 echo
+echo "== a second language: the Python adapter's unit tests, the conformance kit on every adapter, and no process left"
+# adapters/python is written from docs/adapter-protocol.md alone (standard library only); its unit tests are stdlib unittest
+py_unit="$(python3 -B -m unittest discover -s adapters/python/tests 2>&1)" || { echo "FAIL: the Python adapter's unit tests:"; echo "$py_unit" | tail -15; exit 1; }
+py_tests="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' <<<"$py_unit")"
+echo "ok   the Python adapter's unit tests: $py_tests (python3 $py_version)"
+# `spectron adapter-test`: a scripted session against the adapter command, one line a check. Exit 0 when every check passes (a check of a capability the adapter does not declare is n/a, not a pass)
+kit() { # <label> <wanted exit> <adapter-test args...>
+  local label="$1" want="$2" kc=0; shift 2
+  "$spectron" adapter-test "$@" >"$work/kit.txt" 2>"$work/kit.err" || kc=$?
+  [[ "$kc" == "$want" ]] || { echo "FAIL: the kit on $label: exit $kc, wanted $want"; grep -v '^ok ' "$work/kit.txt" | head -12; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/kit.err" | tail -4; exit 1; }
+  if [[ "$want" == 2 ]]; then # the kit did not run, so it established nothing: it says why, as an error
+    grep -q '^error: ' "$work/kit.err" || { echo "FAIL: the kit on $label (exit 2) does not say why it could not run"; exit 1; }
+    echo "ok   the kit on $label: exit 2, $(grep '^error: ' "$work/kit.err" | head -1 | cut -c1-90)"; return
+  fi
+  grep -q '^what this kit cannot establish' "$work/kit.txt" || { echo "FAIL: the kit's output on $label does not say what it cannot establish"; exit 1; }
+  echo "ok   the kit on $label: exit $kc, $(grep -E '^[0-9]+ ok, ' "$work/kit.txt")"
+}
+for a in cancel-v1 cancel-fixed-env-cas cancel-fixed-suspend; do
+  kit "the JVM adapter, $a" 0 --adapter-cmd "$adapter_cmd" --adapter "$a" --program flows/cancel/cancel.json
+  kit "the Python adapter, $a (pipes)" 0 --adapter-cmd "$py_cmd" --adapter "$a" --program flows/cancel/cancel.json
+done
+kit "the Python adapter, cancel-fixed (stdio)" 0 --adapter-cmd "$py_cmd" --adapter cancel-fixed --program flows/cancel/cancel.json --adapter-channel stdio
+# the kit's other exits: a failure is 1 (the scripted adapter with a lie it can tell), what it cannot run is 2
+fake_cmd="$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --calls Port.a,Port.b --caps snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+kit "the scripted adapter, conforming" 0 --adapter-cmd "$fake_cmd"
+for lie in bad-initial wrong-digest wrong-calls null-field flaky; do
+  kit "the scripted adapter lying ($lie)" 1 --adapter-cmd "$fake_cmd --mode $lie"
+  grep -q '^FAIL ' "$work/kit.txt" || { echo "FAIL: the kit exits 1 on $lie and prints no FAIL line"; exit 1; }
+done
+kit "a command that is no adapter" 1 --adapter-cmd "true"
+kit "a missing command" 2 --adapter-cmd "/no/such/adapter-command"
+kit "no command" 2
+# no process left: the Python adapter ends with the process that started it, even killed (SIGKILL), and while its pipes are open
+py_tag="spectron-py-orphan-$$"
+"$spectron" replay --adapter cancel-fixed --adapter-cmd "$py_cmd --tag $py_tag" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --out "$work/orphan.txt" >/dev/null 2>&1 &
+orphan_pid=$!
+caught=0
+for _ in $(seq 1 100); do
+  # a child of the tool carrying the tag: the tool's own command line carries it too, inside --adapter-cmd
+  if pgrep -P "$orphan_pid" -f -- "--tag $py_tag" >/dev/null && kill -0 "$orphan_pid" 2>/dev/null; then caught=1; break; fi
+  sleep 0.1
+done
+((caught)) || { echo "FAIL: the Python adapter was not running while its tool was (the orphan check proves nothing)"; kill "$orphan_pid" 2>/dev/null || true; wait "$orphan_pid" 2>/dev/null || true; exit 1; }
+kill -9 "$orphan_pid"; wait "$orphan_pid" 2>/dev/null || true
+for _ in $(seq 1 50); do pgrep -f -- "--tag $py_tag" >/dev/null || break; sleep 0.1; done
+! pgrep -f -- "--tag $py_tag" >/dev/null || { echo "FAIL: a Python adapter outlived the tool that started it (SIGKILL):"; pgrep -fl -- "--tag $py_tag"; exit 1; }
+echo "ok   the tool killed with the Python adapter running: no adapter process of tag $py_tag is left"
 echo "== 4. the table"
 row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
-printf '%-30s | %-22s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary)"
+printf '%-30s | %-22s | %s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary, JVM adapter)" "seconds (binary, Python adapter)"
 printf '%s\n' "${table[@]}"
 echo "spec, trace and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
 echo "$inter_rows inter rows, in process on the JVM and through the adapter protocol on the binary: $sum_ijvm s and $sum_ibin s; the heaviest, $heavy_iname: $heavy_ijvm s and $heavy_ibin s"
+echo "$py_rows rows through the Python adapter (python3 $py_version): $sum_py s, the same rows through the JVM adapter: $sum_pyjvm s"
 echo "seq and fault rows, in process on the JVM and through the adapter protocol on the binary (each is its own start of the JVM): $sum_rjvm s and $sum_rbin s; the heaviest, $heavy_name: $heavy_rjvm s and $heavy_rbin s, $(jq -n --argjson a "$heavy_rjvm" --argjson b "$heavy_rbin" '($b / $a * 100 | round) / 100')x"
 jq -en --argjson a "$heavy_rjvm" --argjson b "$heavy_rbin" '$b <= $a * 1.5' >/dev/null || echo "note: the heaviest row through the adapter protocol takes more than 1.5x the in-process replay (the run was not alone on the machine, or the batch is too small)"
 echo
