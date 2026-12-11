@@ -1,0 +1,42 @@
+Trace check of flows/cancel/traces/bad.jsonl
+specification: flows/cancel-rules/cancel-rules.json (cancel_rules, rules v1)
+covers: order=all; coverage: order=partial
+2 rows, 2 steps checked
+steps: 1 allowed, 0 outside flow, 0 not covered, 1 violation; 0 with unrecorded moves assumed, 0 allowed assuming a value the trace left out
+
+Steps that are not plainly allowed (--verbose lists every step):
+  2. t=1  order/7 canceled -> canceling
+       VIOLATION
+
+Verdict: VIOLATION at step 2 (line 3): order/7 canceled -> canceling
+  property cancel_final
+  order/7 left canceled for canceling, and cancel_final says a canceled or canceled_after_shipment instance stays
+  What the specification allows from the worlds before this step:
+    worlds before the step: 2
+    t=1  order/7 canceled
+    from order/7 canceled:
+      send order/7 cancel {permanent=false}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=0}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=1}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=2}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=0}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=1}: refused (canceled ignores cancel)
+      send order/7 cancel {permanent=true, canceled_at=2}: refused (canceled ignores cancel)
+      env order/7 to_awaiting_payment: refused (canceled ignores to_awaiting_payment)
+      env order/7 to_payment_started: refused (canceled ignores to_payment_started)
+      env order/7 to_payment_received: refused (canceled ignores to_payment_received)
+      env order/7 to_payment_settled: refused (canceled ignores to_payment_settled)
+      env order/7 to_confirmed: refused (canceled ignores to_confirmed)
+      env order/7 to_shipped: refused (canceled ignores to_shipped)
+      env order/7 to_error: refused (canceled ignores to_error)
+  Where the specification decides this (--where):
+    @spec property cancel_final  flows/cancel/shared.cue:77
+    @spec order/7 order.canceled.cancel ignored  flows/cancel/shared.cue:30  (8 commands)
+    @spec order/7 order.canceled: no arrow of to_awaiting_payment  flows/cancel/shared.cue:30
+    @spec order/7 order.canceled: no arrow of to_payment_started  flows/cancel/shared.cue:30
+    @spec order/7 order.canceled: no arrow of to_payment_received  flows/cancel/shared.cue:30
+    @spec order/7 order.canceled: no arrow of to_payment_settled  flows/cancel/shared.cue:30
+    @spec order/7 order.canceled: no arrow of to_confirmed  flows/cancel/shared.cue:30
+    @spec order/7 order.canceled: no arrow of to_shipped  flows/cancel/shared.cue:30
+    @spec order/7 order.canceled: no arrow of to_error  flows/cancel/shared.cue:30

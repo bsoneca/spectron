@@ -1,0 +1,57 @@
+{
+  "program" : "5e7e672cc5a6d6536cff5e6bbd49dd8fc27623e627da48a05b75f43d7d36701c",
+  "files" : {
+    "flows/signup/shared.cue" : "1af00015c48374419db8b345a2640f31e9d06682a6a163159e011701d73a470a",
+    "flows/signup/v1-keyed.cue" : "eb3aa81fb3201653d814ae47791489a273544d060439c7cacc10c7846e4edfc1",
+    "flows/signup/v1.patch.cue" : "0be96e29b2e4df4b3d0686975d33c229041bd7a8ad8017c49265b1c3dd7090c7"
+  },
+  "arrows" : {
+    "contact_check.code_sent.verify#0" : "flows/signup/v1-keyed.cue:26",
+    "contact_check.code_sent.verify#1" : "flows/signup/v1-keyed.cue:27",
+    "contact_check.new.start#0" : "flows/signup/v1-keyed.cue:18",
+    "contact_check.new.start#1" : "flows/signup/v1-keyed.cue:19",
+    "contact_check.new.start#2" : "flows/signup/v1-keyed.cue:20",
+    "signup.checking.contact_bad#0" : "flows/signup/shared.cue:24",
+    "signup.checking.contact_ok#0" : "flows/signup/shared.cue:23",
+    "signup.opened.check_contact#0" : "flows/signup/shared.cue:18"
+  },
+  "guards" : {
+    "contact_check.approved" : "flows/signup/v1-keyed.cue:68",
+    "contact_check.rejected" : "flows/signup/v1-keyed.cue:69",
+    "contact_check.reusable" : "flows/signup/v1-keyed.cue:67",
+    "contact_check.skippedTrusted" : "flows/signup/v1-keyed.cue:66"
+  },
+  "states" : {
+    "contact_check.code_sent" : "flows/signup/v1-keyed.cue:24",
+    "contact_check.completed" : "flows/signup/v1-keyed.cue:31",
+    "contact_check.denied" : "flows/signup/v1-keyed.cue:32",
+    "contact_check.new" : "flows/signup/v1-keyed.cue:16",
+    "signup.checking" : "flows/signup/shared.cue:21",
+    "signup.confirmed" : "flows/signup/shared.cue:28",
+    "signup.opened" : "flows/signup/shared.cue:17",
+    "signup.refused" : "flows/signup/shared.cue:29"
+  },
+  "ignores" : {
+    "contact_check.code_sent.start" : "flows/signup/v1-keyed.cue:29",
+    "contact_check.new.verify" : "flows/signup/v1-keyed.cue:22",
+    "signup.checking.check_contact" : "flows/signup/shared.cue:26",
+    "signup.opened.contact_bad" : "flows/signup/shared.cue:19",
+    "signup.opened.contact_ok" : "flows/signup/shared.cue:19"
+  },
+  "actions" : {
+    "contact_check.noteReuse" : "flows/signup/v1-keyed.cue:72",
+    "contact_check.sendCode" : "flows/signup/v1-keyed.cue:74",
+    "contact_check.stamp" : "flows/signup/v1-keyed.cue:73",
+    "contact_check.tellConfirmed" : "flows/signup/v1-keyed.cue:75",
+    "contact_check.tellDenied" : "flows/signup/v1-keyed.cue:76",
+    "signup.startCheck" : "flows/signup/shared.cue:48"
+  },
+  "reads" : {
+    "contact_check.recent_completed" : "flows/signup/v1-keyed.cue:58"
+  },
+  "properties" : {
+    "contact_proven" : "flows/signup/shared.cue:58",
+    "one_code" : "flows/signup/shared.cue:68",
+    "proof_fresh" : "flows/signup/shared.cue:63"
+  }
+}

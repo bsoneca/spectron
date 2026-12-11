@@ -67,6 +67,8 @@ export type TraceSummary = {
   problem: StepResult | null;
   /** For a violation: what the specification allows from (the first of) the worlds before the step. */
   allowedFrom: string[];
+  /** The same, as what `--where` asks the kernel about: the first world before the step and the commands listed above, in their order. Read only when a report is asked to say where. */
+  allowedAt: { world: World; cmds: Cmd[] } | null;
 };
 
 /** The reasons a run that found no violation is not accepted (--strict, --max-not-covered); empty when it is. */
@@ -88,7 +90,7 @@ type Gap = { worlds: World[]; assumed: string[]; property: string | null; reason
 export function checkTrace(program: Program, file: TraceFile, onStep: ((s: StepResult) => void) | null, options: TraceOptions = defaultOptions): TraceSummary {
   const header = file.header();
   const summary: TraceSummary = {
-    program, rows: 0, steps: 0, capped: false, problem: null, allowedFrom: [], options,
+    program, rows: 0, steps: 0, capped: false, problem: null, allowedFrom: [], allowedAt: null, options,
     counts: { allowed: 0, "outside flow": 0, "not covered": 0, VIOLATION: 0 }, assumedMoves: 0, assumedValues: 0, unknownStates: new Map(),
   };
   const check = new Check(program, header, file, summary, onStep, options.cap);
@@ -605,6 +607,7 @@ class Check {
   /** What the specification allows, before a violating step, for the keys the step touches. */
   private allowedFrom(worlds: World[], g: TraceRow[]): string[] {
     const out: string[] = [];
+    const listed: Cmd[] = [];
     out.push(`worlds before the step: ${worlds.length}${worlds.length === 3 ? " or more (the first is shown)" : ""}`);
     const w = worlds[0];
     if (w === undefined) return out;
@@ -626,11 +629,13 @@ class Check {
         if (e.tier === "outside") cmds = product([...e.payload].map(([n, t]): [string, V[]] => [n, this.program.domain(n, t)])).map((p) => send(m.name, r.key, e.name, p));
         else if (e.tier === "env") cmds = [env(m.name, r.key, e.name)];
         for (const c of cmds) {
+          listed.push(c);
           const o = this.commit(w, c);
           out.push(`  ${describeCmd(c)}: ` + (o.applied ? `-> ${o.world.rows.get(ref)?.state}` : `refused (${o.reason})`));
         }
       }
     }
+    this.summary.allowedAt = { world: w, cmds: listed };
     return out;
   }
 }
