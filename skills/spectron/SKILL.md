@@ -31,15 +31,16 @@ and set `SPECTRON_HOME` to the clone.
 spectron --version || ls "$SPECTRON_HOME/dist/spectron"
 ```
 
-The binary is `dist/spectron`, built by `"$SPECTRON_HOME/run.sh"` (Deno 2.9.7; or only its `deno compile`
-line: `grep -n 'deno compile' "$SPECTRON_HOME/run.sh"`). Put it on the `PATH` as `spectron`, and rebuild
-it when the clone moves. A run of it needs no JVM, no Deno and no network. Never change spectron from the
+The binary is `dist/spectron`, built by `"$SPECTRON_HOME/run.sh"`, which also runs the whole suite
+(about 20 minutes) and needs Deno 2.9.7, cue v0.18.0 exactly, a JDK 21, jq and python3 3.9 or newer
+(README.md, "Quick start"). Put the binary on the `PATH` as `spectron`, and rebuild it when you update the
+clone. A run of the binary needs no JVM, no Deno and no network; writing a flow needs cue v0.18.0. Never change spectron from the
 project you are checking: a defect in the tool is reported, not worked around.
 
 ## 1. Pick the cheapest check that answers the question
 
 - **"Is this change right?" on code with an audit/history table or a log of state changes** → a trace
-  (check 3). No adapter, any language, can read production history exported by a query. Start here when you can.
+  (check 3). No adapter, any language, can read production history exported by a query. After `spec`, start here when you can.
 - **"Does the code follow the rules for every input within bounds, also racing and with failing calls?"**
   → replay (check 2) through an adapter.
 - **"Are the rules themselves consistent?"** → `spec` (check 1). Always run it first: a spec that breaks
@@ -55,26 +56,40 @@ Keep it in the project, e.g. `spectron/<flow>/`: `<flow>.cue`, `check.cue`, the 
   Where the source is silent, ask the user; do not guess from the code.
 - Put the boundary of every comparison in `bounds.values` (before, at, after), or a `>=` written as `>`
   cannot be told apart.
-- Pin every property in the rows (`contains: ["  <property>: HOLDS"]`).
+- A flow file is `package spectron` (or has no package line); copy the example's `// with:` files
+  (`shared.cue`) with it and pass them to `cue` too: only `run.sh` follows that line.
+- A machine with guards or reducers written as rules names its rules file by a path relative to the
+  directory spectron runs in (no leading `/`): run every verb from that directory.
+- A minimal `check.cue`: `package spectron` and
+  `check: #Check & {flow: "<flow>", spec: "<flow>.json", replay: {depth: 8}, expect: {}}`; add `faults`
+  for `fault` rows and `aborts` for give-ups the code may make (HOWTO.md §2).
+- The rows under `expect` (with their `contains` pins) are run only by spectron's own `run.sh` and a JVM
+  `SpectronSuite`; the binary has no verb that runs them. With the binary, read each report yourself:
+  every property `: HOLDS`, the verdict line, the counts.
 
 Export and vet **from the spectron root** (its CUE module holds the schema), with absolute paths to the flow:
 
 ```bash
 F=/abs/path/to/project/spectron/<flow>
 cd "$SPECTRON_HOME"
-cue vet -c schema/program.cue schema/flow.cue $F/<flow>.cue
-cue export schema/program.cue schema/flow.cue $F/<flow>.cue -e lowered --out json -f -o $F/<flow>.json
+cue vet -c schema/program.cue schema/flow.cue $F/shared.cue $F/<flow>.cue      # every `// with:` file, then the flow
+cue export schema/program.cue schema/flow.cue $F/shared.cue $F/<flow>.cue -e lowered --out json -f -o $F/<flow>.json
 cue export schema/program.cue schema/check.cue $F/check*.cue -e check --out json -f -o $F/check.json
 ```
 
 The JSON is generated: never edit it by hand; commit it with its source.
+
+A trace is JSON lines: an optional header `{"spec": "<flow>.json", "covers": {"<machine>": "all"}}`, then one
+row per write, `{"machine": "order", "key": 1, "from": "pending", "to": "canceled", "at": 0, "event": "cancel"}`
+(HOWTO.md §4). `covers: own`, `creation` or partial coverage conclude less than `all`: choose the weakest
+your export can honestly give, and say which in the result.
 
 ## 3. Run
 
 ```bash
 spectron spec $F/<flow>.json --out $F/out/spec.txt                                   # exit 0 holds, 1 violated
 spectron trace $F/traces/<t>.jsonl --spec $F/<flow>.json --out $F/out/trace.txt --strict
-spectron adapter-test --adapter-cmd "<adapter command>" --program $F/<flow>.json     # the adapter itself, first
+spectron adapter-test --adapter-cmd "<adapter command>" --adapter <name> --program $F/<flow>.json   # the adapter itself, first
 spectron replay --spec $F/<flow>.json --check $F/check.json --mode seq   --adapter <name> --adapter-cmd "<adapter command>" --out $F/out/seq.txt
 spectron replay --spec $F/<flow>.json --check $F/check.json --mode fault --adapter <name> --adapter-cmd "<adapter command>" --out $F/out/fault.txt
 spectron replay --spec $F/<flow>.json --check $F/check.json --mode inter --adapter <name> --adapter-cmd "<adapter command>" --out $F/out/inter.txt
@@ -83,8 +98,8 @@ spectron replay --spec $F/<flow>.json --check $F/check.json --mode inter --adapt
 - `seq` alone misses races: the stand-in `cancel-v1` conforms on `seq` and differs on `inter` (a lost
   update when two cancels interleave). Run `inter` whenever the code has concurrent writers.
 - `fault` needs a `faults` section in `check.cue` (which outside calls may fail, `unchanged` or
-  `retryable`); without one it is exit 2, not a pass. `inter` needs `replay.interleave` and an adapter
-  that declares `pause`.
+  `retryable`); without one it is exit 2, not a pass. `inter` needs an adapter that declares
+  `snapshot`, `points` and `pause` (`replay.interleave` is optional: prefix 3, suffix 2).
 
 Exit codes: **0** conforms/holds, **1** a difference or violation (the report shows the shortest command
 sequence, what the rules predict and what the code did), **2** not decided or an error, **3** skipped on
