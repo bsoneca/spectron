@@ -108,7 +108,7 @@
   "file": "flows/x.json",
   "has": [
    "bounds.values.canceled_at.1",
-   "\u00b12^53"
+   "outside the integer range of a program"
   ]
  },
  {

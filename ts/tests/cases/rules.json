@@ -748,12 +748,17 @@
    {
     "id": 7,
     "op": "nosuch"
+   },
+   {
+    "id": 8,
+    "op": "permissions"
    }
   ],
   "expect": [
    {
     "id": 1,
-    "ok": true
+    "ok": true,
+    "pins": true
    },
    {
     "id": 2,
@@ -778,6 +783,10 @@
    {
     "id": 7,
     "errorHas": "unknown op nosuch"
+   },
+   {
+    "id": 8,
+    "permissions": "may read: no, may write: no"
    }
   ]
  },

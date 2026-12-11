@@ -1,5 +1,5 @@
 // Rules are named by what they are, not by joining their parts' names: a machine whose guards and action lists would collide under a joined name
-// gets a rule each, and each arrow runs its own. `collisionChecks` says, for each, whether an arrow ran its own rule (a unit case, tests/cases/reducer.json).
+// gets a rule each, and each arrow runs its own. `collisionChecks` says, for each, whether an arrow ran its own rule (a unit case, ts/tests/cases/oracle.json).
 import { compileMechaReducer } from "pronto/mecha-reducer.ts";
 import { instrument } from "omnishell/instrument.ts";
 import { mechaExecutor } from "omnishell/test/mecha-local.ts";

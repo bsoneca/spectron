@@ -146,6 +146,13 @@ type Json = any;
 
 const kind = (v: Json) => (v === null ? "null" : Array.isArray(v) ? "an array" : typeof v === "object" ? "an object" : `the ${typeof v} ${JSON.stringify(v)}`);
 
+const MAX = Number.MAX_SAFE_INTEGER;
+
+/** An integer of the JSON text beyond the range, as the text wrote it: parsing it as a number would have rounded it. */
+class Huge {
+  constructor(readonly written: string) {}
+}
+
 class Loader {
   constructor(readonly file: string) {}
 
@@ -153,9 +160,10 @@ class Loader {
     throw new ProgramError(`${this.file}: ${path} ${what}`);
   }
 
-  /** Every number is an integer within ±2^53 (the tool's value range). */
+  /** Every number is an integer within ±(2^53 - 1), the range both kernels and the schema share. */
   checkNumbers(v: Json, path: string) {
-    if (typeof v === "number") {
+    if (v instanceof Huge) this.fail(path || "(the program)", `is ${v.written}, outside the integer range of a program (${-MAX} to ${MAX})`);
+    else if (typeof v === "number") {
       if (!Number.isSafeInteger(v)) this.fail(path || "(the program)", `is ${v}: every number of a program is an integer within ±2^53`);
     } else if (Array.isArray(v)) v.forEach((x, i) => this.checkNumbers(x, `${path}.${i}`));
     else if (v !== null && typeof v === "object") for (const [k, x] of Object.entries(v)) this.checkNumbers(x, path ? `${path}.${k}` : k);
@@ -390,7 +398,11 @@ class Loader {
 export function parseProgram(json: string, source = ""): Program {
   let root: Json;
   try {
-    root = JSON.parse(json);
+    // deno-lint-ignore no-explicit-any
+    root = JSON.parse(json, ((_key: string, value: Json, context?: { source?: string }) => {
+      const written = context?.source;
+      return typeof value === "number" && written !== undefined && /^-?[0-9]+$/.test(written) && (BigInt(written) > BigInt(MAX) || BigInt(written) < -BigInt(MAX)) ? new Huge(written) : value;
+    }) as Json);
   } catch (e) {
     throw new ProgramError(`${source}: not JSON: ${e instanceof Error ? e.message : e}`);
   }

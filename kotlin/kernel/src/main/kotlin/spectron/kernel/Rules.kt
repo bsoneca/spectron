@@ -22,6 +22,19 @@ interface Rules {
     val stats: RulesStats? get() = null
 }
 
+/** The releases of pronto and omnishell a spectron binary embeds, by tag. */
+data class Pins(val pronto: String, val omnishell: String) {
+    companion object {
+        /** The tags `ts/deno.json` imports, which are the releases the binary is built from (the working directory is the repository root). */
+        fun fromRepository(): Pins {
+            val file = java.nio.file.Path.of("ts/deno.json")
+            val imports = try { ObjectMapper().readTree(java.nio.file.Files.readString(file))["imports"] } catch (e: java.io.IOException) { throw RulesError("cannot read $file, which names the releases the rules sidecar must embed: ${e.message}") }
+            fun tag(key: String) = imports?.get(key)?.asText()?.trimEnd('/')?.substringAfterLast('/') ?: throw RulesError("$file does not import $key")
+            return Pins(tag("pronto/"), tag("omnishell/"))
+        }
+    }
+}
+
 /** The rules of a program with no rule guard: there is no sidecar, and nothing asks. */
 object NoRules : Rules {
     override fun verdict(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean =
@@ -39,9 +52,10 @@ data class RulesStats(val asked: Long, val questions: Long)
  * A sidecar that fails (it does not answer in time, ends, sends what is not JSON, answers another question than the one asked, or refuses its
  * initialisation) is dead for good: it is never restarted, and every later question is an error, so no answer of another question can be taken for
  * this one. Each question carries an id that the reply echoes. (A rule that throws is the rule's error, not the sidecar's: it goes on.)
- * `command` replaces the sidecar's command line (for a stand-in in a test).
+ * `command` replaces the sidecar's command line (for a stand-in in a test). The sidecar says which releases of pronto and omnishell it embeds in the reply to its
+ * initialisation, and a sidecar whose releases are not the ones this kernel expects (`expected`: the tags `ts/deno.json` imports) is an error, never a source of verdicts.
  */
-class SidecarRules(private val program: () -> Program, private val command: List<String>? = null) : Rules {
+class SidecarRules(private val program: () -> Program, private val command: List<String>? = null, private val expected: () -> Pins = Pins::fromRepository) : Rules {
     private val mapper = ObjectMapper()
     private val lock = Any()
     private var process: Process? = null
@@ -121,8 +135,10 @@ class SidecarRules(private val program: () -> Program, private val command: List
     private fun start() {
         if (process != null) return
         val p = program()
-        val binary = System.getenv("SPECTRON") ?: "spectron"
-        val cmd = command?.toMutableList() ?: mutableListOf(binary, "_rules-sidecar")
+        val cmd = command?.toMutableList() ?: mutableListOf(
+            System.getenv("SPECTRON")?.takeIf { it.isNotEmpty() } ?: throw RulesError("the rules sidecar is not named: SPECTRON must be the path of the spectron binary (its _rules-sidecar verb runs the rules)"),
+            "_rules-sidecar",
+        )
         if (command == null) System.getenv("SPECTRON_RULES_TAG")?.let { cmd += listOf("--tag", it) }
         val proc = try { ProcessBuilder(cmd).start() } catch (e: java.io.IOException) { throw RulesError("cannot start the rules sidecar (${cmd[0]}; SPECTRON names the binary): ${e.message}") }
         process = proc
@@ -139,6 +155,12 @@ class SidecarRules(private val program: () -> Program, private val command: List
         Runtime.getRuntime().addShutdownHook(Thread({ stop() }, "spectron-rules-stop"))
         val reply = exchange(linkedMapOf("op" to "init", "machines" to describe(p)), 600, "rules")
         reply["error"]?.let { dead = it.asText(); stop(); throw RulesError(it.asText()) }
+        val want = expected()
+        val got = reply["pins"]?.let { Pins(it["pronto"]?.asText() ?: "", it["omnishell"]?.asText() ?: "") }
+        if (got != want) {
+            val why = "the rules sidecar (${cmd[0]}) embeds ${got?.let { "pronto ${it.pronto}, omnishell ${it.omnishell}" } ?: "no declared releases"}; this kernel needs pronto ${want.pronto}, omnishell ${want.omnishell}: SPECTRON must be the binary built from this checkout"
+            dead = why; stop(); throw RulesError(why)
+        }
     }
 
     /** What the sidecar needs of each machine that has a rules file: the file, the types, and each rule with the events it is taken on. */

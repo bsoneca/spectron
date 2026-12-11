@@ -492,7 +492,9 @@ class Run {
     const ob = read.orderBy;
     out.sort((x, y) => {
       if (ob !== null) {
-        const a = (x[1].fields.get(ob) as number | null) ?? -Infinity, b = (y[1].fields.get(ob) as number | null) ?? -Infinity;
+        // a value that is not an int (absent, or a flag) is the lowest: its rows tie, and the key decides
+        const vx = x[1].fields.get(ob), vy = y[1].fields.get(ob);
+        const a = typeof vx === "number" ? vx : -Infinity, b = typeof vy === "number" ? vy : -Infinity;
         if (a !== b) return a < b ? 1 : -1;
       }
       return y[0].key - x[0].key;

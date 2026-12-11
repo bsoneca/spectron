@@ -5,9 +5,10 @@
 //
 //   -> {"op":"init","machines":{<machine>:{"file":<path>,"context":{<field>:"int"|"bool"|"int?"},"events":{<event>:{"tier":"outside"|"inside"|"env","payload":{<field>:<type>}}},
 //        "rules":{<id>:{"name":<function>,"fields":[...],"event":[...],"clock":<bool>,"on":[<event>...]}}}}}
-//   <- {"id":<id>,"ok":true}  |  {"id":<id>,"error":<text>}
+//   <- {"id":<id>,"ok":true,"pins":{"pronto":<tag>,"omnishell":<tag>}}  |  {"id":<id>,"error":<text>}   (the releases it embeds: a client that expects others refuses the sidecar)
 //   -> {"op":"ask","machine":<machine>,"rule":<id>,"fields":{<field>:<value|null>},"event":{<payload field>:<value|null>},"on":<event>,"now":<hours>}
 //   <- {"id":<id>,"verdict":true|false}  |  {"id":<id>,"error":<text>}
+//   -> {"op":"permissions"}   <- {"id":<id>,"permissions":"may read: no, may write: no"}   (what the process may still do: it gave up writing at its start and reading after init)
 //
 // The sidecar exits when its stdin closes. Each line sent carries an "id"; the reply carries the same one.
 //
@@ -23,6 +24,8 @@
 //
 // The imports are pinned by tag in deno.json and by hash in deno.lock; nothing of pronto's or omnishell's is copied here.
 import { compileMechaReducer } from "pronto/mecha-reducer.ts";
+import { giveUp, permissionLine } from "./permissions.ts";
+import { pins } from "./version.ts";
 import { instrument } from "omnishell/instrument.ts";
 import { mechaExecutor } from "omnishell/test/mecha-local.ts";
 
@@ -119,8 +122,9 @@ export async function serve(): Promise<void> {
     try {
       const q = JSON.parse(line);
       id = q.id ?? null;
-      if (q.op === "init") { await engine.init(q.machines); await say({ id, ok: true }); }
+      if (q.op === "init") { await engine.init(q.machines); giveUp("read"); await say({ id, ok: true, pins: pins() }); }
       else if (q.op === "ask") await say({ id, verdict: engine.ask(q) });
+      else if (q.op === "permissions") await say({ id, permissions: permissionLine() });
       else throw new Error(`unknown op ${q.op}`);
     } catch (e) {
       await say({ id, error: e instanceof Error ? e.message : String(e) });

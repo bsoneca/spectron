@@ -4,7 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.exitProcess
 
-// spec <program.json> [--out <file>]            check 1; exit 0 whenever it ran (verdicts are in the report)
+// spec <program.json> [--out <file>]            check 1; exit 0 every chart check passes and every property holds, 1 one does not, 2 an error
 // trace <trace.jsonl> [--spec <program.json>] [--out <file>]   check 3; exit 0 no violation, 1 violation, 2 error
 // table <program.json> --out <file>            the table of single-instance arrows (JSON lines) the oracle rows ask pronto's runtime the same questions of; exit 0
 // With --out, the text report goes to <file> and a machine-readable <file>.json beside it.
@@ -35,6 +35,7 @@ fun main(args: Array<String>) {
                 val run = Checks.spec(Path.of(a[1]))
                 print(run.text)
                 write(option(a, "--out"), run.text, run.json)
+                exitProcess(run.exit)
             }
             "trace" -> {
                 val run = Checks.trace(Path.of(a[1]), option(a, "--spec")?.let { Path.of(it) })

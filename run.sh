@@ -135,6 +135,9 @@ negatives=(
   "bad-flow-send-tier|flowbase.checks.sendTargetsAreInsideEvents.0.tier: conflicting values \"omnishell\" and \"mecha\""
   "bad-flow-read-of|flowbase.checks.readTargetsExist.0: undefined field: nosuch"
   "bad-flow-read-orderby|flowbase.checks.readOrderByIsAField.0: undefined field: nosuch"
+  "bad-flow-read-orderby-flag|flowbase.checks.readOrderByIsAField.0.type: conflicting values \"boolean\" and \"integer\""
+  "bad-flow-clock-range|flowbase.bounds.clock.0: invalid value 9007199254740992 (out of bound <=9007199254740991)"
+  "bad-flow-contact-range|flowbase.bounds.contacts.0: invalid value -9007199254740992 (out of bound >=-9007199254740991)"
   "bad-flow-read-within|flowbase.checks.readWithinIsAField.0: undefined field: nosuch"
   "bad-flow-read-match|flowbase.checks.readMatchAreFields.0.0: undefined field: nosuch"
   "bad-flow-read-match-own|flowbase.checks.readMatchAreFields.0.1: undefined field: nosuch"
@@ -176,12 +179,13 @@ echo "ok   flows/*/check.json are current (the file SpectronSuite reads)"
 t_inner="$(now)"
 echo "== 2. the binary: built once, tested, offline, and writing only its reports"
 spectron="$here/dist/spectron"
+diff_seed=1; diff_count=200   # the random differential: programs from this seed
 ses_url="$(jq -r '.imports["omnishell/"]' ts/deno.json)interpreter/vendor/ses.umd.min.js"
 mkdir -p dist
 # omnishell's interpreter loads SES with an import() the compiler cannot see: --include puts it in the binary. The binary reads and writes files (programs, rules files, reports)
 # and nothing else: it is given no network, and its code writes only the report paths it is given
 t0="$(now)"
-"$deno" compile --frozen --config ts/deno.json --allow-read --allow-write --allow-env='LOCKDOWN_*' --include "$ses_url" -o "$spectron" ts/main.ts >"$work/compile.log" 2>&1 || { cat "$work/compile.log"; echo "FAIL: deno compile"; exit 1; }
+"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-env='LOCKDOWN_*' --include "$ses_url" -o "$spectron" ts/main.ts >"$work/compile.log" 2>&1 || { cat "$work/compile.log"; echo "FAIL: deno compile"; exit 1; }
 bin_bytes="$(wc -c <"$spectron" | tr -d ' ')"
 echo "ok   built $spectron ($((bin_bytes / 1048576)) MB) in $(since "$t0" "$(now)" 1) s"
 "$spectron" --version >/dev/null   # the first run of a fresh binary is slower (the system checks it once)
@@ -193,22 +197,43 @@ NO_COLOR=1 "$deno" test --frozen --config ts/deno.json --allow-import=raw.github
 ts_tests="$(sed -n 's/^ok | \([0-9]*\) passed.*/\1/p' "$work/deno-test.log")"
 [[ -n "$ts_tests" && "$ts_tests" -gt 0 ]] || { echo "FAIL: the binary's unit tests ran none"; exit 1; }
 echo "binary unit tests run: $ts_tests"
+# what the binary gives up: a verb opens its report files, gives up writing, compiles the rules, gives up reading, and only then runs them. A binary built with the flags of
+# this build honours that (a probe compiled with them: ts/tests/permissions_probe.ts), and each verb says what it may do while it checks (`--permissions`)
+probe="$work/probe"; mkdir -p "$probe/dir"
+"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-env='LOCKDOWN_*' -o "$probe/probe" ts/tests/permissions_probe.ts >"$probe/compile.log" 2>&1 || { cat "$probe/compile.log"; echo "FAIL: deno compile of the permissions probe"; exit 1; }
+"$probe/probe" "$probe/dir" ts/main.ts >"$probe/out" 2>&1 || { cat "$probe/out"; echo "FAIL: a compiled binary does not honour giving up a permission"; exit 1; }
+[[ ! -e "$probe/dir/after.txt" ]] || { echo "FAIL: the probe wrote a file after giving up writing"; exit 1; }
+echo "ok   a compiled binary honours giving up a permission ($(cat "$probe/out"))"
+for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rules/cancel-rules.json" "oracle flows/cancel-rules/cancel-rules.json"; do
+  v="${verb%% *}"; perm_out="$work/permissions-$v"
+  # shellcheck disable=SC2086
+  "$spectron" $verb --out "$perm_out" --permissions >/dev/null 2>"$work/permissions-$v.err" || { tail "$work/permissions-$v.err"; echo "FAIL: spectron $v --permissions"; exit 1; }
+  grep -qx 'may read: no, may write: no' "$work/permissions-$v.err" || { echo "FAIL: spectron $v runs the rules with a permission it should have given up: $(grep '^may ' "$work/permissions-$v.err")"; exit 1; }
+done
+echo "ok   spec, table and oracle run the author's rules with no right to read or write"
 # offline, and no other writes: with an empty HOME and DENO_DIR, a network the system refuses (where `sandbox-exec` is there), and file writes refused outside one folder,
 # the binary runs a spec row, a table and an oracle row of a flow with rules (the rules compiled and run in its own process), writes its reports, and nothing else
 iso="$work/iso"; mkdir -p "$iso/reports" "$iso/home"; iso="$(cd "$iso" && pwd -P)"   # the sandbox names real paths
 stamp="$work/stamp"; touch "$stamp"; sleep 1
 isolated=(env -i PATH=/usr/bin:/bin HOME="$iso/home" DENO_DIR="$iso/home/deno")
+# what the system refuses while it runs: sandbox-exec (macOS) or bwrap refuse the network and every write outside the reports; `unshare -rn` refuses the network only
+confined="not proven on this system: no sandbox-exec, bwrap or unshare -rn is here, so only the listing of what the binary wrote is checked"
 if command -v sandbox-exec >/dev/null 2>&1; then
   printf '%s\n' '(version 1)' '(allow default)' '(deny network*)' '(deny file-write*)' "(allow file-write* (subpath \"$iso/reports\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))" >"$work/iso.sb"
-  if sandbox-exec -f "$work/iso.sb" /usr/bin/true 2>/dev/null; then isolated=(sandbox-exec -f "$work/iso.sb" "${isolated[@]}"); sandboxed=yes; else sandboxed=no; fi
-else sandboxed=no; fi
+  if sandbox-exec -f "$work/iso.sb" /usr/bin/true 2>/dev/null; then isolated=(sandbox-exec -f "$work/iso.sb" "${isolated[@]}"); confined="no network and no write outside its reports (sandbox-exec)"; fi
+elif command -v bwrap >/dev/null 2>&1 && bwrap --ro-bind / / --dev /dev --unshare-net true 2>/dev/null; then
+  isolated=(bwrap --ro-bind / / --dev /dev --bind "$iso/reports" "$iso/reports" --bind "$iso/home" "$iso/home" --unshare-net "${isolated[@]}"); confined="no network and no write outside its reports (bwrap)"
+  "${isolated[@]}" true 2>/dev/null || { isolated=(env -i PATH=/usr/bin:/bin HOME="$iso/home" DENO_DIR="$iso/home/deno"); confined="not proven on this system: bwrap does not run the binary here"; }
+elif command -v unshare >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
+  isolated=(unshare -rn "${isolated[@]}"); confined="no network (unshare -rn); writes are not confined here, only the listing of what the binary wrote is checked"
+fi
 "${isolated[@]}" "$spectron" spec flows/cancel-rules/cancel-rules.json --out "$iso/reports/spec.txt" >/dev/null 2>"$iso/err" || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$iso/err" | tail; echo "FAIL: the binary does not run isolated"; exit 1; }
 "${isolated[@]}" "$spectron" table flows/cancel-rules/cancel-rules.json --out "$iso/reports/table.jsonl" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (table)"; exit 1; }
 "${isolated[@]}" "$spectron" oracle flows/cancel-rules/cancel-rules.json --out "$iso/reports/oracle.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (oracle)"; exit 1; }
 [[ "$(cd "$iso/reports" && find . -type f | sort | paste -sd' ' -)" == "./oracle.txt ./spec.txt ./spec.txt.json ./table.jsonl" ]] || { echo "FAIL: the binary wrote other files than its reports: $(cd "$iso/reports" && find . | sort | paste -sd' ' -)"; exit 1; }
 [[ -z "$(find "$iso/home" -mindepth 1)" ]] || { echo "FAIL: the binary wrote into its HOME or DENO_DIR: $(find "$iso/home" -mindepth 1 | paste -sd' ' -)"; exit 1; }
 [[ -z "$(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*")" ]] || { echo "FAIL: the binary wrote into the repository: $(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*" | head -3 | paste -sd' ' -)"; exit 1; }
-echo "ok   the binary runs with an empty HOME and DENO_DIR, $([[ "$sandboxed" == yes ]] && echo "no network and no write outside its reports (sandbox-exec)" || echo "no sandbox-exec here: the check is the listing of what it wrote"), and wrote only its reports"
+echo "ok   the binary runs with an empty HOME and DENO_DIR and wrote only its reports ($confined)"
 echo
 echo "== 2. unit tests of every Kotlin module, and the run classpath (one Gradle start)"
 (cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
@@ -296,6 +321,34 @@ done
 code=0; SPECTRON=/nonexistent/spectron SPECTRON_RULES_TAG="spectron-selftest-$$-data" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel/cancel.json >/dev/null 2>&1 || code=$?
 [[ "$code" == 0 ]] || { echo "FAIL: a flow with no rules needed the sidecar (exit $code)"; exit 1; }
 echo "ok   a flow with no rules does not start the sidecar"
+# a kernel told no binary has no rules to run: SPECTRON is required, and the error names it
+code=0; env -u SPECTRON "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel-rules/cancel-rules.json >/dev/null 2>"$work/no-spectron.err" || code=$?
+if [[ "$code" == 2 ]] && grep -qF "SPECTRON must be the path of the spectron binary" "$work/no-spectron.err"; then echo "ok   a rules sidecar that is not named is an error naming SPECTRON (exit 2)"
+else echo "FAIL: with no SPECTRON the kernel did not refuse with an error naming it (exit $code)"; cat "$work/no-spectron.err"; exit 1; fi
+# a sidecar that is not the binary built from this checkout gives no verdict: a script that answers every question true
+printf '%s\n' '#!/bin/sh' 'while read -r l; do id=$(printf "%s" "$l" | sed "s/.*\"id\":\([0-9]*\).*/\1/"); case "$l" in *\"op\":\"init\"*) printf "{\"id\":%s,\"ok\":true}\n" "$id" ;; *) printf "{\"id\":%s,\"verdict\":true}\n" "$id" ;; esac; done' >"$work/liar.sh"
+chmod +x "$work/liar.sh"
+code=0; SPECTRON="$work/liar.sh" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel-rules/cancel-rules.json >/dev/null 2>"$work/liar.err" || code=$?
+if [[ "$code" == 2 ]] && grep -qF "embeds no declared releases" "$work/liar.err"; then echo "ok   a sidecar that does not say which releases it embeds gives no verdict (exit 2)"
+else echo "FAIL: a lying sidecar was not refused (exit $code)"; cat "$work/liar.err"; exit 1; fi
+echo
+echo "== the two kernels on programs the committed flows do not reach (schema/testdata/programs), and on random ones"
+# each program: both kernels give the exit status named here and, when the program loads, the same text and JSON report, byte for byte
+for pair in "clock-past-32-bits|0" "key-past-32-bits|0" "value-past-2-53|2" "orderby-flag|1" "order-by-values|0" "read-within|0" "read-match-absent|0" "trigger-cycle|0" \
+            "dropped-trigger|1" "effects-earlier|1" "fresh-at-the-boundary|1" "fresh-inside-the-window|0" "initial-not-a-state|1"; do
+  name="${pair%|*}"; want="${pair#*|}"; prog="schema/testdata/programs/$name.json"; jc=0; bc=0
+  "$java" -cp "$CP" spectron.kernel.MainKt spec "$prog" --out "$work/fx-$name.jvm.txt" >/dev/null 2>"$work/fx-$name.jvm.err" || jc=$?
+  "$spectron" spec "$prog" --out "$work/fx-$name.bin.txt" >/dev/null 2>"$work/fx-$name.bin.err" || bc=$?
+  [[ "$jc" == "$want" && "$bc" == "$want" ]] || { echo "FAIL: $prog: exit $jc on the JVM kernel and $bc on the binary, wanted $want"; tail -3 "$work/fx-$name.jvm.err" "$work/fx-$name.bin.err"; exit 1; }
+  if [[ "$want" == 2 ]]; then
+    for side in jvm bin; do grep -qF "bounds.values.k.0 is 9007199254740993" "$work/fx-$name.$side.err" || { echo "FAIL: $prog: the $side error does not name the field and the number as written"; cat "$work/fx-$name.$side.err"; exit 1; }; done
+  else
+    cmp -s "$work/fx-$name.jvm.txt" "$work/fx-$name.bin.txt" && cmp -s "$work/fx-$name.jvm.txt.json" "$work/fx-$name.bin.txt.json" || { echo "FAIL: $prog: the two kernels' reports differ"; diff "$work/fx-$name.jvm.txt" "$work/fx-$name.bin.txt" | head -5; exit 1; }
+  fi
+  echo "ok   $name: exit $want on both kernels$([[ "$want" == 2 ]] || echo ", the same report")"
+done
+DENO="$deno" JAVA="$java" CP="$CP" SPECTRON="$spectron" ts/tests/differential.sh "$diff_seed" "$diff_count" "$work/differential" | tee "$work/differential.out"
+grep -q ' 0 differ$' "$work/differential.out" || { echo "FAIL: the two kernels differ on a random program"; exit 1; }
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0

@@ -134,9 +134,19 @@ class Program(
 
         fun parse(json: String, source: String = ""): Program {
             val root = try { mapper.readTree(json) } catch (e: Exception) { throw ProgramError("$source: not JSON: ${e.message}") }
+            checkRange(root, "", source)
             try { return build(root, source) } catch (e: ProgramError) { throw e } catch (e: Exception) {
                 throw ProgramError("$source: not a program: ${e.javaClass.simpleName} ${e.message}")
             }
+        }
+
+        /** Every integer of a program is within ±(2^53 - 1), the range both kernels and the schema share: a number outside it is refused, by its path and as written. */
+        private val LIMIT = java.math.BigInteger.valueOf(9007199254740991L)
+        private fun checkRange(n: JsonNode, path: String, source: String) {
+            if (n.isIntegralNumber) {
+                if (n.bigIntegerValue().abs() > LIMIT) throw ProgramError("$source: $path is ${n.bigIntegerValue()}, outside the integer range of a program (-9007199254740991 to 9007199254740991)")
+            } else if (n.isObject) n.fields().forEach { (k, v) -> checkRange(v, if (path.isEmpty()) k else "$path.$k", source) }
+            else if (n.isArray) n.forEachIndexed { i, v -> checkRange(v, if (path.isEmpty()) "$i" else "$path.$i", source) }
         }
 
         private fun JsonNode.fieldList() = fields().asSequence().map { it.key to it.value }.toList()

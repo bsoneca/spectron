@@ -1,0 +1,66 @@
+{
+  "name": "initial",
+  "rules": "t",
+  "properties": {},
+  "bounds": {
+    "instances": 1,
+    "contacts": [],
+    "clock": [
+      0,
+      5000000000
+    ]
+  },
+  "machines": {
+    "m": {
+      "config": {
+        "id": "m",
+        "initial": "nope",
+        "states": {
+          "s0": {
+            "on": {
+              "poke": [
+                {
+                  "target": "hit",
+                  "guard": "late"
+                }
+              ]
+            }
+          },
+          "hit": {
+            "type": "final"
+          }
+        }
+      },
+      "setup": {
+        "types": {
+          "key": "id",
+          "context": {
+            "id": "int"
+          },
+          "spawnedBy": "outside",
+          "input": [],
+          "events": {
+            "poke": {
+              "tier": "outside",
+              "payload": {}
+            }
+          }
+        },
+        "reads": {},
+        "guards": {
+          "late": {
+            "spec": {
+              "cmp": [
+                ">=",
+                "$now",
+                5000000000
+              ]
+            },
+            "note": "t"
+          }
+        },
+        "actions": {}
+      }
+    }
+  }
+}

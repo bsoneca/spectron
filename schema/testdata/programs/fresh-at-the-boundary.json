@@ -1,0 +1,110 @@
+{
+ "name": "fresh",
+ "rules": "t",
+ "properties": {
+  "fresh_proof": {
+   "every": {
+    "machine": "m",
+    "state": "done"
+   },
+   "fresh": {
+    "machine": "m",
+    "event": "prove",
+    "guard": "g",
+    "same": "c",
+    "withinHours": 2
+   },
+   "note": "t"
+  }
+ },
+ "bounds": {
+  "instances": 1,
+  "contacts": [
+   1
+  ],
+  "clock": [
+   0,
+   2
+  ]
+ },
+ "machines": {
+  "m": {
+   "config": {
+    "id": "m",
+    "initial": "new",
+    "states": {
+     "new": {
+      "on": {
+       "prove": [
+        {
+         "target": "proved",
+         "guard": "g"
+        }
+       ]
+      },
+      "meta": {
+       "ignore": [
+        "finish"
+       ]
+      }
+     },
+     "proved": {
+      "on": {
+       "finish": [
+        {
+         "target": "done"
+        }
+       ]
+      },
+      "meta": {
+       "ignore": [
+        "prove"
+       ]
+      }
+     },
+     "done": {
+      "type": "final"
+     }
+    }
+   },
+   "setup": {
+    "types": {
+     "key": "id",
+     "context": {
+      "id": "int",
+      "c": "int"
+     },
+     "spawnedBy": "outside",
+     "input": [
+      "c"
+     ],
+     "events": {
+      "prove": {
+       "tier": "outside",
+       "payload": {}
+      },
+      "finish": {
+       "tier": "outside",
+       "payload": {}
+      }
+     }
+    },
+    "reads": {},
+    "guards": {
+     "g": {
+      "reads": [],
+      "spec": {
+       "cmp": [
+        ">=",
+        "$now",
+        0
+       ]
+      },
+      "note": "t"
+     }
+    },
+    "actions": {}
+   }
+  }
+ }
+}

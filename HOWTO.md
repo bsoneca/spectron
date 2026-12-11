@@ -52,7 +52,7 @@ check: #Check & {
 	// optional: reactions: [{effect: "send_code", event: "verify"}]            (an event the outside world sends only in answer to an effect)
 	// optional: aborts: ["to_shipped"]                                      (env events whose writer may give up on a lost race; any other abort of an env event is a difference)
 	expect: {
-		"spec-<flow>": {check: "spec", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["  <property>: HOLDS"]}
+		"spec-<flow>": {check: "spec", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["  <property>: HOLDS"]}   // exit 1 when a chart check fails or a property is violated: pin every property
 		"seq-<flow>":  {check: "seq", adapter: "<flow>-fixed", program: "flows/<flow>/<flow>.json", exit: 0, contains: ["Verdict: CONFORMS"]}
 		"inter-<flow>": {check: "inter", adapter: "<flow>-fixed", program: "...", exit: 0, contains: ["Verdict: CONFORMS"]}
 	}

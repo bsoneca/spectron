@@ -178,7 +178,10 @@ function names(program: Program, machines: MachineDef[]): string[] {
         if (!m.context.has(my)) problems.push(`${m.name}.${r.name}: ${my} is not a field of ${m.name}`);
       }
       if (r.within && !of.context.has(r.within.field)) problems.push(`${m.name}.${r.name}: ${r.within.field} is not a field of ${of.name}`);
-      if (r.orderBy !== null && !of.context.has(r.orderBy)) problems.push(`${m.name}.${r.name}: orderBy ${r.orderBy} is not a field of ${of.name}`);
+      if (r.orderBy !== null) {
+        if (!of.context.has(r.orderBy)) problems.push(`${m.name}.${r.name}: orderBy ${r.orderBy} is not a field of ${of.name}`);
+        else if (of.context.get(r.orderBy) === "bool") problems.push(`${m.name}.${r.name}: orderBy ${r.orderBy} is not an int field of ${of.name}`);
+      }
     }
     for (const g of m.guards.values()) {
       for (const r of g.reads) if (!m.reads.has(r)) problems.push(`${m.name}.${g.name}: names a read ${r} that ${m.name} does not declare`);
@@ -358,3 +361,8 @@ function describeSpec(s: Spec): string {
   }
 }
 
+
+/** The exit status of check 1: 0 when every chart check passes and every property holds, 1 when one does not. */
+export function specExit(r: SpecResult): number {
+  return r.chart.every((c) => c.ok) && [...r.properties.values()].every((p) => p.ok) ? 0 : 1;
+}

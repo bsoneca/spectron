@@ -68,11 +68,29 @@ export function specJson(r: SpecResult): Record<string, unknown> {
   };
 }
 
-/** The text report to `path` and the JSON beside it (`<path>.json`): the only files the binary writes. */
-export function writeReport(path: string, text: string, json: Record<string, unknown>) {
-  makeParent(path);
-  Deno.writeTextFileSync(path, text);
-  Deno.writeTextFileSync(`${path}.json`, jsonPretty(json) + "\n");
+/**
+ * The files of a report, opened while the process may still write: the text at `path` and, when `json` is set, the JSON beside it (`<path>.json`), the only files
+ * the binary writes. The process then gives up its permission to write (`giveUp`), and `write` goes through the files it holds.
+ */
+export class ReportFiles {
+  private constructor(private readonly text: Deno.FsFile, private readonly json: Deno.FsFile | null) {}
+
+  static open(path: string, json: boolean): ReportFiles {
+    const open = (p: string) => Deno.openSync(p, { write: true, create: true, truncate: true });
+    return new ReportFiles(open(path), json ? open(`${path}.json`) : null);
+  }
+
+  write(text: string, json?: Record<string, unknown>) {
+    put(this.text, text);
+    if (this.json !== null && json !== undefined) put(this.json, jsonPretty(json) + "\n");
+    this.text.close();
+    this.json?.close();
+  }
+}
+
+function put(file: Deno.FsFile, text: string) {
+  const bytes = new TextEncoder().encode(text);
+  for (let off = 0; off < bytes.length;) off += file.writeSync(bytes.subarray(off));
 }
 
 export function makeParent(path: string) {

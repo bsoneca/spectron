@@ -1,0 +1,96 @@
+{
+ "name": "effects",
+ "rules": "t",
+ "properties": {
+  "one_x": {
+   "effect": "x",
+   "machine": "m",
+   "max": 1,
+   "note": "t"
+  }
+ },
+ "bounds": {
+  "instances": 1,
+  "contacts": [],
+  "clock": [
+   0
+  ]
+ },
+ "machines": {
+  "m": {
+   "config": {
+    "id": "m",
+    "initial": "s0",
+    "states": {
+     "s0": {
+      "on": {
+       "one": [
+        {
+         "target": "s1",
+         "actions": [
+          "emit"
+         ]
+        }
+       ]
+      },
+      "meta": {
+       "ignore": [
+        "two"
+       ]
+      }
+     },
+     "s1": {
+      "on": {
+       "two": [
+        {
+         "target": "s2",
+         "actions": [
+          "emit"
+         ]
+        }
+       ]
+      },
+      "meta": {
+       "ignore": [
+        "one"
+       ]
+      }
+     },
+     "s2": {
+      "type": "final"
+     }
+    }
+   },
+   "setup": {
+    "types": {
+     "key": "id",
+     "context": {
+      "id": "int"
+     },
+     "spawnedBy": "outside",
+     "input": [],
+     "events": {
+      "one": {
+       "tier": "outside",
+       "payload": {}
+      },
+      "two": {
+       "tier": "outside",
+       "payload": {}
+      }
+     }
+    },
+    "reads": {},
+    "guards": {},
+    "actions": {
+     "emit": [
+      {
+       "effect": "x",
+       "payload": {}
+      }
+     ]
+    }
+   }
+  }
+ }
+}

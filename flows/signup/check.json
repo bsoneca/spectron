@@ -139,8 +139,11 @@
             "program": "flows/signup/v1.json",
             "args": [],
             "all": false,
-            "exit": 0,
-            "contains": [],
+            "exit": 1,
+            "contains": [
+                "  one_code: HOLDS",
+                "  no_dropped_triggers: HOLDS"
+            ],
             "matches": [
                 "contact_proven: VIOLATED\\n[^\\n]*\\n +shortest ledger: 4 commands",
                 "proof_fresh: VIOLATED\\n[^\\n]*\\n +shortest ledger: 9 commands",
@@ -157,7 +160,8 @@
             "contains": [
                 "  contact_proven: HOLDS",
                 "  proof_fresh: HOLDS",
-                "  one_code: HOLDS"
+                "  one_code: HOLDS",
+                "  no_dropped_triggers: HOLDS"
             ],
             "matches": [],
             "note": ""

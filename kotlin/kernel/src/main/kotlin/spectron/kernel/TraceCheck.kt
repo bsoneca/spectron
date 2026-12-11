@@ -107,7 +107,7 @@ class TraceCheck(private val program: Program, private val trace: Trace, private
             for (r in g) if (r.machine !in program.machines) throw TraceError("line ${r.line}: no machine ${r.machine} in the specification")
 
             var pre = worlds.flatMap { w0 ->
-                val w = if (at > w0.now) kernel.commit(w0, Cmd.Advance(at.toInt())).world else w0
+                val w = if (at > w0.now) kernel.commit(w0, Cmd.Advance(at)).world else w0
                 seed(w, g)
             }
             var assumed = emptyList<String>()

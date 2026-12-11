@@ -180,7 +180,7 @@ class RulesTest {
 
     private fun runs(command: List<String>, ask: (SidecarRules, Program) -> Unit) {
         val p = Program.parse(text, rulesProgram)
-        val rules = SidecarRules({ p }, command)
+        val rules = SidecarRules({ p }, command, { Pins("vTest", "vTest") })
         try { ask(rules, p) } finally { rules.stop() }
     }
 
@@ -214,6 +214,26 @@ class RulesTest {
             assertEquals(true, permanent(rules, p, true))
             assertEquals(RulesStats(3, 2), rules.stats)
         }
+    }
+
+    @Test fun aSidecarThatDoesNotSayWhichReleasesItEmbedsGivesNoVerdict() {
+        runs(standIn("liar")) { rules, p ->
+            val e = assertFailsWith<RulesError> { permanent(rules, p, true) }
+            assertTrue("no declared releases" in e.message!! && "SPECTRON" in e.message!!, e.message)
+            assertTrue("failed earlier" in assertFailsWith<RulesError> { permanent(rules, p, false) }.message!!)
+        }
+    }
+
+    @Test fun aSidecarBuiltFromOtherReleasesGivesNoVerdict() {
+        runs(standIn("older")) { rules, p ->
+            val e = assertFailsWith<RulesError> { permanent(rules, p, true) }
+            assertTrue("pronto v0.0.1" in e.message!! && "needs pronto vTest" in e.message!!, e.message)
+        }
+    }
+
+    @Test fun theReleasesTheKernelExpectsAreTheTagsOfTheDenoConfig() {
+        val pins = Pins.fromRepository()
+        assertTrue(pins.pronto.startsWith("v") && pins.omnishell.startsWith("v"), pins.toString())
     }
 
     @Test fun aSidecarThatEndsIsDeadAndNeverStartedAgain() {

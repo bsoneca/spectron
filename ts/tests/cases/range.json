@@ -1,0 +1,831 @@
+[
+ {
+  "name": "a clock value beyond 32 bits is the clock value",
+  "kind": "explore",
+  "program": "schema/testdata/programs/clock-past-32-bits.json",
+  "expect": {
+   "chartOk": true,
+   "worlds": 6,
+   "commits": 6,
+   "unreached": []
+  }
+ },
+ {
+  "name": "an advance beyond 32 bits applies and the guard on it holds",
+  "kind": "commits",
+  "program": "schema/testdata/programs/clock-past-32-bits.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "advance": 5000000000
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "poke"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "states": {
+   "m/1": "hit"
+  }
+ },
+ {
+  "name": "a spawn key beyond the int range is refused, not truncated",
+  "kind": "explore",
+  "program": "schema/testdata/programs/key-past-32-bits.json",
+  "expect": {
+   "chartOk": true,
+   "worlds": 2,
+   "commits": 1,
+   "unreached": [
+    "a.done",
+    "b.born"
+   ]
+  }
+ },
+ {
+  "name": "a spawn key beyond the int range names the key",
+  "kind": "commits",
+  "program": "schema/testdata/programs/key-past-32-bits.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "a",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "a",
+     "key": 1,
+     "event": "go",
+     "payload": {
+      "k": 4294967297
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "key 4294967297 is not an int"
+   }
+  ]
+ },
+ {
+  "name": "a number beyond 2^53 is refused by its path and as written",
+  "kind": "program-error",
+  "program": "schema/testdata/programs/value-past-2-53.json",
+  "file": "case.json",
+  "has": [
+   "case.json: bounds.values.k.0 is 9007199254740993, outside the integer range of a program (-9007199254740991 to 9007199254740991)"
+  ]
+ },
+ {
+  "name": "a negative number beyond 2^53 is refused too",
+  "kind": "program-error",
+  "program": {
+   "file": "schema/testdata/programs/clock-past-32-bits.json",
+   "text": [
+    [
+     "5000000000",
+     "-9007199254740993"
+    ]
+   ]
+  },
+  "file": "case.json",
+  "has": [
+   "case.json: bounds.clock.1 is -9007199254740993"
+  ]
+ },
+ {
+  "name": "the largest number of the range is accepted",
+  "kind": "explore",
+  "program": {
+   "file": "schema/testdata/programs/clock-past-32-bits.json",
+   "text": [
+    [
+     "5000000000",
+     "9007199254740991"
+    ]
+   ]
+  },
+  "expect": {
+   "chartOk": true,
+   "worlds": 6,
+   "commits": 6
+  }
+ },
+ {
+  "name": "an order by a flag is refused by the chart checks",
+  "kind": "chart",
+  "program": "schema/testdata/programs/orderby-flag.json",
+  "problems": [
+   "r.rd: orderBy f is not an int field of c"
+  ]
+ },
+ {
+  "name": "an order by an int that may be absent: 123 worlds",
+  "kind": "explore",
+  "program": "schema/testdata/programs/order-by-values.json",
+  "expect": {
+   "chartOk": true,
+   "worlds": 123,
+   "commits": 188,
+   "unreached": []
+  }
+ },
+ {
+  "name": "the larger value comes first, whatever the keys",
+  "kind": "commits",
+  "program": "schema/testdata/programs/order-by-values.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "f": 2
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "c",
+     "key": 2,
+     "input": {
+      "f": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "r/1": {
+    "got": 1
+   }
+  }
+ },
+ {
+  "name": "equal values tie and the larger key comes first",
+  "kind": "commits",
+  "program": "schema/testdata/programs/order-by-values.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "f": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "c",
+     "key": 2,
+     "input": {
+      "f": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "r/1": {
+    "got": 2
+   }
+  }
+ },
+ {
+  "name": "a value comes before an absent one, whatever the keys",
+  "kind": "commits",
+  "program": "schema/testdata/programs/order-by-values.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "f": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "c",
+     "key": 2,
+     "input": {}
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "r/1": {
+    "got": 1
+   }
+  }
+ },
+ {
+  "name": "absent values tie and the larger key comes first",
+  "kind": "commits",
+  "program": "schema/testdata/programs/order-by-values.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "create": {
+     "machine": "c",
+     "key": 2,
+     "input": {}
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "r/1": {
+    "got": 2
+   }
+  }
+ },
+ {
+  "name": "a row is within its window while at + hours is after now",
+  "kind": "commits",
+  "program": "schema/testdata/programs/read-within.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "at": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "advance": 2
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ]
+ },
+ {
+  "name": "a row is out of its window when at + hours is now",
+  "kind": "commits",
+  "program": "schema/testdata/programs/read-within.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "at": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "advance": 3
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": false
+   }
+  ]
+ },
+ {
+  "name": "equal values match",
+  "kind": "commits",
+  "program": "schema/testdata/programs/read-match-absent.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "tag": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {
+      "tag": 1
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ]
+ },
+ {
+  "name": "an absent value on their side matches nothing",
+  "kind": "commits",
+  "program": "schema/testdata/programs/read-match-absent.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {
+      "tag": 1
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": false
+   }
+  ]
+ },
+ {
+  "name": "an absent value on mine matches nothing",
+  "kind": "commits",
+  "program": "schema/testdata/programs/read-match-absent.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {
+      "tag": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": false
+   }
+  ]
+ },
+ {
+  "name": "two absent values match nothing",
+  "kind": "commits",
+  "program": "schema/testdata/programs/read-match-absent.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "c",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "create": {
+     "machine": "r",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "r",
+     "key": 1,
+     "event": "check"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": false
+   }
+  ]
+ },
+ {
+  "name": "an inside event that sends itself is a cycle, refused after 16 deliveries",
+  "kind": "commits",
+  "program": "schema/testdata/programs/trigger-cycle.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "go"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": false,
+    "reasonHas": "trigger cycle: more than 16 deliveries"
+   }
+  ]
+ },
+ {
+  "name": "a cycle leaves the world: 2 worlds, 1 commit",
+  "kind": "explore",
+  "program": "schema/testdata/programs/trigger-cycle.json",
+  "expect": {
+   "worlds": 2,
+   "commits": 1,
+   "holds": {
+    "no_dropped_triggers": true
+   }
+  }
+ },
+ {
+  "name": "a delivery the state ignores is a dropped trigger, with its shortest ledger",
+  "kind": "explore",
+  "program": "schema/testdata/programs/dropped-trigger.json",
+  "expect": {
+   "worlds": 3,
+   "commits": 2,
+   "holds": {
+    "no_dropped_triggers": false
+   },
+   "shortest": {
+    "no_dropped_triggers": 2
+   },
+   "ledger": {
+    "no_dropped_triggers": [
+     {
+      "create": {
+       "machine": "a",
+       "key": 1,
+       "input": {}
+      }
+     },
+     {
+      "send": {
+       "machine": "a",
+       "key": 1,
+       "event": "go"
+      }
+     }
+    ]
+   },
+   "detailHas": {
+    "no_dropped_triggers": "dropped trigger: b/1 born ignores tick"
+   }
+  }
+ },
+ {
+  "name": "a dropped trigger is told in the commit that made it",
+  "kind": "commits",
+  "program": "schema/testdata/programs/dropped-trigger.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "a",
+     "key": 1,
+     "input": {}
+    }
+   },
+   {
+    "send": {
+     "machine": "a",
+     "key": 1,
+     "event": "go"
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true,
+    "dropped": 1
+   }
+  ]
+ },
+ {
+  "name": "an effect is counted over the commits of an instance, the earlier ones too",
+  "kind": "explore",
+  "program": "schema/testdata/programs/effects-earlier.json",
+  "expect": {
+   "worlds": 4,
+   "commits": 3,
+   "holds": {
+    "one_x": false
+   },
+   "shortest": {
+    "one_x": 3
+   },
+   "detailHas": {
+    "one_x": "m/1 emitted 2 x, limit 1"
+   }
+  }
+ },
+ {
+  "name": "a proof as old as the window is stale",
+  "kind": "explore",
+  "program": "schema/testdata/programs/fresh-at-the-boundary.json",
+  "expect": {
+   "worlds": 12,
+   "commits": 12,
+   "holds": {
+    "fresh_proof": false
+   },
+   "shortest": {
+    "fresh_proof": 4
+   },
+   "detailHas": {
+    "fresh_proof": "2h old, limit 2h"
+   }
+  }
+ },
+ {
+  "name": "a proof younger than the window is fresh",
+  "kind": "explore",
+  "program": "schema/testdata/programs/fresh-inside-the-window.json",
+  "expect": {
+   "worlds": 12,
+   "commits": 12,
+   "holds": {
+    "fresh_proof": true
+   }
+  }
+ },
+ {
+  "name": "the exit status of check 1 is 1 for a chart check that fails",
+  "kind": "exit",
+  "program": "schema/testdata/programs/initial-not-a-state.json",
+  "exit": 1
+ },
+ {
+  "name": "the exit status of check 1 is 1 for a property that is violated",
+  "kind": "exit",
+  "program": "schema/testdata/programs/dropped-trigger.json",
+  "exit": 1
+ },
+ {
+  "name": "the exit status of check 1 is 0 for every check passing and every property holding",
+  "kind": "exit",
+  "program": "schema/testdata/programs/clock-past-32-bits.json",
+  "exit": 0
+ },
+ {
+  "name": "the exit status of check 1 is 0 for the cancel flow",
+  "kind": "exit",
+  "program": "flows/cancel/cancel.json",
+  "exit": 0
+ },
+ {
+  "name": "the exit status of check 1 is 1 for signup v1, which violates two properties",
+  "kind": "exit",
+  "program": "flows/signup/v1.json",
+  "exit": 1
+ }
+]

@@ -5,7 +5,7 @@
 // or a template with its holes filled (`{"template": ..., "with": {"@op": "<"}}`), or raw text (`{"text": "..."}`).
 // A command is the report's own JSON: `{"create": {machine, key, input, state}}`, `{"send": ...}`, `{"env": ...}`, `{"advance": n}`.
 import assert from "node:assert/strict";
-import { explore, chartChecks } from "../explorer.ts";
+import { explore, chartChecks, specExit } from "../explorer.ts";
 import { jsonCompact, jsonPretty, showList, showMap } from "../fmt.ts";
 import { advance, cmdJson, create, describeCmd, env, Kernel, send, worldLine } from "../kernel.ts";
 import type { Cmd, Outcome, World } from "../kernel.ts";
@@ -17,7 +17,7 @@ import { describe, RulesError, withRules } from "../rules.ts";
 import type { Rules } from "../rules.ts";
 import { buildTable, toJsonLines } from "../table.ts";
 import { collisionChecks } from "../collision.ts";
-import { versionLine } from "../version.ts";
+import { pins, versionLine } from "../version.ts";
 import type { V } from "../fmt.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -92,6 +92,15 @@ function checkOutcomes(outcomes: Outcome[], expect: Json[] | undefined, steps: J
   });
 }
 
+function checkFields(program: Program, world: World, fields: Record<string, Record<string, V>> | undefined) {
+  for (const [name, want] of Object.entries(fields ?? {})) {
+    const [m, key] = name.split("/");
+    const row = world.rows.get(program.ref(m, Number(key)));
+    assert.ok(row, `${name} is not in the world`);
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map((f) => [f, row.fields.get(f) ?? null])), want, `${name}'s fields`);
+  }
+}
+
 function checkRows(program: Program, world: World, states: Record<string, string> | undefined) {
   for (const [name, state] of Object.entries(states ?? {})) {
     const [m, key] = name.split("/");
@@ -111,6 +120,12 @@ const kinds: Record<string, Run> = {
     const { world, outcomes } = drive(k, c.steps);
     checkOutcomes(outcomes, c.expect, c.steps);
     checkRows(program, world, c.states);
+    checkFields(program, world, c.fields);
+  },
+
+  /** The exit status of check 1: 0 when every chart check passes and every property holds, 1 when one does not. */
+  async exit(c) {
+    assert.equal(specExit(explore(await loadWithRules(c.program))), c.exit);
   },
 
   /** The comparison guard: each operator compares as ints, and `yes` says for which `at` it holds against `lo` = 1. */
@@ -312,7 +327,8 @@ const kinds: Record<string, Run> = {
     assert.equal(out.length, c.expect.length);
     c.expect.forEach((e: Json, i: number) => {
       assert.equal(out[i].id, e.id, `the reply to line ${i + 1} carries its id`);
-      for (const k of ["ok", "verdict"]) if (e[k] !== undefined) assert.equal(out[i][k], e[k]);
+      for (const k of ["ok", "verdict", "permissions"]) if (e[k] !== undefined) assert.equal(out[i][k], e[k]);
+      if (e.pins) assert.deepEqual(out[i].pins, pins(), "the init reply names the releases the sidecar embeds");
       if (e.errorHas !== undefined) assert.ok(String(out[i].error).includes(e.errorHas), `the error "${out[i].error}" lacks "${e.errorHas}"`);
     });
   },

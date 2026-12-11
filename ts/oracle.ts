@@ -26,8 +26,8 @@ const canon = (o: Record<string, Json>) => JSON.stringify(Object.fromEntries(Obj
 const show = (o: Record<string, Json>) => "{" + Object.entries(o).map(([k, v]) => `${k}=${v === null ? "-" : v}`).join(", ") + "}";
 const version = (spec: string) => /\/(v[0-9][^/]*)\/[^/]*$/.exec(import.meta.resolve(spec))?.[1] ?? "?";
 
-/** The oracle's report and exit status for the program at `programPath`, against the table in `tableText` (JSON lines). */
-export async function oracle(programPath: string, tableText: string): Promise<{ exit: number; report: string }> {
+/** The oracle's report and exit status for the program at `programPath`, against the table in `tableText` (JSON lines). `loaded` is called once everything it reads has been read. */
+export async function oracle(programPath: string, tableText: string, loaded: () => void = () => {}): Promise<{ exit: number; report: string }> {
   const program = JSON.parse(await Deno.readTextFile(programPath));
   const rows = tableText.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
   const header = rows[0];
@@ -37,6 +37,9 @@ export async function oracle(programPath: string, tableText: string): Promise<{ 
   const skips = rows.filter((r) => r.kind === "skip");
   for (const r of [...lines, ...skips]) if (!(r.machine in program.machines)) throw new Error(`the table names the machine ${r.machine}, which the program does not have`);
   if (rows.some((r) => !["table", "line", "skip"].includes(r.kind))) throw new Error("the table holds a line of an unknown kind");
+  const authoredFiles = new Map<string, string>();
+  for (const machine of Object.values<Json>(program.machines)) if (machine.rules !== undefined) authoredFiles.set(machine.rules, await Deno.readTextFile(machine.rules));
+  loaded();
   const out: string[] = [];
   const pronto = version("pronto/mecha-reducer.ts"), omnishell = version("omnishell/instrument.ts");
   out.push(`Oracle: pronto's runtime stepped against the kernel's table`);
@@ -65,7 +68,7 @@ export async function oracle(programPath: string, tableText: string): Promise<{ 
     if (missing.length) throw new Error(`${name}: ${missing.length} questions are missing from the table, the first ${missing[0]}`);
     if (extra.length) throw new Error(`${name}: ${extra.length} lines are no question of the program, the first ${extra[0]}`);
     if (twice.length) throw new Error(`${name}: a question is answered twice, the first ${twice[0]}`);
-    const authored = machine.rules === undefined ? undefined : await Deno.readTextFile(machine.rules);
+    const authored = machine.rules === undefined ? undefined : authoredFiles.get(machine.rules);
     const built = build(machine, new Set(mustSkip.keys()), authored);
     const compiled = await compileMechaReducer(built.spec, built.source, { instrument, ses: "" });
     const step = await mechaExecutor(compiled.source, built.spec.fuel);
