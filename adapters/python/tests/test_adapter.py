@@ -259,8 +259,24 @@ class ParentWatch(unittest.TestCase):
         gone.wait()
         self.assertTrue(self._ends(gone.pid))
 
-    def test_a_pid_that_is_not_its_parent_ends_it(self):
-        self.assertTrue(self._ends(1))
+    def test_a_live_pid_that_is_not_its_parent_keeps_it_running_until_it_ends(self):
+        import subprocess, time
+        # the hint names a sleeper that is not the child's parent (the child runs under `sh -c`, which does not exec it)
+        sleeper = subprocess.Popen(["sleep", "30"])
+        code = "import time; from spectron_adapter.channel import Channel; c = Channel(); c.watch_parent(); time.sleep(30)"
+        env = dict(os.environ, SPECTRON_ADAPTER_PARENT=str(sleeper.pid), PYTHONPATH=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        child = subprocess.Popen(["sh", "-c", '"$0" -B -c "$1"; exit $?', sys.executable, code], env=env)
+        try:
+            time.sleep(1)
+            self.assertIsNone(child.poll())
+            sleeper.kill()
+            sleeper.wait()
+            self.assertEqual(child.wait(timeout=10), 0)
+        finally:
+            for p in (sleeper, child):
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
 
 
 if __name__ == "__main__":

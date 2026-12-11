@@ -91,8 +91,9 @@ as though it had. An adapter that skips a command, replays a recording, or repor
 An adapter started by the tool ends when the tool does, by whatever way the tool ends: it MUST watch for the end of its parent (a closed input on `stdio`; on `pipes` the tool holds both ends, so the adapter
 watches its parent process) and exit at once, even while the code under test is running or hung. The JVM host does.
 The tool also sets `SPECTRON_ADAPTER_PARENT` to its own pid on every adapter it starts (an optional hint). An adapter that reads it SHOULD watch that pid rather than its parent at the time it looks,
-and end when that process is gone or is no longer its parent: a tool killed while the adapter is still starting leaves it with a parent that is already the init process, and only the hint still names the tool.
-Check once at once, before the first wait.
+and end when that process is no longer alive (not when it is no longer the adapter's parent: a wrapper that does not exec, such as a shell script or `uv run`, sits between them). When the adapter is a direct child of the hinted pid
+it may also end when its parent changes. A tool killed while the adapter is still starting leaves it with a parent that is already the init process, and only the hint still names the tool.
+Without the hint, end when the parent changes from the one read at start. Check once at once, before the first wait.
 
 ## Time and size
 
