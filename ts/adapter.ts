@@ -9,19 +9,24 @@ export type { Observed } from "./canon.ts";
 export const PROTOCOL = "spectron-adapter/1";
 
 /**
- * How many times --hang-ms one request may take, at worst: a resume whose B is blocked waits for A to make no progress, then for B, then unwinds both threads under one more
- * deadline. A request's time must be more than this many hang waits, or an adapter that answers `hung` on time is taken for one that did not answer.
+ * The least time an adapter gives a cancelled or finishing command to end before it calls it kept-running (the unwind time is the larger of this and --hang-ms). The hang wait
+ * measures how long a command may make no progress, which is the wrong bound for a thread that is ending: under load a 40 ms wait would call a finishing thread kept-running.
  */
-export const HANG_WAITS = 3;
+export const UNWIND_MIN_MS = 1000;
 
-/** What a request needs beyond its hang waits: the adapter's last interrupts past the deadline, starting threads, the round trip and the reply. */
+/** What a request needs beyond its waits: the adapter's last interrupts past the deadline, starting threads, the round trip and the reply. */
 export const HANG_SLACK_MS = 100;
+
+/** The unwind time for a hang wait: the time an adapter gives a cancelled or finishing command to end, max(hangMs, UNWIND_MIN_MS). */
+export function unwindMs(hangMs: number): number {
+  return Math.max(hangMs, UNWIND_MIN_MS);
+}
 
 /** Why a hang wait is too long for the time of a request, or null when it fits (docs/adapter-protocol.md, "Time and size"). */
 export function hangTooLong(hangMs: number, timeoutMs: number): string | null {
-  if (hangMs * HANG_WAITS + HANG_SLACK_MS < timeoutMs) return null;
+  if (2 * hangMs + unwindMs(hangMs) + HANG_SLACK_MS < timeoutMs) return null;
   return `the time a command may make no progress (${hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${timeoutMs} ms): a resume may wait for A, ` +
-    `for B and for both to unwind, so ${HANG_WAITS} times the first, and ${HANG_SLACK_MS} ms more, must be less than the second`;
+    `for B and then unwind both, so 2 * hang wait + max(hang wait, ${UNWIND_MIN_MS} ms) + ${HANG_SLACK_MS} ms must be less than the time of a request`;
 }
 /** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
 export const ENV_REQUESTS = "SPECTRON_ADAPTER_REQUESTS";
