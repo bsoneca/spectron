@@ -1,0 +1,11 @@
+Trace check of flows/cancel/traces/good.jsonl
+specification: flows/cancel-app/cancel-app.json (cancel_app, rules v1)
+covers: order=all; coverage: order=partial
+2 rows, 2 steps checked
+
+  1. t=0  order/7 confirmed -> canceling
+       allowed: send order/7 cancel {permanent=false, canceled_at=0}
+  2. t=1  order/7 canceling -> canceled
+       allowed: send order/7 cancel {permanent=true, canceled_at=0}
+
+Verdict: no violation (2 steps: 2 allowed, 0 outside flow, 0 not covered)

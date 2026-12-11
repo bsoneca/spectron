@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { cmpStr, show, showMap } from "./fmt.ts";
 import type { V } from "./fmt.ts";
-import type { EventDef, Expr, MachineDef, Program, ReadDef, Ref, Spec, Trans } from "./program.ts";
+import type { EventDef, Expr, MachineDef, Program, ReadDef, ReduceS, Ref, Spec, Trans } from "./program.ts";
 import { RulesError } from "./rules.ts";
 import type { Rules } from "./rules.ts";
 
@@ -257,6 +257,11 @@ export class Kernel {
     }
   }
 
+  /** The new value of each field an action written as a rule writes (the rule is pronto's runtime's), the rule seeing only what it declares. @internal */
+  reduce(step: ReduceS, event: string, fields: ReadonlyMap<string, V>, payload: ReadonlyMap<string, V>, now: number): Map<string, V> {
+    return this.rules.reduce(step, event, fields, payload, now);
+  }
+
   /** @internal */
   operand(e: Expr, fields: ReadonlyMap<string, V>, payload: ReadonlyMap<string, V>, rr: Map<string, Found>, now: number): V {
     switch (e.k) {
@@ -442,6 +447,17 @@ class Run {
       for (const step of steps) {
         switch (step.k) {
           case "set": fields.set(step.field, value(step.value)); break;
+          case "reduce": {
+            let written: Map<string, V>;
+            try {
+              written = this.kernel.reduce(step, d.event.name, fields, d.payload, this.now);
+            } catch (e) {
+              if (e instanceof RulesError) throw new RulesError(`action ${a} of ${d.machine.name}: ${e.message}`);
+              throw e;
+            }
+            for (const [f, v] of written) fields.set(f, v);
+            break;
+          }
           case "effect": this.outboxNew.push({ ref, effect: step.name, payload: new Map(step.payload.map(([n, e]) => [n, value(e)])) }); break;
           case "spawn": queue.push({ spawn: true, machine: this.machine(step.machine), key: this.keyOf(value(step.key)), input: new Map(step.input.map(([n, e]) => [n, value(e)])), cause: ref, state: null }); break;
           case "send": {

@@ -600,7 +600,7 @@
    ]
   },
   "problems": [
-   "names the rules file flows/cancel-rules/rules.js and no guard is a rule"
+   "names the rules file flows/cancel-rules/rules.js and no guard or action is a rule"
   ]
  },
  {

@@ -1,0 +1,5 @@
+Replay of cancel-fixed against cancel_app, rules v1 (flows/cancel-app/cancel-app.json), interleaved (one preemption)
+bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, replay depth 3 prefix + 2 suffix
+product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192
+
+Verdict: CONFORMS (no difference within the bounds)

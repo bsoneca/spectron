@@ -1,0 +1,31 @@
+Trace check of flows/cancel/traces/overwrite.jsonl
+specification: flows/cancel-app/cancel-app.json (cancel_app, rules v1)
+covers: order=all; coverage: order=partial
+2 rows, 2 steps checked
+
+  1. t=0  order/7 confirmed -> canceling
+       allowed: send order/7 cancel {permanent=false, canceled_at=0}
+  2. t=1  order/7 canceling -> shipped
+       VIOLATION
+
+Verdict: VIOLATION at step 2 (line 3): order/7 canceling -> shipped
+  order/7 left canceling, which the flow owns, for shipped, and no declared arrow of any tier moves canceling to shipped
+  What the specification allows from the worlds before this step:
+    worlds before the step: 2
+    t=1  order/7 canceling
+    from order/7 canceling:
+      send order/7 cancel {permanent=false}: refused (canceling ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=0}: refused (canceling ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=1}: refused (canceling ignores cancel)
+      send order/7 cancel {permanent=false, canceled_at=2}: refused (canceling ignores cancel)
+      send order/7 cancel {permanent=true}: -> canceled
+      send order/7 cancel {permanent=true, canceled_at=0}: -> canceled
+      send order/7 cancel {permanent=true, canceled_at=1}: -> canceled
+      send order/7 cancel {permanent=true, canceled_at=2}: -> canceled
+      env order/7 to_awaiting_payment: refused (canceling ignores to_awaiting_payment)
+      env order/7 to_payment_started: refused (canceling ignores to_payment_started)
+      env order/7 to_payment_received: refused (canceling ignores to_payment_received)
+      env order/7 to_payment_settled: refused (canceling ignores to_payment_settled)
+      env order/7 to_confirmed: refused (canceling ignores to_confirmed)
+      env order/7 to_shipped: refused (canceling ignores to_shipped)
+      env order/7 to_error: refused (canceling ignores to_error)

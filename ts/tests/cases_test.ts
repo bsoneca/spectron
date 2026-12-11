@@ -265,6 +265,9 @@ const kinds: Record<string, Run> = {
     const answer = c.fake;
     const fake: Rules = {
       stats: null,
+      reduce() {
+        throw new RulesError("the fake has no reducer");
+      },
       verdict(rule, event, fields, payload, now) {
         asked.push(`${rule.machine}.${rule.rule} on ${event} ${showList(rule.fields.map((f) => fields.get(f) ?? null))} ${showList(rule.event.map((f) => payload.get(f) ?? null))}`);
         if (answer === "true") return true;
@@ -292,6 +295,7 @@ const kinds: Record<string, Run> = {
     const p = load(c.program);
     for (const [g, want] of Object.entries<Json>(c.guards ?? {})) assert.deepEqual(p.machine(c.machine).guards.get(g)?.spec, { k: "rule", machine: c.machine, ...want });
     assert.equal(p.machine(c.machine).rules, c.file ?? null);
+    for (const [a, want] of Object.entries<Json>(c.actions ?? {})) assert.deepEqual(p.machine(c.machine).actions.get(a), want);
     if (c.noRules) assert.equal(p.answers.stats, null);
     if (c.describe) assert.deepEqual(JSON.parse(JSON.stringify(describe(p))), c.describe);
   },
@@ -311,6 +315,28 @@ const kinds: Record<string, Run> = {
       const { outcomes } = drive(k, c.boundary.steps);
       checkOutcomes(outcomes, c.boundary.expect, c.boundary.steps);
     }
+  },
+
+  /** Commands on a program whose actions are rules, run by pronto's runtime: each outcome, the rows' fields after, and what the runtime was asked. */
+  async reduced(c) {
+    const program = await loadWithRules(c.program);
+    const k = new Kernel(program);
+    const { world, outcomes } = drive(k, c.steps);
+    checkOutcomes(outcomes, c.expect, c.steps);
+    checkFields(program, world, c.fields);
+    if (c.reduced) assert.deepEqual(program.answers.stats?.reduced, c.reduced);
+  },
+
+  /** A reducer that fails (or whose program is refused as the runtime starts) is an error that names the action, never a no-op. */
+  async reducedError(c) {
+    const program = await loadWithRules(c.program);
+    const k = new Kernel(program);
+    const world = k.commit(k.initialWorld(), cmdOf(c.steps[0])).world;
+    assert.throws(() => k.commit(world, cmdOf(c.steps[1])), (e: Error) => {
+      assert.ok(e instanceof RulesError, `${e}`);
+      for (const s of c.error) assert.ok(e.message.includes(s), `"${e.message}" lacks "${s}"`);
+      return true;
+    });
   },
 
   /** The sidecar's protocol: lines in, lines out (the ids are the lines' own). */

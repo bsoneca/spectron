@@ -1,0 +1,13 @@
+Oracle: pronto's runtime stepped against the kernel's table
+program cancel_app, rules v1; pronto v1.37.1 (mecha-reducer compiler, mecha-runtime), omnishell v0.53.0 (statechart, SES)
+
+machine order
+  compared: 360 single-instance commits (kernel: 150 applied, 210 refused)
+  questions: 360 derived from the bounds, each answered once by the table
+  agree: 360; differ: 0
+  tier: 8 of 8 events refused by pronto's runtime when sent by the other tier
+  pronto's refusals: illegal_event 174, isLate 12, isPermanent 24
+  not comparable: 0 (state, event) pairs
+
+Totals: 360 single-instance commits compared, 360 agree, 0 differ; 0 (state, event) pairs not comparable
+Verdict: AGREE (360 of 360)

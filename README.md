@@ -12,7 +12,7 @@ You write the rules of a flow once, as data (state machines, guards, properties,
 3. checks a recorded trace (a log, or a table) against the rules;
 4. checks itself by mutation: if one rule or one choice of the code were wrong, would some row notice?
 5. runs a second, generated translation of the program inside pronto's released runtime and compares it with the kernel, for every arrow that moves one instance alone (the oracle; it catches the kernel's evaluator departing from spectron's own reading of the rules, not an error in that reading);
-6. when a flow's guards are written as pronto rules (a rules file, as a pronto app writes one), decides their truth by running the author's rule in pronto's released runtime, and checks the code against that flow with every check above.
+6. when a flow's guards, and the actions that write its fields, are written as pronto rules (a rules file, as a pronto app writes one), decides their truth and their writes by running the author's rules in pronto's released runtime, and checks the code against that flow with every check above.
 
 **The examples are stand-in use cases written for this repository.** `kotlin/standin-signup/` (a signup whose contact must be
 proven by a one-time code) and `kotlin/standin-cancel/` (cancelling an order that other writers also move) carry planted
@@ -135,6 +135,45 @@ An error is never a verdict: the sidecar ending, a rule that throws, a rule that
 **What a rule is handed.** The context fields and the payload fields it declares, and `_time` when it declares the clock; any other payload field refuses the read (pronto's contract: an error), and any other context field is `undefined`. Pronto's compiler asks every rules file for `project` and `invariant`; both are about a whole state and a rule is asked of a fragment, so the sidecar and the oracle supply neutral ones (a file written for an app, with its own, works unchanged: its rules are the ones that run). An absent optional integer is `Number.MIN_SAFE_INTEGER`. A data spec's comparison is false on an absent operand; a rule has no such thing: pronto's state has no absent integer, so a rule that compares without looking is true on one (`event.canceled_at >= context.shipped_at` is true when the shipment is absent). Test for `Number.MIN_SAFE_INTEGER` explicitly, as `flows/cancel-rules/rules.js` does; run.sh plants the natural form and the code-side rows must fail on it. A rule may not be named `project` or `invariant`: the schema and the sidecar refuse it.
 
 **Cost.** The explorer asks guards many times, so every answer is cached by (rule, event, the declared fields, the declared payload, the time when declared); a repeated question never reaches the sidecar. The spec row of `cancel-rules` asks 160 times and puts 10 questions to the sidecar (isLate: 2 shipments x 4 instants; isPermanent: 2 values; 93.75% of the answers come from the cache) and takes about the same wall time as the data row (both are a JVM start). A cancel flow whose domains are widened to 60 shipment hours by 60 instants explores 733 worlds and 61,000 commits, asks 74,420 times and puts 3,723 questions (95%) to the sidecar: 2.2 s against 0.6 s for the data flow, about 0.4 ms per distinct question and nothing measurable per cached one. A flow whose rule reads many wide fields has as many distinct questions as combinations of what it declares, and pays 0.4 ms for each; declare only what the rule reads.
+
+### Actions written as pronto reducers: a flow is a pronto machine plus an overlay
+
+An action is data (`set` steps, which the kernel applies itself) or a reducer: a function of the machine's rules file that returns the whole new context, as a pronto app's machine writes its `reduce`. `flows/cancel-app/` is the cancel flow written as a pronto app writes it: the chart is the data flow's (`flows/cancel/shared.cue`, named in a `// with:` line), and `rules.js` holds both guards and the late cancel's reducer.
+
+```js
+// flows/cancel-app/rules.js (the reducer; the guards are as above)
+keepShipment: ({context}) => ({...context, shipped_at: context.shipped_at}),
+```
+
+```cue
+machines: order: {
+	chart: config: states: shipped: on: cancel: [{actions: ["keepShipment"]}]          // the arrow names the action, as a pronto chart does
+	rules: "flows/cancel-app/rules.js"
+	guards:   {isLate: {rule: "isLate", uses: {fields: ["shipped_at"], event: ["canceled_at"]}, note: "..."}}
+	reducers: keepShipment: {rule: "keepShipment", uses: fields: ["shipped_at"], writes: ["shipped_at"]}   // what it reads, and the only fields it may write
+}
+```
+
+An action is `actions` (data) or `reducers` (a rule), never both under one name; a reducer has a rule name in the rules file (never `project` or `invariant`), the `uses` it reads (`fields`, `event`, `clock`), and a non-empty `writes`. A transition runs at most one reducer and no other action that writes fields (pronto updates the context once per event); the action's `also` carries effects, spawns and sends only. The lowering derives the chart's contract (`reads`, `writes`) from `uses` and `writes`, and the checks refuse a name that is not a field of the machine, a payload the event does not carry, a rules file the flow does not name, and a rules file no guard or action uses (`schema/testdata/bad-reduce-*.cue`, asserted by `run.sh`).
+
+**What stays in the overlay, and why pronto cannot hold it.** Pronto's chart says how a machine moves and what a rule may read and write; it has no place for what spectron needs to explore the machine from outside. The overlay holds: the properties (what must hold of every world, which a pronto machine does not state); the bounds (the finite domains each value and instant is explored over); `startIn` (the states an instance may arrive in: pronto starts every machine in `initial`); the optional fields (pronto's state has no absent value, so absence is declared here, and a rule reads it as `Number.MIN_SAFE_INTEGER`); the env events (the other writers of the order, whose arrows are assumptions); `reads` of other instances; each rule's `uses`/`writes` (which pronto holds only as a contract in its own spec, the overlay derives it, so it is written once); the guards' data specs; and `coverage`. `flows/cancel-app` is 53 lines of chart and 13 of rules against about 45 lines of overlay (`shared.cue`'s remainder and `cancel-app.cue`'s `uses`, `writes`, names and notes).
+
+**What decides a guard's truth and an action's writes.**
+
+| Row | Who decides |
+| --- | --- |
+| spec, seq, fault, inter, trace, gaps | The kernel asks pronto's runtime for the verdict of a guard and the writes of a reducer: the binary's own kernel in its process, the JVM kernel through the sidecar (`op: "reduce"`, the same identity check, ids and dead-stays-dead as for guards). The rule is compiled by `compileMechaReducer` and stepped by omnishell's `mechaExecutor`, as for guards; a reducer's one-arrow machine is `ask --event--> yes` with `reduce`, and the written fields are read from the machine's new state. Spectron applies the fields the reducer wrote and no other. |
+| table | The same, for every arrow of one instance. |
+| oracle | Pronto runs the author's reducer directly, on the whole state, as the translation's machine, and the kernel's new row is compared with it. This proves that the kernel takes the value the reducer wrote into the same move, and that the reducer reads only what it declares (a read of an undeclared field gives the kernel `undefined` and the oracle the value, and the row differs). It does not prove the reducer is right: both are pronto running the same rule. |
+| replay rows | Compare only the fields the row configures; the reducer's writes decide the specification's side. |
+
+A reducer is asked once per transition and cached by (rule, event, the declared fields, the declared payload, the time when declared). It is handed the fields it declares and the payload fields it declares, and `_time` when it declares the clock; a field it writes and does not read is handed absent. An absent optional integer is read as `Number.MIN_SAFE_INTEGER` and written back as it was read, which leaves the field absent (the same sentinel as a rule guard, both ways).
+
+An error is never a no-op: a reducer that throws, returns a non-object, writes a field its contract does not name, writes a value outside the field's type, domain or the program's integer range, or is missing from the file stops the run with exit 2 and a message that starts `action <name> of <machine>`. `run.sh` plants each (`schema/testdata/reducers/`), and a reducer wrong at the boundary (it writes 0 where the shipment's hour is 1): `trace-cancel-app-late-boundary` then fails.
+
+`gaps` drops a rule action like any other (`drop-action`); mutants inside a rule that writes fields cannot be made, and the report says so once, as it does for guards. `flows/cancel-app` explores the data flow's 25 worlds and 174 commits with the same verdicts; `flows/cancel` has no action that writes a field, so the reducer is the identity (it writes the shipment's hour back as it was), and dropping it is an equivalent mutant: the one surviving mutant its `gaps` row pins.
+
+**Limits.** One reducer per transition; a reducer reads only what it declares; `also` never writes; no mutants inside a reducer; the replay rows compare the configured fields only; the random differential (`ts/tests/generate.ts`) does not generate rule actions (a rules file would have to be written per program).
 
 ## Results
 
@@ -453,7 +492,7 @@ Done here: suspend ports (`Wrap`, `Blocking`), a one-call suite (`SpectronSuite`
 - The cost on a real database, and whether `snapshot`/`restore` can be made cheap.
 - Who owns a specification when the prose spec and the code disagree.
 - The tie finding: nondeterministic reads ("any newest") or a row sequence.
-20. **Guards written as rules** are pronto's to decide, with these limits.
+20. **Guards and actions written as rules** are pronto's to decide, with these limits.
     - A rule sees only what it declares. A context field it reads and did not declare is `undefined`, so its answer does not depend on that field (the cache stays sound) and may be wrong; a payload field it did not declare is an error. The oracle row hands the translation the whole state, so a rule that needs a field it did not declare shows there as a difference, when the field's value changes the answer.
     - A rule reads nothing of other instances.
     - `flip-cmp` has nothing to flip in a rule: a wrong comparison inside one is told apart only by the rows that exercise its boundary (put the boundary in `bounds.values`, and a trace on it).
@@ -478,6 +517,7 @@ flows/signup/           shared.cue (what both rule sets share), v1-keyed.cue, v2
 flows/guards/           guards.cue (a `#Flow` for the oracle alone: every guard form), guards.json (generated), check.cue, check.json
 flows/cancel/           shared.cue (what the data and the rules spelling share), cancel.cue (a `#Flow`, guards as data), cancel.json (generated), check*.cue, check.json, traces/
 flows/cancel-rules/     cancel-rules.cue (a `#Flow`, guards as rules, `// with: ../cancel/shared.cue`), rules.js, cancel-rules.json (generated), check*.cue (the data flow's rows under their own names), check.json
+flows/cancel-app/       cancel-app.cue (a `#Flow`, guards and the late cancel's action as rules, `// with: ../cancel/shared.cue`), rules.js, cancel-app.json (generated), check*.cue, check.json
 kotlin/kernel/          the JVM reference kernel: Program, Kernel, Rules (the seam and the sidecar's client), Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate, Table (the oracle's table)
 kotlin/spectron/        Adapter, Wrap, Blocking, Scheduler, Replay (check 2), Gaps, SpectronSuite, Cli, the two adapters
 kotlin/standin-signup/  stand-in use cases, v1 and corrected (flags in Rules)

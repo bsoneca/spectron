@@ -37,8 +37,12 @@ export const ruleId = (r: RuleS) => `${r.machine}.${r.rule}`;
 export const sameRule = (a: RuleS, b: RuleS) =>
   a.machine === b.machine && a.rule === b.rule && a.clock === b.clock && showList(a.fields) === showList(b.fields) && showList(a.event) === showList(b.event);
 
+/** An action's field writes written as a rule: the function `rule` of the machine's rules file, which gets the declared `fields`, `event` payload and `clock` and returns the new values of `writes`. */
+export type ReduceS = { k: "reduce"; machine: string; action: string; rule: string; fields: string[]; event: string[]; clock: boolean; writes: string[] };
+
 export type Step =
   | { k: "set"; field: string; value: Expr }
+  | ReduceS
   | { k: "effect"; name: string; payload: [string, Expr][] }
   | { k: "spawn"; machine: string; key: Expr; input: [string, Expr][] }
   | { k: "send"; machine: string; key: Expr; event: string };
@@ -65,7 +69,7 @@ export type MachineDef = {
   reads: Map<string, ReadDef>;
   guards: Map<string, GuardDef>;
   actions: Map<string, Step[]>;
-  /** The rules file (a path as the program names it), when some guard is a rule. */
+  /** The rules file (a path as the program names it), when some guard or action is a rule. */
   rules: string | null;
 };
 
@@ -287,7 +291,7 @@ class Loader {
     }
     const actions = new Map<string, Step[]>();
     for (const [an, steps] of this.entries(this.req(setup, "actions", `${p}.setup`), `${p}.setup.actions`)) {
-      actions.set(an, this.arr(steps, `${p}.setup.actions.${an}`).flatMap((s, i) => this.step(s, readNames, `${p}.setup.actions.${an}.${i}`)));
+      actions.set(an, this.arr(steps, `${p}.setup.actions.${an}`).flatMap((s, i) => this.step(s, readNames, `${p}.setup.actions.${an}.${i}`, name, an)));
     }
     const events = new Map<string, EventDef>();
     for (const [en, e] of this.entries(this.req(types, "events", `${p}.setup.types`), `${p}.setup.types.events`)) {
@@ -347,8 +351,12 @@ class Loader {
     return this.entries(n, p).map(([k, e]) => [k, this.expr(e, reads, `${p}.${k}`)]);
   }
 
-  step(n: Json, reads: Set<string>, p: string): Step[] {
+  step(n: Json, reads: Set<string>, p: string, machine: string, action: string): Step[] {
     this.obj(n, p);
+    if ("reduce" in n) {
+      const r = this.obj(n.reduce, `${p}.reduce`);
+      return [{ k: "reduce", machine, action, rule: this.str(this.req(r, "name", `${p}.reduce`), `${p}.reduce.name`), fields: this.strings(this.req(r, "fields", `${p}.reduce`), `${p}.reduce.fields`), event: this.strings(this.req(r, "event", `${p}.reduce`), `${p}.reduce.event`), clock: this.bool(this.req(r, "clock", `${p}.reduce`), `${p}.reduce.clock`), writes: this.strings(this.req(r, "writes", `${p}.reduce`), `${p}.reduce.writes`) }];
+    }
     if ("set" in n) return this.entries(n.set, `${p}.set`).map(([f, e]) => ({ k: "set", field: f, value: this.expr(e, reads, `${p}.set.${f}`) }));
     if ("effect" in n) return [{ k: "effect", name: this.str(n.effect, `${p}.effect`), payload: n.payload === undefined || n.payload === null ? [] : this.exprs(n.payload, reads, `${p}.payload`) }];
     if ("spawn" in n) {

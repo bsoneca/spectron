@@ -68,7 +68,7 @@ object Table {
                 single += s to e
                 for (t in alts) {
                     if (t.guard?.let { usesNow(m.guards.getValue(it).spec) } == true) usesNow = true
-                    if (t.actions.any { a -> m.actions[a].orEmpty().any { it is Step.SetF && it.value == Expr.Now || it is Step.Effect && it.payload.any { p -> p.second == Expr.Now } } }) usesNow = true
+                    if (t.actions.any { a -> m.actions[a].orEmpty().any { it is Step.SetF && it.value == Expr.Now || it is Step.Reduce && it.clock || it is Step.Effect && it.payload.any { p -> p.second == Expr.Now } } }) usesNow = true
                 }
             }
             val clocks = if (usesNow) program.bounds.clock.ifEmpty { listOf(0L) } else listOf(program.now0)

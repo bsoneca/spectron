@@ -39,10 +39,24 @@ package spectron
 
 #Spec: {field: #Name} | {event: #Name} | {exists: #Name} | {not: #Spec} | {all: [...#Spec]} | {anyOf: [...#Spec]} | {cmp: [#CmpOp, #Expr, #Expr]}
 
+// An action is a list of steps. A step writes fields (`set`, or `reduce`: the writes of a rule, below), emits an effect, spawns an instance or sends an event.
 #Action: {set: [#Name]: #Expr} |
+	{reduce: #Reduce} |
 	{effect: #Name, payload: [#Name]: #Expr} |
 	{spawn: {machine: #Name, key: #Expr, input: [#Name]: #Expr}} |
 	{send: {machine: #Name, key: #Expr, event: #Name}}
+
+// An action's field writes written as a rule: a function of the rules file the machine names (`rules`), run by pronto's runtime like a pronto machine's reducer. It is handed the
+// context `fields` and payload fields `event` it declares and the clock when `clock`, nothing else (a field it writes and does not declare reading is handed as absent), and returns the
+// whole new context (`({context, event}) => ({...context, x: ...})`); the runtime accepts only the fields in `writes` changed, each of the type of its field and within the integer
+// range. An absent optional integer is read and written as -9007199254740991 (`Number.MIN_SAFE_INTEGER`).
+#Reduce: close({
+	name:   #Ident & !="project" & !="invariant"
+	fields: [...#Name]
+	event:  [...#Name]
+	clock:  bool
+	writes: [#Name, ...#Name]
+})
 
 #Transition: close({
 	target:  #Name
@@ -92,11 +106,12 @@ package spectron
 })
 
 #Machine: {
-	// added: rules: the Jessie rules file (a pronto app's `rules`: a function body that returns the rules) holding the guards that are rules. Present exactly when some guard is a rule.
+	// added: rules: the Jessie rules file (a pronto app's `rules`: a function body that returns the rules) holding the guards and the actions that are rules. Present exactly when some guard or action is a rule.
 	rules?: string & =~"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*\\.js$"
 	let ruled = [for _, g in setup.guards if g.rule != _|_ {g}]
-	if len(ruled) > 0 {rules: string}
-	if len(ruled) == 0 {rules?: _|_}
+	let reduced = [for _, steps in setup.actions for s in steps if s.reduce != _|_ {s}]
+	if len(ruled)+len(reduced) > 0 {rules: string}
+	if len(ruled)+len(reduced) == 0 {rules?: _|_}
 	config: {
 		id:      #Name
 		initial: #Name

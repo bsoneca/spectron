@@ -3,12 +3,13 @@
 Each flow is a `#Flow` (`schema/flow.cue`: a pronto machine chart plus spectron's overlay) lowered to a program (`#Program`, `schema/program.cue`, the internal form the kernel reads) and exported to committed JSON: every program is generated, none is written by hand. `run.sh`
 re-exports each one and fails when the committed file differs. Run from the repository root.
 
-A source is a file `flows/<flow>/<name>.cue` with a line `flow: #Flow & {...}`; it lowers to `flows/<flow>/<name>.json`. What several sources share goes in a file of its own that holds a partial `flow: {...}` (signup: `shared.cue`; cancel: `shared.cue`, shared with `flows/cancel-rules/`); each source names it in a `// with: shared.cue` line (a file of another flow, as `// with: ../cancel/shared.cue`) and is unified with it. A patch is `flows/<flow>/<name>.patch.cue`, whose first line is `// patches: <source>.cue`: it is exported together with that source and lowers to `<name>.json`. `run.sh` finds them by that shape, so a new flow needs no edit of it, and it fails for a JSON in a flow folder (other than `check.json`) that no source or patch produces, and for a file that mentions `#Flow` but is none of the three.
+A source is a file `flows/<flow>/<name>.cue` with a line `flow: #Flow & {...}`; it lowers to `flows/<flow>/<name>.json`. What several sources share goes in a file of its own that holds a partial `flow: {...}` (signup: `shared.cue`; cancel: `shared.cue`, shared with `flows/cancel-rules/` and `flows/cancel-app/`); each source names it in a `// with: shared.cue` line (a file of another flow, as `// with: ../cancel/shared.cue`) and is unified with it. A patch is `flows/<flow>/<name>.patch.cue`, whose first line is `// patches: <source>.cue`: it is exported together with that source and lowers to `<name>.json`. `run.sh` finds them by that shape, so a new flow needs no edit of it, and it fails for a JSON in a flow folder (other than `check.json`) that no source or patch produces, and for a file that mentions `#Flow` but is none of the three.
 
 ```sh
-# a source (cancel; the same flow with its guards written as rules; signup rules v1 with the read by highest key; signup rules v2)
+# a source (cancel; the same flow with its guards written as rules; the same flow written as a pronto app, guards and an action as rules; signup rules v1 with the read by highest key; signup rules v2)
 cue export schema/program.cue schema/flow.cue flows/cancel/shared.cue flows/cancel/cancel.cue -e lowered --out json -f -o flows/cancel/cancel.json
 cue export schema/program.cue schema/flow.cue flows/cancel/shared.cue flows/cancel-rules/cancel-rules.cue -e lowered --out json -f -o flows/cancel-rules/cancel-rules.json
+cue export schema/program.cue schema/flow.cue flows/cancel/shared.cue flows/cancel-app/cancel-app.cue -e lowered --out json -f -o flows/cancel-app/cancel-app.json
 cue export schema/program.cue schema/flow.cue flows/signup/shared.cue flows/signup/v1-keyed.cue -e lowered --out json -f -o flows/signup/v1-keyed.json
 cue export schema/program.cue schema/flow.cue flows/signup/shared.cue flows/signup/v2.cue -e lowered --out json -f -o flows/signup/v2.json
 

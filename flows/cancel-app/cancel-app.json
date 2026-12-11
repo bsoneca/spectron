@@ -1,0 +1,388 @@
+{
+    "ir": {
+        "sha256": "41fc724001c10b15f29fe2bc6e8f5d4d9ff62fd032f5d6ea88d29e7144838255"
+    },
+    "name": "cancel_app",
+    "rules": "v1",
+    "coverage": {
+        "order": "partial"
+    },
+    "machines": {
+        "order": {
+            "rules": "flows/cancel-app/rules.js",
+            "config": {
+                "id": "order",
+                "initial": "pending",
+                "startIn": [
+                    "pending",
+                    "awaiting_payment",
+                    "payment_started",
+                    "payment_received",
+                    "payment_settled",
+                    "confirmed",
+                    "shipped",
+                    "canceling",
+                    "canceled",
+                    "canceled_after_shipment",
+                    "error",
+                    "failed"
+                ],
+                "states": {
+                    "pending": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "canceling",
+                                    "actions": []
+                                }
+                            ],
+                            "to_awaiting_payment": [
+                                {
+                                    "target": "awaiting_payment",
+                                    "actions": []
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "awaiting_payment": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "canceling",
+                                    "actions": []
+                                }
+                            ],
+                            "to_payment_started": [
+                                {
+                                    "target": "payment_started",
+                                    "actions": []
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "payment_started": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "canceling",
+                                    "actions": []
+                                }
+                            ],
+                            "to_payment_received": [
+                                {
+                                    "target": "payment_received",
+                                    "actions": []
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "payment_received": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "canceling",
+                                    "actions": []
+                                }
+                            ],
+                            "to_payment_settled": [
+                                {
+                                    "target": "payment_settled",
+                                    "actions": []
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "payment_settled": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "canceling",
+                                    "actions": []
+                                }
+                            ],
+                            "to_confirmed": [
+                                {
+                                    "target": "confirmed",
+                                    "actions": []
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "confirmed": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "canceling",
+                                    "actions": []
+                                }
+                            ],
+                            "to_shipped": [
+                                {
+                                    "target": "shipped",
+                                    "actions": []
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "canceling": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "error": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "failed": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled",
+                                    "guard": "isPermanent",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "shipped": {
+                        "on": {
+                            "cancel": [
+                                {
+                                    "target": "canceled_after_shipment",
+                                    "guard": "isLate",
+                                    "actions": [
+                                        "keepShipment"
+                                    ]
+                                }
+                            ],
+                            "to_error": [
+                                {
+                                    "target": "error",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "canceled": {
+                        "meta": {
+                            "ignore": [
+                                "cancel"
+                            ]
+                        }
+                    },
+                    "canceled_after_shipment": {
+                        "meta": {
+                            "ignore": [
+                                "cancel"
+                            ]
+                        }
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "id",
+                    "context": {
+                        "id": "int",
+                        "shipped_at": "int?"
+                    },
+                    "spawnedBy": "outside",
+                    "input": [
+                        "shipped_at"
+                    ],
+                    "events": {
+                        "cancel": {
+                            "tier": "outside",
+                            "payload": {
+                                "permanent": "bool",
+                                "canceled_at": "int?"
+                            }
+                        },
+                        "to_awaiting_payment": {
+                            "tier": "env",
+                            "payload": {}
+                        },
+                        "to_payment_started": {
+                            "tier": "env",
+                            "payload": {}
+                        },
+                        "to_payment_received": {
+                            "tier": "env",
+                            "payload": {}
+                        },
+                        "to_payment_settled": {
+                            "tier": "env",
+                            "payload": {}
+                        },
+                        "to_confirmed": {
+                            "tier": "env",
+                            "payload": {}
+                        },
+                        "to_shipped": {
+                            "tier": "env",
+                            "payload": {}
+                        },
+                        "to_error": {
+                            "tier": "env",
+                            "payload": {}
+                        }
+                    }
+                },
+                "reads": {},
+                "guards": {
+                    "isPermanent": {
+                        "reads": [],
+                        "rule": {
+                            "name": "isPermanent",
+                            "fields": [],
+                            "event": [
+                                "permanent"
+                            ],
+                            "clock": false
+                        },
+                        "note": "the cancel is a permanent one"
+                    },
+                    "isLate": {
+                        "reads": [],
+                        "rule": {
+                            "name": "isLate",
+                            "fields": [
+                                "shipped_at"
+                            ],
+                            "event": [
+                                "canceled_at"
+                            ],
+                            "clock": false
+                        },
+                        "note": "the cancel's instant is known and not before the shipment's (an absent instant or shipment: no)"
+                    }
+                },
+                "actions": {
+                    "keepShipment": [
+                        {
+                            "reduce": {
+                                "name": "keepShipment",
+                                "fields": [
+                                    "shipped_at"
+                                ],
+                                "event": [],
+                                "clock": false,
+                                "writes": [
+                                    "shipped_at"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    },
+    "properties": {
+        "cancel_final": {
+            "note": "A canceled order stays canceled: no command, outside or env, moves it out.",
+            "stays": {
+                "machine": "order",
+                "states": [
+                    "canceled",
+                    "canceled_after_shipment"
+                ]
+            }
+        }
+    },
+    "bounds": {
+        "instances": 1,
+        "contacts": [],
+        "clock": [
+            0
+        ],
+        "values": {
+            "shipped_at": [
+                1
+            ],
+            "canceled_at": [
+                0,
+                1,
+                2
+            ]
+        }
+    }
+}

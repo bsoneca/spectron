@@ -2,7 +2,7 @@
 // is a shortest sequence), counting every guard evaluation.
 import { Kernel, NO_DROPPED_TRIGGERS, digest } from "./kernel.ts";
 import type { Cmd, World } from "./kernel.ts";
-import type { Expr, GuardDef, MachineDef, Program, Spec, Step } from "./program.ts";
+import type { Expr, GuardDef, MachineDef, Program, ReduceS, Spec, Step } from "./program.ts";
 import { sameRule } from "./program.ts";
 import { ruleOf } from "./rules.ts";
 
@@ -158,6 +158,7 @@ function specNames(s: Spec): Spec[] {
 function exprs(s: Step): Expr[] {
   switch (s.k) {
     case "set": return [s.value];
+    case "reduce": return [];
     case "effect": return s.payload.map((p) => p[1]);
     case "spawn": return [s.key, ...s.input.map((p) => p[1])];
     case "send": return [s.key];
@@ -222,7 +223,18 @@ function names(program: Program, machines: MachineDef[]): string[] {
       }
       if (other) problems.push(`${m.name}.${g.name}: names rule ${r.rule} with other reads than ${other.name} does`);
     }
-    if (m.rules !== null && ![...m.guards.values()].some((g) => ruleOf(g.spec) !== null)) problems.push(`${m.name}: names the rules file ${m.rules} and no guard is a rule`);
+    if (m.rules !== null && ![...m.guards.values()].some((g) => ruleOf(g.spec) !== null) && ![...m.actions.values()].some((steps) => steps.some((x) => x.k === "reduce"))) problems.push(`${m.name}: names the rules file ${m.rules} and no guard or action is a rule`);
+    for (const [a, steps] of m.actions) {
+      const reduces = steps.filter((x): x is ReduceS => x.k === "reduce");
+      if (reduces.length > 1) problems.push(`${m.name}.${a}: is more than one rule: an action's writes are one rule`);
+      if (reduces.length && steps.some((x) => x.k === "set")) problems.push(`${m.name}.${a}: writes both as a rule and as set steps: an action's writes are one or the other`);
+      for (const x of reduces) {
+        if (m.rules === null) problems.push(`${m.name}.${a}: is a rule, and ${m.name} names no rules file`);
+        for (const f of x.fields) if (!m.context.has(f)) problems.push(`${m.name}.${a}: rule ${x.rule} reads ${f}, not a field of ${m.name}`);
+        if (x.writes.length === 0) problems.push(`${m.name}.${a}: rule ${x.rule} writes no field`);
+        for (const f of x.writes) if (!m.context.has(f)) problems.push(`${m.name}.${a}: rule ${x.rule} writes ${f}, not a field of ${m.name}`);
+      }
+    }
     for (const st of m.states.values()) {
       for (const e of st.ignore) if (!m.events.has(e)) problems.push(`${m.name}: ${st.name} ignores ${e}, not an event of ${m.name}`);
       for (const [ev, ts] of st.on) {
@@ -239,10 +251,12 @@ function names(program: Program, machines: MachineDef[]): string[] {
             if (s.k === "cmp") for (const e of [s.a, s.b]) if (e.k === "event" && !event.payload.has(e.name)) problems.push(`${m.name}.${g.name}: cmp names payload ${e.name}, not carried by ${ev}`);
             if (s.k === "rule") for (const f of s.event) if (!event.payload.has(f)) problems.push(`${m.name}.${g.name}: rule ${s.rule} reads payload ${f}, not carried by ${ev}`);
           }
+          if (t.actions.filter((a) => m.actions.get(a)?.some((x) => x.k === "reduce")).length > 0 && t.actions.filter((a) => m.actions.get(a)?.some((x) => x.k === "reduce" || x.k === "set")).length > 1) problems.push(`${m.name}: ${st.name}.${ev} runs an action that is a rule and another that writes fields: an event updates the context once`);
           for (const a of t.actions) {
             const steps = m.actions.get(a);
             if (!steps) { problems.push(`${m.name}: ${st.name}.${ev} names action ${a}, not an action of ${m.name}`); continue; }
             for (const step of steps) {
+              if (step.k === "reduce") for (const f of step.event) if (!event.payload.has(f)) problems.push(`${m.name}.${a}: rule ${step.rule} reads payload ${f}, not carried by ${ev}`);
               for (const e of exprs(step)) {
                 if (e.k === "own") { if (!m.context.has(e.name)) problems.push(`${m.name}.${a}: ${e.name} is not a field of ${m.name}`); }
                 else if (e.k === "read") { if (!g?.reads.includes(e.read)) problems.push(`${m.name}.${a}: reads ${e.read}, which the guard of ${st.name}.${ev} does not declare`); }

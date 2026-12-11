@@ -1,0 +1,1238 @@
+[
+ {
+  "name": "a reducer is loaded as a step with what it declares it reads and writes",
+  "kind": "rulesLoaded",
+  "program": "ts/tests/programs/reduce.json",
+  "machine": "m",
+  "guards": {},
+  "file": "ts/tests/programs/reduce.js",
+  "actions": {
+   "add": [
+    {
+     "k": "reduce",
+     "machine": "m",
+     "action": "add",
+     "rule": "add",
+     "fields": [
+      "n"
+     ],
+     "event": [
+      "by"
+     ],
+     "clock": false,
+     "writes": [
+      "n"
+     ]
+    }
+   ],
+   "mark": [
+    {
+     "k": "reduce",
+     "machine": "m",
+     "action": "mark",
+     "rule": "mark",
+     "fields": [],
+     "event": [],
+     "clock": true,
+     "writes": [
+      "stamp"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "a reducer program passes the chart checks",
+  "kind": "chart",
+  "program": "ts/tests/programs/reduce.json",
+  "ok": true
+ },
+ {
+  "name": "the kernel applies what a reducer writes and leaves the other fields",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 5,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 2
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "n": 7,
+    "t": 3,
+    "flag": false,
+    "stamp": null
+   }
+  }
+ },
+ {
+  "name": "a reducer reads the world as the steps before it left it",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 2
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 2
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "n": 5
+   }
+  }
+ },
+ {
+  "name": "a reducer writes an optional integer as absent, and a boolean",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "flip",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "t": null,
+    "flag": true
+   }
+  }
+ },
+ {
+  "name": "a reducer reads an absent optional integer as the sentinel and writes it into a plain integer",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "copy",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "n": -9007199254740991,
+    "t": null
+   }
+  }
+ },
+ {
+  "name": "a reducer that declares the clock is handed the step's time",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0,
+      "t": 3
+     }
+    }
+   },
+   {
+    "advance": 1
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "mark",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "stamp": 1
+   }
+  }
+ },
+ {
+  "name": "a reducer asked on the same reads twice puts one question to the runtime",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   },
+   {
+    "create": {
+     "machine": "m",
+     "key": 2,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 2,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "n": 2
+   },
+   "m/2": {
+    "n": 2
+   }
+  },
+  "reduced": {
+   "asked": 2,
+   "questions": 1
+  }
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: throws",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "throws",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "the reducer threw"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: nonObject",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "nonObject",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "a reducer cannot select the target state"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: sneak",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "sneak",
+        "fields": [
+         "flag"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "sneak writes flag outside its contract"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: undeclared",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "undeclared",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "state.id: undeclared field"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: huge",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "huge",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "state.n: invalid integer"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: wrongType",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "wrongType",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "state.n: invalid integer"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: peek",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "peek",
+        "fields": [
+         "n"
+        ],
+        "event": [],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "peek reads by outside its contract"
+  ]
+ },
+ {
+  "name": "a reducer that fails is an error naming the action: nosuch",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "nosuch",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "action add of m",
+   "mecha missing function nosuch"
+  ]
+ },
+ {
+  "name": "a reducer named for the rules file's whole-state function is refused",
+  "kind": "reducedError",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "project",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "add",
+     "payload": {
+      "by": 1
+     }
+    }
+   }
+  ],
+  "error": [
+   "project is the rules file's whole-state function, not a reducer"
+  ]
+ },
+ {
+  "name": "a reducer that is not asked is not an error: a refused command leaves the world",
+  "kind": "reduced",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "throws",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 1,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "flip",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule action when the machine names no rules file",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "delete": "machines.m.rules"
+    }
+   ]
+  },
+  "problems": [
+   "add: is a rule, and m names no rules file"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule action that reads a field the machine lacks",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add.0.reduce.fields",
+     "value": [
+      "n",
+      "nosuch"
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "add: rule add reads nosuch, not a field of m"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule action that writes a field the machine lacks",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add.0.reduce.writes",
+     "value": [
+      "nosuch"
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "add: rule add writes nosuch, not a field of m"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule action that writes no field",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add.0.reduce.writes",
+     "value": []
+    }
+   ]
+  },
+  "problems": [
+   "add: rule add writes no field"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rule action that reads a payload the event lacks",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add.0.reduce.event",
+     "value": [
+      "by",
+      "nosuch"
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "add: rule add reads payload nosuch, not carried by add"
+  ]
+ },
+ {
+  "name": "the chart checks refuse an action that writes as a rule and as set steps",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "add",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      },
+      {
+       "set": {
+        "n": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "add: writes both as a rule and as set steps"
+  ]
+ },
+ {
+  "name": "the chart checks refuse an action that is more than one rule",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.add",
+     "value": [
+      {
+       "reduce": {
+        "name": "add",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      },
+      {
+       "reduce": {
+        "name": "add",
+        "fields": [
+         "n"
+        ],
+        "event": [
+         "by"
+        ],
+        "clock": false,
+        "writes": [
+         "n"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "add: is more than one rule"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a transition that runs a rule action and another action that writes fields",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions.stamp",
+     "value": [
+      {
+       "set": {
+        "stamp": 1
+       }
+      }
+     ]
+    },
+    {
+     "set": "machines.m.config.states.s0.on.add.0.actions",
+     "value": [
+      "add",
+      "stamp"
+     ]
+    }
+   ]
+  },
+  "problems": [
+   "s0.add runs an action that is a rule and another that writes fields: an event updates the context once"
+  ]
+ },
+ {
+  "name": "the chart checks refuse a rules file no guard or action uses",
+  "kind": "chart",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "machines.m.setup.actions",
+     "value": {
+      "set1": [
+       {
+        "set": {
+         "n": 1
+        }
+       }
+      ]
+     }
+    },
+    {
+     "set": "machines.m.config.states",
+     "value": {
+      "s0": {
+       "on": {
+        "add": [
+         {
+          "target": "s0",
+          "actions": [
+           "set1"
+          ]
+         }
+        ],
+        "flip": [
+         {
+          "target": "s0"
+         }
+        ],
+        "mark": [
+         {
+          "target": "s0"
+         }
+        ],
+        "copy": [
+         {
+          "target": "s0"
+         }
+        ],
+        "leak": [
+         {
+          "target": "s0"
+         }
+        ],
+        "note": [
+         {
+          "target": "s0"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  },
+  "problems": [
+   "names the rules file ts/tests/programs/reduce.js and no guard or action is a rule"
+  ]
+ },
+ {
+  "name": "a program whose reduce step has no name is refused when it is loaded",
+  "kind": "program-error",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "delete": "machines.m.setup.actions.add.0.reduce.name"
+    }
+   ]
+  },
+  "file": "case.json",
+  "has": [
+   "case.json",
+   "machines.m.setup.actions.add.0.reduce.name is missing"
+  ]
+ },
+ {
+  "name": "a program whose reduce step writes an integer outside the range is refused when it is loaded",
+  "kind": "program-error",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "text": [
+    [
+     "\"stamp\":[0]",
+     "\"stamp\":[9007199254740993]"
+    ]
+   ]
+  },
+  "file": "case.json",
+  "has": [
+   "case.json",
+   "bounds.values.stamp.0 is 9007199254740993"
+  ]
+ },
+ {
+  "name": "the app flow explores the data flow's worlds, and counts its writes",
+  "kind": "explore",
+  "program": "flows/cancel-app/cancel-app.json",
+  "expect": {
+   "chartOk": true,
+   "explored": true,
+   "holds": {
+    "cancel_final": true,
+    "no_dropped_triggers": true
+   },
+   "sameAs": "flows/cancel/cancel.json",
+   "rulesAsked": 160,
+   "rulesQuestions": 10
+  }
+ },
+ {
+  "name": "the oracle agrees with the kernel on a program whose actions are rules",
+  "kind": "oracle",
+  "program": "flows/cancel-app/cancel-app.json",
+  "exit": 0,
+  "has": [
+   "Verdict: AGREE"
+  ]
+ },
+ {
+  "name": "the oracle tells a reducer that reads a field it did not declare",
+  "kind": "oracle",
+  "program": "ts/tests/programs/reduce.json",
+  "exit": 1,
+  "has": [
+   "Verdict: DIFFER",
+   "m/s0 {id=1, n=0, flag=false, t=3, stamp=0} now=0, leak {}: kernel s0 {id=1, n=0, flag=false, t=3, stamp=7}, pronto s0 {id=1, n=0, flag=false, t=3, stamp=0}"
+  ]
+ }
+]

@@ -73,6 +73,7 @@ export function questions(program: Json, name: string, machine: Json, skipped: M
         if (alt.guard && usesNowGuard(machine.setup.guards[alt.guard])) usesNow = true;
         for (const step of (alt.actions ?? []).flatMap((a: string) => machine.setup.actions[a] ?? [])) {
           if ("set" in step && Object.values(step.set).includes("$now")) usesNow = true;
+          if ("reduce" in step && step.reduce.clock) usesNow = true;
           if ("effect" in step && Object.values(step.payload ?? {}).includes("$now")) usesNow = true;
         }
       }

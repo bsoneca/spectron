@@ -1,0 +1,20 @@
+{
+  "trace" : "flows/cancel/traces/early.jsonl",
+  "program" : "cancel_app",
+  "verdict" : "violation",
+  "exit" : 1,
+  "capped" : false,
+  "problemAtStep" : 1,
+  "property" : null,
+  "reason" : "order/7: cancel {permanent=false, canceled_at=0} from shipped: the rules give a refusal (shipped ignores cancel), the trace says canceled_after_shipment",
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 shipped -> canceled_after_shipment" ],
+    "verdict" : "VIOLATION",
+    "explainedBy" : [ ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 0
+  } ]
+}

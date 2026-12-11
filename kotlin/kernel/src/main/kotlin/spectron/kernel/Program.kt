@@ -53,6 +53,10 @@ sealed interface Expr {
 
 sealed interface Step {
     data class SetF(val field: String, val value: Expr) : Step
+    /** An action's field writes written as a rule: the function `rule` of the machine's rules file, which gets the declared `fields`, `event` payload and `clock` and returns the new values of `writes` (see Rules.kt). */
+    data class Reduce(val machine: String, val action: String, val rule: String, val fields: List<String>, val event: List<String>, val clock: Boolean, val writes: List<String>) : Step {
+        val id get() = "$machine.$action"
+    }
     data class Effect(val name: String, val payload: List<Pair<String, Expr>>) : Step
     data class Spawn(val machine: String, val key: Expr, val input: List<Pair<String, Expr>>) : Step
     data class Send(val machine: String, val key: Expr, val event: String) : Step
@@ -79,7 +83,7 @@ data class MachineDef(
     val reads: Map<String, ReadDef>,
     val guards: Map<String, GuardDef>,
     val actions: Map<String, List<Step>>,
-    /** The rules file (a path as the program names it), when some guard is a rule. */
+    /** The rules file (a path as the program names it), when some guard or action is a rule. */
     val rules: String? = null,
 )
 
@@ -189,7 +193,7 @@ class Program(
                 g["note"]?.asText() ?: "",
             )
             val actions = LinkedHashMap<String, List<Step>>()
-            for ((an, steps) in setup["actions"].fieldList()) actions[an] = steps.flatMap { step(it, readNames) }
+            for ((an, steps) in setup["actions"].fieldList()) actions[an] = steps.flatMap { step(it, readNames, name, an) }
             val events = LinkedHashMap<String, EventDef>()
             for ((en, e) in types["events"].fieldList()) events[en] = EventDef(en, Tier.parse(e["tier"].asText()), e["payload"].fieldList().associate { (k, v) -> k to Ty.parse(v.asText()) })
             return MachineDef(
@@ -228,7 +232,8 @@ class Program(
             else -> throw ProgramError("unknown expression $n")
         }
 
-        private fun step(n: JsonNode, reads: Set<String>): List<Step> = when {
+        private fun step(n: JsonNode, reads: Set<String>, machine: String, action: String): List<Step> = when {
+            n.has("reduce") -> n["reduce"].let { r -> listOf(Step.Reduce(machine, action, r["name"].asText(), r["fields"].strings(), r["event"].strings(), r["clock"].asBoolean(), r["writes"].strings())) }
             n.has("set") -> n["set"].fieldList().map { (f, e) -> Step.SetF(f, expr(e, reads)) }
             n.has("effect") -> listOf(Step.Effect(n["effect"].asText(), n["payload"]?.fieldList()?.map { (k, e) -> k to expr(e, reads) } ?: emptyList()))
             n.has("spawn") -> n["spawn"].let { s ->

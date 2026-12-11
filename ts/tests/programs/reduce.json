@@ -1,0 +1,26 @@
+{"name":"reduce","rules":"t","ir":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"properties":{},
+ "bounds":{"instances":1,"contacts":[],"clock":[0,1],"values":{"n":[0,5],"by":[1,2],"t":[3],"stamp":[0]}},
+ "machines":{"m":{
+   "rules":"ts/tests/programs/reduce.js",
+   "config":{"id":"m","initial":"s0","states":{"s0":{"on":{
+     "add":[{"target":"s0","actions":["add"]}],
+     "flip":[{"target":"s0","actions":["flip"]}],
+     "mark":[{"target":"s0","actions":["mark"]}],
+     "copy":[{"target":"s0","actions":["copy"]}],
+     "leak":[{"target":"s0","actions":["leak"]}],
+     "note":[{"target":"s0","actions":["addAndNote"]}]}}}},
+   "setup":{"types":{"key":"id","context":{"id":"int","n":"int","flag":"bool","t":"int?","stamp":"int?"},"spawnedBy":"outside","input":["n","t"],
+            "events":{
+              "add":{"tier":"outside","payload":{"by":"int"}},
+              "flip":{"tier":"outside","payload":{}},
+              "mark":{"tier":"outside","payload":{}},
+              "copy":{"tier":"outside","payload":{}},
+              "leak":{"tier":"outside","payload":{}},
+              "note":{"tier":"outside","payload":{"by":"int"}}}},
+            "reads":{},"guards":{},"actions":{
+              "add":[{"reduce":{"name":"add","fields":["n"],"event":["by"],"clock":false,"writes":["n"]}}],
+              "flip":[{"reduce":{"name":"flip","fields":["flag"],"event":[],"clock":false,"writes":["flag","t"]}}],
+              "mark":[{"reduce":{"name":"mark","fields":[],"event":[],"clock":true,"writes":["stamp"]}}],
+              "copy":[{"reduce":{"name":"copy","fields":["t"],"event":[],"clock":false,"writes":["n"]}}],
+              "leak":[{"reduce":{"name":"leak","fields":[],"event":[],"clock":false,"writes":["stamp"]}}],
+              "addAndNote":[{"reduce":{"name":"add","fields":["n"],"event":["by"],"clock":false,"writes":["n"]}},{"effect":"noted","payload":{"total":"n"}}]}}}}}

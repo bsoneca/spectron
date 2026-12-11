@@ -1,0 +1,29 @@
+{
+  "trace" : "flows/cancel/traces/bad.jsonl",
+  "program" : "cancel_app",
+  "verdict" : "violation",
+  "exit" : 1,
+  "capped" : false,
+  "problemAtStep" : 2,
+  "property" : "cancel_final",
+  "reason" : "order/7 left canceled for canceling, and cancel_final says a canceled or canceled_after_shipment instance stays",
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 confirmed -> canceled" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send order/7 cancel {permanent=true, canceled_at=0}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 2
+  }, {
+    "step" : 2,
+    "line" : 3,
+    "rows" : [ "order/7 canceled -> canceling" ],
+    "verdict" : "VIOLATION",
+    "explainedBy" : [ ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 0
+  } ]
+}

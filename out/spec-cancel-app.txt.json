@@ -1,0 +1,49 @@
+{
+  "program" : "cancel_app",
+  "rules" : "v1",
+  "explored" : true,
+  "depthLimited" : false,
+  "worlds" : 25,
+  "commits" : 174,
+  "guardEvaluations" : 160,
+  "chart" : [ {
+    "check" : "1 reachable states, targets exist",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "2 final states have no moves",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "3 every (state, event) is a move or an ignore, never both",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "4 names, reads and read references resolve",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "5 inside events have senders, inside spawns a spawner",
+    "ok" : true,
+    "detail" : "ok"
+  }, {
+    "check" : "6 reads are used, properties name what exists",
+    "ok" : true,
+    "detail" : "ok"
+  } ],
+  "unreached" : [ ],
+  "properties" : {
+    "cancel_final" : {
+      "ran" : true,
+      "holds" : true,
+      "violated" : false,
+      "shortest" : null
+    },
+    "no_dropped_triggers" : {
+      "ran" : true,
+      "holds" : true,
+      "violated" : false,
+      "shortest" : null
+    }
+  }
+}

@@ -8,9 +8,9 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-// Guards written as pronto rules. The kernel does not evaluate a rule: it asks `Rules`, whose one implementation (`SidecarRules`) puts the question to a sidecar
+// Guards, and the field writes of actions, written as pronto rules. The kernel does not evaluate a rule: it asks `Rules`, whose one implementation (`SidecarRules`) puts the question to a sidecar
 // process (`spectron _rules-sidecar`, the binary: SPECTRON names it, else `spectron` on the PATH) that runs the author's rule in pronto's released runtime. An error of any kind (the sidecar ends, a rule throws, answers a
-// non-boolean, or is missing from the file) is a `RulesError` naming the guard: never a verdict.
+// non-boolean, or is missing from the file; a reducer returns what its contract does not allow) is a `RulesError` naming the guard or the action: never a verdict, never a no-op.
 
 class RulesError(message: String) : RuntimeException(message)
 
@@ -18,7 +18,13 @@ interface Rules {
     /** Whether the rule holds when `event` reaches an instance with these fields, carrying this payload, at this time (hours); the rule reads only what `rule` declares. */
     fun verdict(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean
 
-    /** What was asked and what it cost; null for a program with no rule guard. */
+    /**
+     * The new value of each field the reducer `step` writes (null for an `int?` it wrote as absent), when `event` reaches an instance with these fields, carrying this payload, at this time (hours);
+     * the rule reads only what `step` declares. An absent optional integer is handed as Number.MIN_SAFE_INTEGER, and written back as absent.
+     */
+    fun reduce(step: Step.Reduce, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Map<String, Any?>
+
+    /** What was asked and what it cost; null for a program with no rule. */
     val stats: RulesStats? get() = null
 }
 
@@ -35,14 +41,17 @@ data class Pins(val pronto: String, val omnishell: String) {
     }
 }
 
-/** The rules of a program with no rule guard: there is no sidecar, and nothing asks. */
+/** The rules of a program with no rule: there is no sidecar, and nothing asks. */
 object NoRules : Rules {
     override fun verdict(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean =
         throw RulesError("${rule.id}: the program has no rules file")
+
+    override fun reduce(step: Step.Reduce, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Map<String, Any?> =
+        throw RulesError("${step.id}: the program has no rules file")
 }
 
 /** What the kernel asked and what it cost: `asked` answers, `questions` of them put to the sidecar (the rest came from the cache). */
-data class RulesStats(val asked: Long, val questions: Long)
+data class RulesStats(val asked: Long, val questions: Long, val reducedAsked: Long = 0, val reducedQuestions: Long = 0)
 
 /**
  * The sidecar's rules: one `spectron _rules-sidecar` process per kernel run (started on the first question, never for a program with no rule), a JSON line each way,
@@ -67,8 +76,11 @@ class SidecarRules(private val program: () -> Program, private val command: List
     private var seq = 0L
     private var asked = 0L
     private var questions = 0L
+    private val reduces = HashMap<String, HashMap<List<Any?>, Map<String, Any?>>>()
+    private var reducedAsked = 0L
+    private var reducedQuestions = 0L
 
-    override val stats get() = RulesStats(asked, questions)
+    override val stats get() = RulesStats(asked, questions, reducedAsked, reducedQuestions)
 
     /** The process id of the sidecar while it runs (for tests that check it never outlives the kernel). */
     val sidecarPid: Long? get() = process?.pid()
@@ -87,6 +99,39 @@ class SidecarRules(private val program: () -> Program, private val command: List
         val answer = ask(rule, event, fields, payload, now)
         byRule[key] = answer
         answer
+    }
+
+    override fun reduce(step: Step.Reduce, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Map<String, Any?> = synchronized(lock) {
+        reducedAsked++
+        dead?.let { throw RulesError("${step.id}: the rules sidecar failed earlier ($it) and is not asked again") }
+        val key = ArrayList<Any?>(step.fields.size + step.event.size + 2)
+        key += event
+        for (f in step.fields) key += fields[f]
+        for (f in step.event) key += payload[f]
+        if (step.clock) key += now
+        val byAction = reduces.getOrPut(step.id) { HashMap() }
+        byAction[key]?.let { return it }
+        reducedQuestions++
+        start()
+        val q = linkedMapOf<String, Any?>(
+            "op" to "reduce", "machine" to step.machine, "action" to step.action, "on" to event,
+            "fields" to step.fields.associateWith { fields[it] }, "event" to step.event.associateWith { payload[it] }, "now" to now,
+        )
+        val reply = exchange(q, 60, step.id)
+        reply["error"]?.let { throw RulesError(it.asText()) }
+        val w = reply["writes"] ?: throw RulesError("${step.id}: the sidecar answered neither writes nor an error: $reply")
+        val written = LinkedHashMap<String, Any?>()
+        for (f in step.writes) {
+            val v = w[f] ?: throw RulesError("${step.id}: the sidecar's writes do not hold $f: $w")
+            written[f] = when {
+                v.isNull -> null
+                v.isBoolean -> v.asBoolean()
+                v.isIntegralNumber -> v.asLong()
+                else -> throw RulesError("${step.id}: the sidecar's write of $f is neither an integer, a boolean nor absent: $v")
+            }
+        }
+        byAction[key] = written
+        written
     }
 
     private fun ask(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean {
@@ -176,12 +221,17 @@ class SidecarRules(private val program: () -> Program, private val command: List
                 val merged = ((rules[r.rule] as? Map<String, Any?>)?.get("on") as? List<String> ?: emptyList()) + on
                 rules[r.rule] = linkedMapOf("name" to r.rule, "fields" to r.fields, "event" to r.event, "clock" to r.clock, "on" to merged.distinct())
             }
+            val reducers = linkedMapOf<String, Any?>()
+            for ((a, steps) in m.actions) for (x in steps) if (x is Step.Reduce) {
+                val on = m.states.values.flatMap { st -> st.on.flatMap { (ev, ts) -> if (ts.any { a in it.actions }) listOf(ev) else emptyList() } }.distinct()
+                reducers[a] = linkedMapOf("name" to x.rule, "fields" to x.fields, "event" to x.event, "clock" to x.clock, "writes" to x.writes, "on" to on)
+            }
             machines[m.name] = linkedMapOf(
                 "file" to file,
                 "context" to m.context.mapValues { (_, t) -> when (t) { Ty.INT -> "int"; Ty.BOOL -> "bool"; Ty.OPT_INT -> "int?" } },
                 "events" to m.events.mapValues { (_, e) -> linkedMapOf("tier" to e.tier.name.lowercase(), "payload" to e.payload.mapValues { (_, t) -> when (t) { Ty.INT -> "int"; Ty.BOOL -> "bool"; Ty.OPT_INT -> "int?" } }) },
                 "rules" to rules,
-            )
+            ).also { if (reducers.isNotEmpty()) it["reducers"] = reducers }
         }
         return machines
     }

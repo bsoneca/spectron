@@ -26,6 +26,7 @@ class RulesTest {
             asked += "${rule.id} on $event ${rule.fields.map { fields[it] }} ${rule.event.map { payload[it] }}"
             return answer(rule, event, fields, payload, now)
         }
+        override fun reduce(step: Step.Reduce, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Map<String, Any?> = throw RulesError("the fake has no reducer")
     }
 
     private fun shipped(k: Kernel, shippedAt: Long?, cancel: Map<String, Any>): Outcome {
@@ -100,7 +101,7 @@ class RulesTest {
         assertTrue("is a rule, and order names no rules file" in problems { order(it).remove("rules") })
         assertTrue("rule isLate reads nosuch, not a field of order" in problems { isLate(it).putArray("fields").add("nosuch") })
         assertTrue("rule isLate reads payload nosuch, not carried by cancel" in problems { isLate(it).putArray("event").add("nosuch") })
-        assertTrue("names the rules file flows/cancel-rules/rules.js and no guard is a rule" in ChartChecks(Program.parse(ObjectMapper().readTree(Files.readString(Path.of("flows/cancel/cancel.json"))).also { (it["machines"]["order"] as ObjectNode).put("rules", "flows/cancel-rules/rules.js") }.toString(), "edited")).run().filter { !it.ok }.joinToString { it.detail })
+        assertTrue("names the rules file flows/cancel-rules/rules.js and no guard or action is a rule" in ChartChecks(Program.parse(ObjectMapper().readTree(Files.readString(Path.of("flows/cancel/cancel.json"))).also { (it["machines"]["order"] as ObjectNode).put("rules", "flows/cancel-rules/rules.js") }.toString(), "edited")).run().filter { !it.ok }.joinToString { it.detail })
     }
 
     // ---- the sidecar: needs the spectron binary (SPECTRON names it, else `spectron` on the PATH), as run.sh builds it

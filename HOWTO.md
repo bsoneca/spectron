@@ -163,6 +163,16 @@ text with a note, and do not change either side to hide it. `run.sh` runs the ro
 
 To see a wrong rule fail, copy `schema/testdata/rules/late-gt.js`'s idea: write the boundary of a comparison wrong in the rules file and run the rows that name the boundary (`run.sh`'s rules self-test does this for `isLate`).
 
+### 5d. Actions written as reducers: a flow as a pronto machine plus an overlay
+
+`flows/cancel-app/` is the worked example: the pronto chart, a rules file with the guards and the reducer, and the overlay.
+
+1. Write the chart as the pronto app does: an arrow names its action (`actions: ["keepShipment"]`). Write the rules file: a reducer is a function of `{context, event}` that returns the whole new context, changing only the fields it declares in `writes` (`keepShipment: ({context}) => ({...context, shipped_at: context.shipped_at})`). An absent optional integer is `Number.MIN_SAFE_INTEGER`; return it as it was and the field stays absent.
+2. In the machine's overlay, put the action under `reducers:` (not `actions:`) with `rule`, `uses` (`fields`, `event`, `clock`: everything it reads) and `writes` (a non-empty list of context fields). One reducer per transition, and no other action on it that writes; `also` may carry effects, spawns and sends. `cue vet` refuses a rule named `project` or `invariant`, a name that is no field, a payload the event does not carry, a reducer without a rules file, and a rules file nothing uses.
+3. Write the rest of the overlay, which pronto has no place for: properties, bounds, `startIn`, optional fields, env events, coverage.
+4. Rows are the same as for a data flow. `gaps` drops the action as a mutant and says once that mutants inside a rule that writes fields cannot be made. An `oracle` row has pronto run the author's reducer directly on the whole state: it proves the kernel takes the written value into the same move and that the reducer reads only what it declares, not that the reducer is right.
+5. A reducer that throws, returns a non-object, writes an undeclared field or a value out of range, or is missing, is an error (exit 2) that names the action. To see a wrong reducer fail, copy `schema/testdata/reducers/wrong-boundary.js`: the trace row at the boundary fails.
+
 ### 6. Gaps: is every rule held by a row?
 
 The rows only prove what they look at. `gaps` asks the opposite question of the specification: if one rule were wrong, would any row notice? It breaks the

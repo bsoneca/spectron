@@ -65,11 +65,17 @@ object Mutate {
 
     /**
      * The mutations that do not apply: a comparison cannot be flipped in a guard written as a rule (pronto's runtime evaluates it; the kernel cannot see
-     * inside). Said once when a flow-tier arrow uses a rule guard, with no count: not a survivor and not a kill, as no mutant exists.
+     * inside), and nothing inside a rule that writes fields can be mutated either. Each is said once when a flow-tier arrow uses one, with no count: not
+     * a survivor and not a kill, as no mutant exists. (Dropping the rule action from its arrow is a mutant like any other: `drop-action`.)
      */
     fun notApplicable(p: Program): List<String> {
-        val ruled = flowArrows(p).any { a -> a.trans.guard?.let { a.machine.guards[it]?.spec?.ruleOf() } != null }
-        return if (ruled) listOf("comparison mutants (flip-cmp) cannot be made for rule guards") else emptyList()
+        val arrows = flowArrows(p)
+        val ruledGuard = arrows.any { a -> a.trans.guard?.let { a.machine.guards[it]?.spec?.ruleOf() } != null }
+        val ruledAction = arrows.any { a -> a.trans.actions.any { act -> a.machine.actions[act].orEmpty().any { it is Step.Reduce } } }
+        return listOfNotNull(
+            "comparison mutants (flip-cmp) cannot be made for rule guards".takeIf { ruledGuard },
+            "mutants inside a rule that writes fields cannot be made for rule actions".takeIf { ruledAction },
+        )
     }
 
     /** Every mutant of `p`, in a stable order: per flow-tier arrow drop-guard, retarget, drop-action, flip-guard; then flip-cmp per guard. */

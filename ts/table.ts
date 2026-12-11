@@ -101,7 +101,7 @@ export function buildTable(program: Program): TableRun {
       single.push([s, e]);
       for (const t of alts) {
         if (t.guard !== null && usesNow(m.guards.get(t.guard)!.spec)) now = true;
-        if (t.actions.some((a) => (m.actions.get(a) ?? []).some((x) => (x.k === "set" && x.value.k === "now") || (x.k === "effect" && x.payload.some((p) => p[1].k === "now"))))) now = true;
+        if (t.actions.some((a) => (m.actions.get(a) ?? []).some((x) => (x.k === "set" && x.value.k === "now") || (x.k === "reduce" && x.clock) || (x.k === "effect" && x.payload.some((p) => p[1].k === "now"))))) now = true;
       }
     }
     const clocks = now ? (program.bounds.clock.length ? program.bounds.clock : [0]) : [program.now0];

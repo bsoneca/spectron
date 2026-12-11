@@ -8,6 +8,9 @@
 //   <- {"id":<id>,"ok":true,"pins":{"pronto":<tag>,"omnishell":<tag>}}  |  {"id":<id>,"error":<text>}   (the releases it embeds: a client that expects others refuses the sidecar)
 //   -> {"op":"ask","machine":<machine>,"rule":<id>,"fields":{<field>:<value|null>},"event":{<payload field>:<value|null>},"on":<event>,"now":<hours>}
 //   <- {"id":<id>,"verdict":true|false}  |  {"id":<id>,"error":<text>}
+//   a machine of `init` may also carry "reducers":{<action>:{"name":<function>,"fields":[...],"event":[...],"clock":<bool>,"writes":[...],"on":[<event>...]}}: the actions whose field writes are a rule
+//   -> {"op":"reduce","machine":<machine>,"action":<action>,"fields":{<field>:<value|null>},"event":{<payload field>:<value|null>},"on":<event>,"now":<hours>}
+//   <- {"id":<id>,"writes":{<field>:<value|null>}}  |  {"id":<id>,"error":<text>}   (the new value of each field the action declares it writes)
 //   -> {"op":"permissions"}   <- {"id":<id>,"permissions":"may read: no, may write: no"}   (what the process may still do: it gave up writing at its start and reading after init)
 //
 // The sidecar exits when its stdin closes. Each line sent carries an "id"; the reply carries the same one.
@@ -17,6 +20,12 @@
 // `ask --on--> yes` guarded by the rule, and stepped by omnishell's `mechaExecutor` (the compiled script evaluated in SES, as PLV8 steps it). The answer is the
 // runtime's: the event is accepted when the rule answered true, and refused with the contract's reason when it answered false; a rule that throws, that answers
 // anything but a boolean, that reads an event field it did not declare or is missing from the file is an error, never a verdict.
+//
+// A reducer (an action's writes written as a rule) is run the same way, as pronto runs a machine's reducer: the compiled machine is `ask --on--> yes` with the rule as the
+// arrow's `reduce`, under a contract that reads the declared payload (and `_time`) and writes the declared fields, and the runtime applies and checks its result: the rule returns
+// the whole new context (`({context, event}) => ({...context, x: ...})`), and the runtime refuses one that writes a field outside the contract, a value of another type or outside
+// the integer range, a field the state does not have, or anything that is not an object. The answer is the new value of each declared write. What the rule is handed is the
+// declared fields and the fields it writes (a field it writes and does not declare reading is handed absent), so a rule reads nothing it did not declare.
 //
 // What the rule is handed: the context fields and the payload fields it declares, and `_time` (the clock) when it declares it. Nothing else exists for it. An absent optional
 // integer is Number.MIN_SAFE_INTEGER. The file's `project` and `invariant` are about whole states and a rule is asked of fragments, so the engine replaces them with
@@ -42,17 +51,19 @@ const shape = (t: string) => (t === "bool" ? BOOL : INT);
 const given = (t: string, v: Json) => (v === null || v === undefined ? (t === "bool" ? false : ABSENT) : v);
 
 type Asked = { step: (input: Json) => Json; context: Record<string, string>; events: Record<string, Json>; fields: string[]; event: string[]; clock: boolean };
+type Reduced = Asked & { writes: string[]; state: string[] };
 export class RulesEngine {
   private readonly rules = new Map<string, Asked>();
+  private readonly reducers = new Map<string, Reduced>();
 
   async init(machines: Record<string, Json>) {
     for (const [machine, m] of Object.entries<Json>(machines)) {
       const authored = await Deno.readTextFile(m.file);
       // the author's file, as a function body that returns the rules; the state's invariant and projection are not about a guard's fragment
       // the wrapper below supplies `project` and `invariant`: a rule of either name would be replaced by it, so it is refused
-      for (const [id, r] of Object.entries<Json>(m.rules)) if (RESERVED.includes(r.name)) throw new Error(`rule ${machine}.${id}: ${r.name} is the rules file's whole-state function, not a rule`);
+      for (const [id, r] of Object.entries<Json>(m.rules ?? {})) if (RESERVED.includes(r.name)) throw new Error(`rule ${machine}.${id}: ${r.name} is the rules file's whole-state function, not a rule`);
       const source = `const authored = (() => {\n${authored}\n})();\nreturn {...authored, project: () => ({}), invariant: () => true};`;
-      for (const [id, r] of Object.entries<Json>(m.rules)) {
+      for (const [id, r] of Object.entries<Json>(m.rules ?? {})) {
         const label = `${machine}.${id}`;
         try {
           const events: Record<string, Json> = {};
@@ -86,7 +97,63 @@ export class RulesEngine {
           throw new Error(`rule ${label} (${r.name} of ${m.file}): ${e instanceof Error ? e.message : e}`);
         }
       }
+      for (const [id, r] of Object.entries<Json>(m.reducers ?? {})) {
+        const label = `${machine}.${id}`;
+        try {
+          if (RESERVED.includes(r.name)) throw new Error(`${r.name} is the rules file's whole-state function, not a reducer`);
+          const events: Record<string, Json> = {};
+          for (const ev of r.on) {
+            const e = m.events[ev];
+            if (!e) throw new Error(`${ev} is no event of the machine`);
+            for (const f of r.event) if (!(f in e.payload)) throw new Error(`${ev} carries no payload field ${f}`);
+            events[ev] = e;
+          }
+          for (const f of [...r.fields, ...r.writes]) if (!(f in m.context)) throw new Error(`the machine has no context field ${f}`);
+          // the state holds what the rule reads and what it writes: nothing else exists for it
+          const held: string[] = [...new Set<string>([...r.fields, ...r.writes])].sort();
+          const spec = {
+            name: "reduce",
+            version: 1,
+            fuel: 1000000,
+            initial: "ask",
+            state: { type: "object", fields: { phase: { type: "string", maxLength: 8 }, ...Object.fromEntries(held.map((f) => [f, shape(m.context[f])])) } },
+            view: { type: "object", fields: {} },
+            contracts: { [r.name]: { reads: [...r.event, ...(r.clock ? ["_time"] : [])], writes: r.writes } },
+            events: Object.fromEntries(Object.entries<Json>(events).map(([ev, e]) => [ev, {
+              tier: e.tier === "outside" ? "omnishell" : "mecha",
+              payload: { type: "object", fields: Object.fromEntries(Object.entries<string>(e.payload).map(([f, t]) => [f, shape(t)])) },
+            }])),
+            states: {
+              ask: { final: false, on: Object.fromEntries(r.on.map((ev: string) => [ev, { target: "yes", reduce: r.name }])) },
+              yes: { final: false, on: {} },
+            },
+          };
+          const compiled = await compileMechaReducer(spec as never, source, { instrument, ses: "" });
+          this.reducers.set(`${machine}\u0000${id}`, { step: await mechaExecutor(compiled.source, spec.fuel), context: m.context, events, fields: r.fields, event: r.event, clock: r.clock, writes: r.writes, state: held });
+        } catch (e) {
+          throw new Error(`reducer ${label} (${r.name} of ${m.file}): ${e instanceof Error ? e.message : e}`);
+        }
+      }
     }
+  }
+
+  /** The new value of each field the action writes (null for an `int?` the rule wrote as absent), the rule being run by pronto's runtime on what it declares it reads. */
+  reduce(q: Json): Record<string, Json> {
+    const label = `${q.machine}.${q.action}`;
+    const r = this.reducers.get(`${q.machine}\u0000${q.action}`);
+    if (!r) throw new Error(`no reducer ${label}`);
+    const e = r.events[q.on];
+    if (!e) throw new Error(`reducer ${label} is not asked on ${q.on}`);
+    const state = { phase: "ask", ...Object.fromEntries(r.state.map((f) => [f, r.fields.includes(f) ? given(r.context[f], q.fields[f]) : given(r.context[f], null)])) };
+    const payload = Object.fromEntries(Object.entries<string>(e.payload).map(([f, t]) => [f, r.event.includes(f) ? given(t, q.event[f]) : (t === "bool" ? false : 0)]));
+    let answer: Json;
+    try {
+      answer = r.step({ state, event: { kind: q.on, payload }, context: { actor: "seat", tier: e.tier === "outside" ? "omnishell" : "mecha", now: q.now }, viewers: [] });
+    } catch (err) {
+      throw new Error(`reducer ${label}: ${err instanceof Error ? err.message : err}`);
+    }
+    if (answer.kind !== "accepted") throw new Error(`reducer ${label}: pronto's runtime answered ${JSON.stringify(answer)}`);
+    return Object.fromEntries(r.writes.map((f) => [f, r.context[f] === "int?" && answer.state[f] === ABSENT ? null : answer.state[f]]));
   }
 
   ask(q: Json): boolean {
@@ -124,6 +191,7 @@ export async function serve(): Promise<void> {
       id = q.id ?? null;
       if (q.op === "init") { await engine.init(q.machines); giveUp("read"); await say({ id, ok: true, pins: pins() }); }
       else if (q.op === "ask") await say({ id, verdict: engine.ask(q) });
+      else if (q.op === "reduce") await say({ id, writes: engine.reduce(q) });
       else if (q.op === "permissions") await say({ id, permissions: permissionLine() });
       else throw new Error(`unknown op ${q.op}`);
     } catch (e) {
