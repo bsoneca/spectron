@@ -1,0 +1,29 @@
+{
+  "trace" : "flows/cancel/traces/env-declared.jsonl",
+  "program" : "cancel_rules",
+  "verdict" : "no violation",
+  "exit" : 0,
+  "capped" : false,
+  "problemAtStep" : null,
+  "property" : null,
+  "reason" : null,
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 confirmed -> shipped" ],
+    "verdict" : "outside flow",
+    "explainedBy" : [ "env order/7 to_shipped" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  }, {
+    "step" : 2,
+    "line" : 3,
+    "rows" : [ "order/7 shipped -> canceled_after_shipment" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send order/7 cancel {permanent=false, canceled_at=1}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  } ]
+}

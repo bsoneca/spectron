@@ -37,7 +37,9 @@ object SpecReport {
         for (c in r.chart) appendLine("  ${if (c.ok) "ok  " else "FAIL"} ${c.check}${if (c.ok) "" else ": " + c.detail}")
         appendLine()
         if (!r.explored) return@buildString
-        appendLine("Guards: ${r.guardEvaluations} evaluations (each guard is its spec: one source)")
+        val stats = p.answers.stats
+        if (stats == null) appendLine("Guards: ${r.guardEvaluations} evaluations (each guard is its spec: one source)")
+        else appendLine("Guards: ${r.guardEvaluations} evaluations (a guard that is a rule is pronto's runtime's answer: ${stats.asked} asked of it, ${stats.questions} of them put to its sidecar, ${stats.asked - stats.questions} answered from the cache)")
         appendLine("Unreached states: ${if (r.unreached.isEmpty()) "none" else r.unreached.joinToString()}")
         appendLine()
         appendLine("Properties")

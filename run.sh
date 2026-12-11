@@ -28,13 +28,16 @@ cue_wanted="v0.18.0"
 deno_wanted="2.9.7"; deno="${DENO:-deno}"
 [[ "$("$deno" --version 2>/dev/null | sed -n 1p | cut -d' ' -f2)" == "$deno_wanted" ]] || { echo "FAIL: deno $deno_wanted is required (pronto's pin; DENO=<binary> names another place); got: $("$deno" --version 2>&1 | sed -n 1p)"; exit 1; }
 echo "ok   deno $deno_wanted"
+export DENO="$deno"   # the kernel starts its rules sidecar with it
 # the flows: every folder of flows/ with a check.cue
 flows=(); for d in flows/*/; do [[ -f "$d/check.cue" ]] && flows+=("$(basename "$d")"); done
 # every program is generated. In a flow's folder:
-#   - a source is a `<name>.cue` that holds `flow: #Flow & {...}`; it lowers to `<name>.json`. Its `// with: <file>.cue` lines name files it is unified with (what several sources share);
+#   - a source is a `<name>.cue` that holds `flow: #Flow & {...}`; it lowers to `<name>.json`. Its `// with: <file>.cue` lines name files it is unified with (what several sources share: a file of its folder, or of another flow's, as `../<flow>/<file>.cue`);
 #   - a patch is a `<name>.patch.cue` whose first line, `// patches: <source>.cue`, names the source it changes; it lowers to `<name>.json`.
 # `discover <root>` prints one line per program, `<json>|<the files that lower to it>`, and fails for a program with no source (a JSON nothing generates)
 # and for a file that mentions `#Flow` and is neither a source, a patch nor a shared file (what it holds would go unchecked).
+# a path without its `x/../` steps
+norm() { local p="$1"; while [[ "$p" == */../* ]]; do p="$(sed -E 's#[^/]+/\.\./##' <<<"$p")"; done; echo "$p"; }
 discover() {
   local root="$1" src dir name target w shared=" " json
   local -a files=() recorded=()
@@ -42,21 +45,21 @@ discover() {
     [[ -e "$src" ]] || continue
     name="$(basename "$src")"; [[ "$name" == check*.cue || "$name" == *.patch.cue ]] && continue
     grep -Eq '^flow:[[:space:]]*#Flow[[:space:]]*&' "$src" || continue
-    for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$src"); do shared+="$(dirname "$src")/$w "; done
+    for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_./-]*\.cue\)[[:space:]]*$|\1|p' "$src"); do shared+="$(norm "$(dirname "$src")/$w") "; done
   done
   for src in "$root"/flows/*/*.cue; do
     [[ -e "$src" ]] || continue
     dir="$(dirname "$src")"; name="$(basename "$src")"
     [[ "$name" == check*.cue ]] && continue
     if [[ "$name" == *.patch.cue ]]; then
-      target="$(sed -n '1s|^//[[:space:]]*patches:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$src")"
+      target="$(sed -n '1s|^//[[:space:]]*patches:[[:space:]]*\([A-Za-z0-9_./-]*\.cue\)[[:space:]]*$|\1|p' "$src")"
       if [[ -z "$target" || ! -f "$dir/$target" ]] || ! grep -Eq '^flow:[[:space:]]*#Flow[[:space:]]*&' "$dir/$target"; then echo "FAIL: $src must start with '// patches: <source>.cue', naming a source in its folder" >&2; return 1; fi
-      files=(); for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$dir/$target"); do files+=("$dir/$w"); done
+      files=(); for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_./-]*\.cue\)[[:space:]]*$|\1|p' "$dir/$target"); do files+=("$(norm "$dir/$w")"); done
       files+=("$dir/$target" "$src"); json="$dir/${name%.patch.cue}.json"
     elif grep -Eq '^flow:[[:space:]]*#Flow[[:space:]]*&' "$src"; then
-      files=(); for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_.-]*\.cue\)[[:space:]]*$|\1|p' "$src"); do
-        [[ -f "$dir/$w" ]] || { echo "FAIL: $src names $w in a '// with:' line, and it is not in its folder" >&2; return 1; }
-        files+=("$dir/$w")
+      files=(); for w in $(sed -n 's|^//[[:space:]]*with:[[:space:]]*\([A-Za-z0-9_./-]*\.cue\)[[:space:]]*$|\1|p' "$src"); do
+        [[ -f "$dir/$w" ]] || { echo "FAIL: $src names $w in a '// with:' line, and there is no such file (a path relative to the source's folder)" >&2; return 1; }
+        files+=("$(norm "$dir/$w")")
       done
       files+=("$src"); json="$dir/${name%.cue}.json"
     else
@@ -135,11 +138,21 @@ negatives=(
   "bad-flow-read-match-own|flowbase.checks.readMatchAreFields.0.1: undefined field: nosuch"
   "bad-flow-read-state|flowbase.checks.readStatesExist.0: undefined field: nosuch"
   "bad-flow-property|flowbase.checks.propertyMachinesExist.0.0: undefined field: nosuch"
+  "bad-rule-both|rbase.guards.isBig.spec: field not allowed"
+  "bad-rule-neither|rbase.guards.isBig: incomplete value"
+  "bad-rule-no-file|rbase.checks.ruleGuardsNeedARulesFile.0: cannot reference optional field: rules"
+  "bad-rule-unused-file|rbase.checks.rulesFileHasARuleGuard.0: incompatible list lengths (0 and 1)"
+  "bad-rule-field|rbase.checks.ruleFieldsAreContextFields.0: undefined field: nosuch"
+  "bad-rule-event|rbase.checks.ruleEventReadsAreCarried.0: undefined field: nosuch"
+  "bad-rule-file-name|rbase.rules: invalid value \"rules.txt\" (out of bound"
+  "bad-rule-name-invariant|rbase.guards.isBig.rule: conflicting values \"isBig\" and \"invariant\""
+  "bad-rule-name-project|rbase.guards.isBig.rule: conflicting values \"isBig\" and \"project\""
 )
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue; echo "ok   schema/testdata/base.cue (the valid base of the cases below)"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/flowbase.cue; echo "ok   schema/testdata/flowbase.cue (the valid base of the bad-flow-* cases)"
+cue vet -c schema/program.cue schema/flow.cue schema/testdata/rulesbase.cue; echo "ok   schema/testdata/rulesbase.cue (the valid base of the bad-rule-* cases)"
 for n in "${negatives[@]}"; do
-  case="${n%%|*}"; want="${n#*|}"; tbase=base; [[ "$case" == bad-flow-* ]] && tbase=flowbase
+  case="${n%%|*}"; want="${n#*|}"; tbase=base; [[ "$case" == bad-flow-* ]] && tbase=flowbase; [[ "$case" == bad-rule-* ]] && tbase=rulesbase
   if out="$(cue vet -c schema/program.cue schema/flow.cue "schema/testdata/$tbase.cue" "schema/testdata/$case.cue" 2>&1)"; then echo "FAIL: schema/testdata/$case.cue passed: the schema accepts what it must refuse"; exit 1; fi
   grep -qF -- "$want" <<<"$out" || { echo "FAIL: schema/testdata/$case.cue was refused, but not with: $want"; echo "$out" | head -5; exit 1; }
   echo "ok   schema/testdata/$case.cue is refused ($want)"
@@ -160,17 +173,23 @@ echo "ok   flows/*/check.json are current (the file SpectronSuite reads)"
 # ---- 2, 3, 4
 t_inner="$(now)"
 echo "== 2. unit tests of every module, and the run classpath (one Gradle start)"
-(cd kotlin && ./gradlew --max-workers=2 --console=plain test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
+(cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
 grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or tests"; exit 1; }
+# the tests that ran on this run (cleanTest forces them): the count is the XML reports' own
+unit_tests="$(cat kotlin/*/build/test-results/test/*.xml | grep -o '<testsuite [^>]*tests="[0-9]*"' | sed 's/.*tests="\([0-9]*\)"/\1/' | paste -sd+ - | bc)"
+echo "unit tests run: $unit_tests"
 CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
 # oracle_deno <table> <program.json> <report>: pronto's released runtime asked the questions of the table (deno/oracle.ts), with the narrowest permissions:
 # the sources are fetched from the two release tags (and checked against deno.lock), SES reads its own LOCKDOWN_* settings, and the process
-# reads the table and the program and writes the one report file
+# reads the table, the program and the rules files the program names, and writes the one report file
 oracle_deno() {
+  local read="$1,$2" rules
+  rules="$(jq -r '[.machines[].rules // empty] | join(",")' "$2")"   # the rules files of a program whose guards are rules
+  [[ -z "$rules" ]] || read+=",$rules"
   "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' \
-    --allow-read="$1,$2" --allow-write="$3" deno/oracle.ts --program "$2" --table "$1" --out "$3"
+    --allow-read="$read" --allow-write="$3" deno/oracle.ts --program "$2" --table "$1" --out "$3"
 }
 # oracle_row <program.json> --out <report>: the kernel's table of the program's single-instance arrows, then oracle_deno
 oracle_row() {
@@ -201,6 +220,37 @@ oracle_expect other-program 2 "the table is of" '.[0] | .program = "signup"'
 oracle_expect bad-reason 2 "for another reason" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .reason = "bad command") else .value end)'
 echo "== oracle self-test: rule names cannot collide"
 "$deno" run --frozen --config deno/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' deno/collision.ts 2>/dev/null || { echo "FAIL: two rules of one machine share a name"; exit 1; }
+echo
+echo "== rules self-test: a rule wrong at the boundary fails its rows; a rule that fails is an error naming the guard; no sidecar outlives its kernel"
+# the program of the rules flow with its rules file swapped for one of schema/testdata/rules/
+rules_variant() { jq --arg f "schema/testdata/rules/$1.js" '.machines.order.rules = $f' flows/cancel-rules/cancel-rules.json >"$work/$1.json"; }
+rules_variant late-gt
+# isLate with `>` where the data flow has `>=`: canceled_at 1 against shipped_at 1 is no longer late. The rows that tell it are named, and fail:
+code=0; "$java" -cp "$CP" spectron.kernel.MainKt trace flows/cancel/traces/late-boundary.jsonl --spec "$work/late-gt.json" >"$work/late-gt.trace.txt" 2>/dev/null || code=$?
+if [[ "$code" == 1 ]] && grep -qF "Verdict: VIOLATION at step 1 " "$work/late-gt.trace.txt"; then echo "ok   trace-cancel-rules-late-boundary fails on a rule that is wrong at the boundary (exit 1, VIOLATION at step 1)"
+else echo "FAIL: trace-cancel-rules-late-boundary does not fail on a rule that is wrong at the boundary (exit $code)"; tail -5 "$work/late-gt.trace.txt"; exit 1; fi
+code=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed --spec "$work/late-gt.json" --mode seq --check flows/cancel-rules/check.json >"$work/late-gt.seq.txt" 2>/dev/null || code=$?
+if [[ "$code" == 1 ]] && grep -qF "Difference: command 2: specification refused, code applied" "$work/late-gt.seq.txt"; then echo "ok   seq-cancel-rules-fixed fails on a rule that is wrong at the boundary (exit 1, the specification refuses the late cancel the code takes)"
+else echo "FAIL: seq-cancel-rules-fixed does not fail on a rule that is wrong at the boundary (exit $code)"; tail -5 "$work/late-gt.seq.txt"; exit 1; fi
+# a rule written the natural way is true on an absent value, where the data flow's guard is false: the code-side rows tell it
+rules_variant natural
+code=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed --spec "$work/natural.json" --mode seq --check flows/cancel-rules/check.json >"$work/natural.seq.txt" 2>/dev/null || code=$?
+if [[ "$code" == 1 ]] && grep -qF "<- the replies differ" "$work/natural.seq.txt"; then echo "ok   seq-cancel-rules-fixed fails on a rule that is true on an absent value (exit 1, the specification takes the cancel the code refuses)"
+else echo "FAIL: seq-cancel-rules-fixed does not fail on a rule that is true on an absent value (exit $code)"; tail -5 "$work/natural.seq.txt"; exit 1; fi
+# a rule that throws, answers a number, is missing, reaches for the host's clock or reads a payload field it did not declare: exit 2, the guard named, and nothing left running
+for pair in "throws|guard isLate of order|the rule threw" "non-boolean|guard isLate of order|must return a boolean" "missing|rule order.isLate|mecha missing function isLate" "reaches|reaches.js|mecha rules reach Date" "undeclared-read|guard isPermanent of order|reads canceled_at outside its contract"; do
+  IFS='|' read -r file guard why <<<"$pair"
+  rules_variant "$file"; tag="spectron-selftest-$$-$file"; code=0
+  SPECTRON_RULES_TAG="$tag" "$java" -cp "$CP" spectron.kernel.MainKt spec "$work/$file.json" >"$work/$file.out" 2>"$work/$file.err" || code=$?
+  if [[ "$code" == 2 ]] && grep -qF -- "$guard" "$work/$file.err" && grep -qF -- "$why" "$work/$file.err"; then
+    if pgrep -f -- "--tag $tag" >/dev/null; then echo "FAIL: $file: a rules sidecar is still running after the kernel failed"; pgrep -fl -- "--tag $tag"; exit 1; fi
+    echo "ok   rules $file: exit 2, $guard ($why), no sidecar left"
+  else echo "FAIL: rules $file: exit $code, wanted 2 with: $guard, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$file.err" | tail -5; exit 1; fi
+done
+# a kernel that sees no rules does not start deno at all: the data flow's spec row, with a deno that cannot run
+code=0; DENO=/nonexistent/deno SPECTRON_RULES_TAG="spectron-selftest-$$-data" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel/cancel.json >/dev/null 2>&1 || code=$?
+[[ "$code" == 0 ]] || { echo "FAIL: a flow with no rules needed deno (exit $code)"; exit 1; }
+echo "ok   a flow with no rules does not start deno"
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0
@@ -257,6 +307,38 @@ for flow in "${flows[@]}"; do
     echo "   ${table[${#table[@]}-1]}"
   done
 done
+echo
+echo "== the cancel flow written with rules is the data flow's twin: the same verdicts, the same counts"
+# every row of flows/cancel-rules has a twin in flows/cancel (the same name without "-rules") and every row of flows/cancel has one here, but its two suspend rows (the same code behind another door).
+# The row's check, adapter, exit status and report lines it must contain are the twin's, and its report is the twin's byte for byte once the flow's name is taken out
+# (the spec row's one line about the guards, and the gaps row's comparison mutants, which a rule has none of, are the differences; the gaps row's counts are compared with those mutants taken out).
+twin_norm() { sed -e 's/cancel-rules/cancel/g' -e 's/cancel_rules/cancel/g' "$1"; }
+twin_fail=0
+for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel-rules/check.json); do
+  twin="${name/cancel-rules/cancel}"
+  mine="$(jq -c --arg n "$name" '.expect[$n] | {check, adapter, all, exit, args, contains: (if .check == "gaps" then null else .contains end), matches: (if .check == "gaps" then null else .matches end)} | tojson | gsub("cancel-rules|cancel_rules"; "cancel")' flows/cancel-rules/check.json)"
+  theirs="$(jq -c --arg n "$twin" '.expect[$n] | {check, adapter, all, exit, args, contains: (if .check == "gaps" then null else .contains end), matches: (if .check == "gaps" then null else .matches end)} | tojson' flows/cancel/check.json)"
+  if [[ "$mine" != "$theirs" ]]; then echo "FAIL: $name is not the twin of $twin: $mine / $theirs"; twin_fail=$((twin_fail + 1)); continue; fi
+  case "$name" in
+    spec-*) a="$(twin_norm "out/$name.txt" | grep -v '^Guards: ')"; b="$(grep -v '^Guards: ' "out/$twin.txt")" ;;
+    gaps-*)
+      a="$(twin_norm "out/$name.txt" | grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply')"; b="$(grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply' "out/$twin.txt")"
+      # the counts: the data side's, less its comparison mutants (killed, killed without the code, surviving), are the rules side's; the report says once why the comparison mutants are missing
+      count_re='s/^specification mutants: \([0-9]*\); killed without the code (checks 1 and 3): \([0-9]*\); killed: \([0-9]*\); surviving: \([0-9]*\)$/\1 \2 \3 \4/p'
+      read -r dn dw dk ds < <(sed -n "$count_re" "out/$twin.txt"); read -r rn rw rk rs < <(sed -n "$count_re" "out/$name.txt")
+      ck="$(grep -c '^  flip-cmp .* | ' "out/$twin.txt" || true)"; cw="$(grep -c '^  flip-cmp .* | \(spec\|trace\)-' "out/$twin.txt" || true)"; cs="$(grep -c '^  flip-cmp [^|]*$' "out/$twin.txt" || true)"
+      if [[ "$((dn - ck - cs)) $((dw - cw)) $((dk - ck)) $((ds - cs))" != "$rn $rw $rk $rs" ]]; then echo "FAIL: the mutant counts of $name ($rn/$rw/$rk/$rs: mutants, killed without the code, killed, surviving) are not $twin's ($dn/$dw/$dk/$ds) less its $((ck + cs)) comparison mutants"; twin_fail=$((twin_fail + 1)); continue; fi
+      grep -qF 'comparison mutants (flip-cmp) cannot be made for rule guards' "out/$name.txt" || { echo "FAIL: $name does not say that comparison mutants cannot be made for rule guards"; twin_fail=$((twin_fail + 1)); continue; } ;;
+    *) a="$(twin_norm "out/$name.txt")"; b="$(cat "out/$twin.txt")" ;;
+  esac
+  if [[ "$a" == "$b" ]]; then echo "ok   $name = $twin"; else echo "FAIL: the report of $name differs from $twin's:"; diff <(echo "$a") <(echo "$b") | head -10; twin_fail=$((twin_fail + 1)); fi
+done
+# and the other way: every row of the data flow has a rules twin, but the two suspend rows (the same code behind another door), named here
+for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel/check.json); do
+  case "$name" in *-suspend) continue ;; esac
+  jq -e --arg n "${name/cancel/cancel-rules}" '.expect | has($n)' flows/cancel-rules/check.json >/dev/null || { echo "FAIL: $name has no twin ${name/cancel/cancel-rules} in flows/cancel-rules"; twin_fail=$((twin_fail + 1)); }
+done
+failed=$((failed + twin_fail))
 echo
 echo "== 4. the table"
 printf '%-30s | %-22s | %s | %s\n' "row" "expected" "got" "seconds"

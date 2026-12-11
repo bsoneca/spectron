@@ -39,4 +39,24 @@ class SpectronSuiteExampleTest {
         assertEquals(setOf("inter-signup-fixed", "fault-signup-fixed2"), result.ran.map { it.row.name }.toSet())
         assertEquals(emptyList(), result.failures.map { "${it.row.name}: ${it.problems}" })
     }
+
+    /** A flow with rules starts one rules sidecar for the whole suite, and none outlives it. */
+    @Test fun aSuiteOfAFlowWithRulesStartsOneSidecarAndEndsIt() {
+        val before = spectron.kernel.DenoRules.starts.get()
+        val result = SpectronSuite.run(Path.of("flows/cancel-rules"), ::adapterByName, only = { it.check == "spec" || it.check == "trace" })
+        assertEquals(emptyList(), result.failures.map { "${it.row.name}: ${it.problems}" })
+        assertTrue(result.ran.size >= 10, "ran ${result.ran.size} rows")
+        assertEquals(1, spectron.kernel.DenoRules.starts.get() - before)
+        val left = ProcessHandle.current().children().filter { it.info().arguments().map { a -> a.any { x -> x.endsWith("deno/rules.ts") } }.orElse(false) }.count()
+        assertEquals(0L, left, "a rules sidecar is still running after the suite")
+    }
+
+    /** A row run on its own (the service's one-row call) ends the sidecar it started. */
+    @Test fun aRowRunOnItsOwnEndsItsSidecar() {
+        val check = FlowCheck.load(Path.of("flows/cancel-rules"))
+        val result = SpectronSuite.runRow(check, check.rows.first { it.check == "spec" }, ::adapterByName)
+        assertTrue(result.ok, result.problems.toString())
+        val left = ProcessHandle.current().children().filter { it.info().arguments().map { a -> a.any { x -> x.endsWith("deno/rules.ts") } }.orElse(false) }.count()
+        assertEquals(0L, left, "a rules sidecar is still running after the row")
+    }
 }

@@ -20,6 +20,7 @@ Write the flow as a `#Flow` (`schema/flow.cue`) in `flows/<flow>/<name>.cue` (`<
 - **Guards** are data, not code: `{field: f}`, `{event: f}`, `{exists: read}`, `not`, `all`, `anyOf`, and `{cmp: [op, a, b]}` with op one of
   `< <= == != >= >` over `"$event.<f>"`, `"<own field>"`, `"<read>.<f>"`, `"$now"` or an int. `cmp` compares ints (an instant is an hour);
   an absent (`int?` not set) operand makes it false for every operator. No arithmetic.
+- **Guards as rules.** A machine may instead name a rules file (`rules: "flows/<flow>/rules.js"`, a path from the repository root) and write a guard as `{rule: "<name>", uses: {fields: [...], event: [...], clock: false}, note: "..."}`, a function of that file written the way a pronto app writes a rule. The README ("Guards written as pronto rules") says how, what decides their truth and what it costs; a guard has either a `spec` or a `rule`, never both and never neither, and the schema checks that what a rule declares it reads exists.
 - **Bounds** (`bounds`): instances per machine, the clock values, and `values: {<field>: [ints]}` for each int input or payload field the replay
   enumerates. Put the boundary of a comparison in the values (cancel: `shipped_at: [1]`, `canceled_at: [0, 1, 2]`: before, at and after it),
   or a wrong `>=` for `>` cannot be told apart. An `int?` input or payload field is enumerated absent first, then with each value.
@@ -151,6 +152,17 @@ reading or in the lowering. Pin the report's counts in `contains`; the first run
 text with a note, and do not change either side to hide it. `run.sh` runs the row three times (the table too) and needs Deno 2.9.7 (see the README). `SpectronSuite` skips an oracle row, and names it in `skipped`.
 `flows/guards/` is a flow for this row alone (every guard form and operator); copy it to try a guard form the other flows do not use.
 
+### 5c. Guards written as rules
+
+`flows/cancel-rules/` is the worked example: the cancel flow with its two guards in `rules.js`, the chart, properties and bounds shared with `flows/cancel/` (`// with: ../cancel/shared.cue`, so the two cannot differ in anything but how the guards are written).
+
+1. Write the rules file as a pronto app writes one: a function body that returns the rules, each rule a function of `{context, event}` that answers a boolean (`return {isLate: ({context, event}) => ...}`). Jessie's restrictions apply (no `Date`, no `Math.random`, no globals): pronto's compiler refuses the file otherwise. An absent optional integer is `Number.MIN_SAFE_INTEGER`. A data spec's comparison is false on an absent operand; a rule has no such thing: pronto's state has no absent integer, so a rule that compares without looking is true on one (`event.canceled_at >= context.shipped_at` is true when the shipment is absent). Test for `Number.MIN_SAFE_INTEGER` explicitly, as `flows/cancel-rules/rules.js` does; run.sh plants the natural form and the code-side rows must fail on it. `project` and `invariant`, which pronto asks of every rules file, may be left out: the rule is asked of a fragment of a state, and spectron supplies neutral ones; a rule may not be named `project` or `invariant` (the schema refuses it).
+2. In the machine's overlay, name the file and write each guard as a rule, declaring everything it reads: `uses.fields` (context fields), `uses.event` (payload fields of the events it is taken on), `uses.clock` (the step's time in the program's unit). The rule is handed those and nothing else. `cue vet` refuses a guard that is both a `spec` and a `rule`, or neither; a rule guard without a rules file, or a rules file without a rule guard; and a `uses` that names a field or payload field that does not exist.
+3. Rows are the same as for a data flow. A `gaps` row says once that comparison mutants cannot be made for rule guards, so its mutant count is lower than the data twin's by the comparison mutants the data guards have, and `flip-guard` negates the rule's answer. An `oracle` row runs the author's rule in pronto's runtime on the translation, as it is.
+4. `run.sh` needs Deno for any row of such a flow (a flow with no rules never starts it), and a kernel started by hand needs `DENO=<binary>` when `deno` is not on the `PATH`, and the repository root as its working directory.
+
+To see a wrong rule fail, copy `schema/testdata/rules/late-gt.js`'s idea: write the boundary of a comparison wrong in the rules file and run the rows that name the boundary (`run.sh`'s rules self-test does this for `isLate`).
+
 ### 6. Gaps: is every rule held by a row?
 
 The rows only prove what they look at. `gaps` asks the opposite question of the specification: if one rule were wrong, would any row notice? It breaks the
@@ -158,7 +170,7 @@ program's flow-tier arrows one at a time, on purpose, and runs the flow's rows a
 
 - **Mutants** (`kernel/Mutate.kt`; env arrows and properties are never mutated): `drop-guard` (an arrow loses its guard), `retarget` (to each other target
   the machine's arrows of that tier lead to), `drop-action` (each action name), `flip-guard` (`not` around an arrow's guard), `flip-cmp` (each comparison
-  operator of a guard to its neighbours: `>=` to `>` and `<`). Ids are stable text: `retarget order.confirmed.cancel#1 canceling->canceled`.
+  operator of a guard to its neighbours: `>=` to `>` and `<`; not applicable to a guard written as a rule, which has no comparison the kernel can see, and reported as such). Ids are stable text: `retarget order.confirmed.cancel#1 canceling->canceled`.
 - **Kill.** Every `spec` and `trace` row of the flow that names the program is run first (these need no code: "killed without the code"), then the replay
   rows, cheapest kind first (`seq`, `fault`, `inter`). A mutant is killed by the first row whose exit status or verdict lines (`Verdict`, `Difference`,
   `: HOLDS` / `: VIOLATED`, the unmatched rows of a snapshot; counts in parentheses such as `(N worlds searched)` and `(and N more)` do not count) differ from the same row on the program itself, both under the gap bounds. A row that exits 2 on a mutant has not decided: it never kills, and the mutant is listed as `not decided <id>`, which fails the gaps row unless pinned in `expect`. `run.sh` runs a gaps row three times and requires the same report. A mutant nobody kills

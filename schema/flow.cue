@@ -25,6 +25,29 @@ import (
 // What a chart may not hold: pronto accepts it, spectron does not read it. A field set to it fails with a conflict that names the field.
 #Unread: "this field of a pronto chart is not read by spectron: leave it out"
 
+// A guard written as data: the kernel evaluates exactly this spec.
+#FlowSpecGuard: close({
+	// the names of the `reads` the guard may use
+	reads: [...#Name] | *[]
+	spec:  #Spec
+	note:  string
+})
+
+// A guard written as a rule: `rule` names a function of the machine's rules file; `uses` is everything it reads (the rest of its context, and the event's
+// other payload fields, are not handed to it).
+#FlowRuleGuard: close({
+	rule: #Ident & !="project" & !="invariant" // those two are the rules file's whole-state functions, never a guard
+	uses: close({
+		// context fields (an optional field that is absent reads as -9007199254740991, `Number.MIN_SAFE_INTEGER`)
+		fields: [...#Name] | *[]
+		// payload fields of the events the guard is taken on (an absent optional one reads the same way)
+		event: [...#Name] | *[]
+		// the step's time in the program's unit, as the event's `_time`
+		clock: bool | *false
+	})
+	note: string
+})
+
 // A machine: pronto's chart, and the overlay.
 //
 // The subset of a pronto chart that spectron reads today: a flat set of states (`type: "final"` or not, `meta` open); every `on` entry a list of
@@ -68,22 +91,26 @@ import (
 	// added: the events another writer sends, outside the flow (tier "env"). Each is an event of the chart's `mecha` tier.
 	env: [...#Name] | *[]
 	reads: [#Name]: #Read
-	// A guard as data (the kernel evaluates exactly this spec). Its contract in the chart (`chart.setup.guards`) is derived from the spec:
-	// the event fields it reads. The chart may add its `reason`; a `reads` written there must equal the derived one.
-	guards: [#Ident]: {
-		// the names of the `reads` the guard may use
-		reads: [...#Name] | *[]
-		spec:  #Spec
-		note:  string
-	}
+	// added: the Jessie rules file (a pronto app's `rules`), relative to the repository root, holding the guards written as rules. Named exactly when some guard is a rule.
+	rules?: string & =~"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*\\.js$"
+	// A guard is data (`spec`: the kernel evaluates exactly this spec) or a rule (`rule`: the function of that name in `rules`, run by pronto's runtime), never both.
+	// A rule declares what it reads in `uses`: context fields, event payload fields and the clock; it is handed those and nothing else.
+	// The guard's contract in the chart (`chart.setup.guards`) is derived: the event fields a spec reads, or the payload fields a rule declares (and `_time` for the clock).
+	// The chart may add its `reason`; a `reads` written there must equal the derived one.
+	guards: [#Ident]: #FlowSpecGuard | #FlowRuleGuard
 	let overlayGuards = guards
 	chart: setup: guards: {
 		for g, gd in overlayGuards {
 			(g): {
-				// (the sentinel keeps the match from failing on a spec that reads no event field; a name never starts with `_`)
-				let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec)+"\"event\":\"_none\"", -1)
-				let seen = {for m in found if m[1] != "_none" {(m[1]): true}}
-				reads: [for r, _ in seen {r}]
+				if gd.spec != _|_ {
+					// (the sentinel keeps the match from failing on a spec that reads no event field; a name never starts with `_`)
+					let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec)+"\"event\":\"_none\"", -1)
+					let seen = {for m in found if m[1] != "_none" {(m[1]): true}}
+					reads: [for r, _ in seen {r}]
+				}
+				if gd.rule != _|_ {
+					reads: list.Concat([gd.uses.event, [if gd.uses.clock {"_time"}]])
+				}
 			}
 		}
 	}
@@ -122,6 +149,12 @@ import (
 		keyIsAContextField:           chart.setup.types.context.fields[key]
 		actionWritesAreContextFields: [for _, steps in actions for s in steps if s.set != _|_ for k, _ in s.set {chart.setup.types.context.fields[k]}]
 		envAreMechaEvents:            [for e in env {chart.setup.types.events[e] & {tier: "mecha"}}]
+		// a rule guard needs the machine's rules file, and a rules file needs a rule guard (else it would go unchecked)
+		ruleGuardsNeedARulesFile:     [for _, gd in guards if gd.rule != _|_ {rules}]
+		rulesFileHasARuleGuard:       [if rules != _|_ {[for _, gd in guards if gd.rule != _|_ {gd}] & [_, ...]}]
+		// what a rule reads exists: context fields, and the payload fields of every event a transition takes the guard on
+		ruleFieldsAreContextFields:   [for _, gd in guards if gd.rule != _|_ for f in gd.uses.fields {chart.setup.types.context.fields[f]}]
+		ruleEventReadsAreCarried:     [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl if t.guard != _|_ if guards[t.guard].rule != _|_ for f in guards[t.guard].uses.event {chart.setup.types.events[ev].payload.fields[f]}]
 		optionalContextAreIntegers:   [for f in optional.context {chart.setup.types.context.fields[f] & {type: "integer"}}]
 		optionalPayloadAreIntegers:   [for ev, fs in optional.payload for f in fs {chart.setup.types.events[ev].payload.fields[f] & {type: "integer"}}]
 	}
@@ -232,11 +265,15 @@ import (
 						reads: {for r, rd in m.reads {(r): {for k in ["of", "orderBy", "states", "match", "within", "newest"] if rd[k] != _|_ {(k): rd[k]}}}}
 						guards: {
 							for g, gd in m.guards {
-								(g): {reads: gd.reads, spec: gd.spec, note: gd.note}
+								(g): {
+									if gd.rule == _|_ {reads: gd.reads, spec: gd.spec, note: gd.note}
+									if gd.rule != _|_ {reads: [], rule: {name: gd.rule, fields: gd.uses.fields, event: gd.uses.event, clock: gd.uses.clock}, note: gd.note}
+								}
 							}
 						}
 						actions: m.actions
 					}
+					if m.rules != _|_ {rules: m.rules}
 				}
 			}
 		}

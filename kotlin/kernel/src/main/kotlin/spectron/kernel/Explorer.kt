@@ -166,9 +166,19 @@ class ChartChecks(private val program: Program) {
                     }
                     else -> {}
                 }
+                is Spec.RuleS -> {
+                    if (m.rules == null) problems += "${m.name}.${g.name}: is a rule, and ${m.name} names no rules file"
+                    for (f in s.fields) if (f !in m.context) problems += "${m.name}.${g.name}: rule ${s.rule} reads ${f}, not a field of ${m.name}"
+                    if (g.reads.isNotEmpty()) problems += "${m.name}.${g.name}: a rule reads nothing of other instances"
+                }
                 else -> {}
             }
         }
+        for (g in m.guards.values) for (r in g.spec.ruleOf().let { listOfNotNull(it) }) {
+            val other = m.guards.values.firstOrNull { it.name < g.name && it.spec.ruleOf()?.let { o -> o.rule == r.rule && o != r } == true }
+            if (other != null) problems += "${m.name}.${g.name}: names rule ${r.rule} with other reads than ${other.name} does"
+        }
+        if (m.rules != null && m.guards.values.none { it.spec.ruleOf() != null }) problems += "${m.name}: names the rules file ${m.rules} and no guard is a rule"
         for (st in m.states.values) {
             for (e in st.ignore) if (e !in m.events) problems += "${m.name}: ${st.name} ignores $e, not an event of ${m.name}"
             for ((ev, ts) in st.on) {
@@ -180,6 +190,7 @@ class ChartChecks(private val program: Program) {
                         if (s is Spec.EventS && s.event !in event.payload) problems += "${m.name}.${g.name}: payload ${s.event} is not carried by $ev"
                         if (s is Spec.CmpS) for (e in listOf(s.a, s.b)) if (e is Expr.EventField && e.name !in event.payload)
                             problems += "${m.name}.${g.name}: cmp names payload ${e.name}, not carried by $ev"
+                        if (s is Spec.RuleS) for (f in s.event) if (f !in event.payload) problems += "${m.name}.${g.name}: rule ${s.rule} reads payload $f, not carried by $ev"
                     }
                     for (a in t.actions) {
                         val steps = m.actions[a]

@@ -214,6 +214,9 @@ object GapsReport {
         appendLine()
         val killed = r.mutants.count { it.killedBy != null }
         appendLine("specification mutants: ${r.mutants.size}; killed without the code (checks 1 and 3): ${r.mutants.count { it.killedBy != null && it.withoutCode }}; killed: $killed; surviving: ${r.mutants.size - killed}")
+        // a mutation that has no mutant to make is not a survivor and not a kill
+        val none = Mutate.notApplicable(r.program)
+        if (none.isNotEmpty()) appendLine("mutations that do not apply: ${none.joinToString("; ")} (neither a kill nor a survivor)")
         appendLine()
         val width = (r.mutants.maxOfOrNull { it.id.length } ?: 0).coerceAtLeast("mutant".length)
         appendLine("  ${"mutant".padEnd(width)} | first row that kills it")

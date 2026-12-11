@@ -1,0 +1,343 @@
+{
+    "flow": "cancel-rules",
+    "spec": "cancel-rules.json",
+    "replay": {
+        "depth": 99,
+        "interleave": {
+            "prefix": 3,
+            "suffix": 2
+        }
+    },
+    "aborts": [
+        "to_awaiting_payment",
+        "to_payment_started",
+        "to_payment_received",
+        "to_payment_settled",
+        "to_confirmed",
+        "to_shipped",
+        "to_error"
+    ],
+    "gaps": {
+        "program": "flows/cancel-rules/cancel-rules.json",
+        "code": {
+            "base": "cancel-fixed-env-cas"
+        },
+        "fingerprint": {
+            "adapter": "cancel-fixed",
+            "depth": 2,
+            "pairs": 2000
+        },
+        "expect": []
+    },
+    "expect": {
+        "gaps-cancel-rules": {
+            "check": "gaps",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "specification mutants: 52; killed without the code (checks 1 and 3): 17; killed: 52; surviving: 0",
+                "mutations that do not apply: comparison mutants (flip-cmp) cannot be made for rule guards (neither a kill nor a survivor)",
+                "surviving mutants (no row kills them): none",
+                "code mutants of cancel-fixed-env-cas: 2; surviving: 0",
+                "fingerprint of cancel-fixed: no divergence (360 pairs of states compared, d=2)",
+                "Verdict: survivors as pinned (0 surviving, none new, none closed)"
+            ],
+            "matches": [
+                "flip-guard order.shipped.cancel#0 \\(isLate\\) +\\| trace-cancel-rules-late-boundary\\n",
+                "cancel-fixed-env-cas~guardTransient \\| inter-cancel-rules-fixed-env-cas\\n",
+                "cancel-fixed-env-cas~conditionalWrite \\| inter-cancel-rules-fixed-env-cas\\n"
+            ],
+            "note": "No survivor. 17 of the 52 are killed by a spec or trace row with no code; the other 35 (every isPermanent mutant of the middle states, say) only by a replay row, first seq-cancel-rules-v1. Both code flags are killed by the interleaved row of the base: guardTransient off is the planted defect, conditionalWrite off lets another writer overwrite a canceled order. 360 pairs of states with the same (world, fingerprint) were run 2 commands ahead: no difference. The data flow's gaps row has 54 mutants and 19 killed without the code: the two more are the flip-cmp of its isLate comparison, which a rule does not have; every other mutant has the same id, the same first killing row (under its own name) and the same count."
+        },
+        "inter-cancel-rules-fixed-env-rw": {
+            "check": "inter",
+            "adapter": "cancel-fixed-env-rw",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "all": true,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (interleaved)"
+            ],
+            "matches": [
+                "x cancel_final: order/1 left canceled for shipped",
+                "x order/1.state: specification canceled_after_shipment, code shipped"
+            ],
+            "note": "the cancel itself is the corrected one, but another writer that reads confirmed, is preempted by a cancel, then writes shipped over the canceled order breaks cancel_final. Whether the other writers write conditionally decides it: inter-cancel-rules-fixed-env-cas is the same writer with a conditional write."
+        },
+        "inter-cancel-rules-fixed-env-cas": {
+            "check": "inter",
+            "adapter": "cancel-fixed-env-cas",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 25 in the prefix search + 24 in suffixes; commands replayed: 939; pairs run: 5400, as 7650 pair x point runs (none pruned); A steps with no outside call: 24"
+            ],
+            "matches": [],
+            "note": "The same writer with a conditional write. A write that finds the row changed is the writer's give-up (the adapter maps it to aborted, as the cancel's LOST_RACE), declared in `aborts` above (without the declaration an aborted env command is a difference), so it counts as 'did not run'. It does not check whether that writer retries or reports the loss. Mapped to refused instead, it did not conform (the specification would have applied the arrow after the other writer): a lost race is not a specified outcome."
+        },
+        "spec-cancel-rules": {
+            "check": "spec",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "  cancel_final: HOLDS",
+                "  no_dropped_triggers: HOLDS"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "seq-cancel-rules-v1": {
+            "check": "seq",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "adapter": "cancel-v1",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 25; commands replayed: 384"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "inter-cancel-rules-v1": {
+            "check": "inter",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "adapter": "cancel-v1",
+            "args": [],
+            "all": true,
+            "exit": 1,
+            "contains": [
+                "Difference: order/1.state: specification canceled, code canceling",
+                "A was parked before its 2nd outside call (OrderRepository.update)"
+            ],
+            "matches": [
+                "by their first difference.*x order/1.state: specification canceled, code canceling",
+                "x reply to env order/1 to_shipped: specification refused, code applied"
+            ],
+            "note": "canceled -> canceling is a world no serial order explains. shipped -> canceling shows up as a reply only: an env move to shipped, reported applied, is overwritten by the transient write of a cancel that read confirmed; the final world is the one where the cancel went first."
+        },
+        "seq-cancel-rules-fixed": {
+            "check": "seq",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "adapter": "cancel-fixed",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 25; commands replayed: 384"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "inter-cancel-rules-fixed": {
+            "check": "inter",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "adapter": "cancel-fixed",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: CONFORMS",
+                "product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-good": {
+            "check": "trace",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "trace": "flows/cancel/traces/good.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: no violation (2 steps: 2 allowed"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-bad": {
+            "check": "trace",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "trace": "flows/cancel/traces/bad.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 2 ",
+                "order/7 canceled -> canceling",
+                "property cancel_final"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-late-boundary": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "trace": "flows/cancel/traces/late-boundary.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: no violation (1 steps: 1 allowed"
+            ],
+            "matches": [],
+            "note": "canceled_at 1 is the shipment's own hour: not before it, so the order is canceled after the shipment (cmp >=)."
+        },
+        "trace-cancel-rules-early": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "trace": "flows/cancel/traces/early.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 1 ",
+                "the trace says canceled_after_shipment"
+            ],
+            "matches": [],
+            "note": "canceled_at 0 is before the shipment (hour 1): the rules refuse, so a row that says the order moved is a violation."
+        },
+        "trace-cancel-rules-overwrite": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "trace": "flows/cancel/traces/overwrite.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 2 ",
+                "order/7 left canceling, which the flow owns, for shipped"
+            ],
+            "matches": [],
+            "note": "another writer overwrote canceling with shipped: no arrow of any tier leaves canceling for shipped (rule 3b)."
+        },
+        "trace-cancel-rules-env-declared": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "trace": "flows/cancel/traces/env-declared.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: no violation (2 steps: 1 allowed, 1 outside flow, 0 not covered)"
+            ],
+            "matches": [],
+            "note": "confirmed -> shipped is a declared env arrow, so the step is explained before rule 3b is reached."
+        },
+        "trace-cancel-rules-own-overwrite": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "trace": "flows/cancel/traces/own-overwrite.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 2 ",
+                "an unrecorded write moved order/7 from canceling, which the flow owns, to error"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-own-stays": {
+            "check": "trace",
+            "args": [],
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "trace": "flows/cancel/traces/own-stays.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 2 ",
+                "property cancel_final"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-unrecorded-write": {
+            "check": "trace",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "trace": "flows/cancel/traces/unrecorded-write.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 2 ",
+                "the trace says from confirmed, but the instance was canceled: a write the trace did not record"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-wrong-payload": {
+            "check": "trace",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "trace": "flows/cancel/traces/wrong-payload.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 1 ",
+                "the rules give canceling, the trace says canceled"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-owned-move": {
+            "check": "trace",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "trace": "flows/cancel/traces/owned-move.jsonl",
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: VIOLATION at step 1 ",
+                "canceled_after_shipment is owned by the flow",
+                "no declared arrow of any tier moves confirmed to canceled_after_shipment"
+            ],
+            "matches": [],
+            "note": ""
+        },
+        "trace-cancel-rules-unowned": {
+            "check": "trace",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "trace": "flows/cancel/traces/unowned.jsonl",
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "Verdict: no violation (2 steps: 1 allowed, 0 outside flow, 1 not covered)",
+                "not covered"
+            ],
+            "matches": [],
+            "note": "error -> pending is a move into a state the flow does not own: not covered (the observed row is taken as it is); the cancel after it is allowed."
+        },
+        "oracle-cancel-rules": {
+            "check": "oracle",
+            "program": "flows/cancel-rules/cancel-rules.json",
+            "args": [],
+            "all": false,
+            "exit": 0,
+            "contains": [
+                "program cancel_rules, rules v1; pronto v1.37.1 (mecha-reducer compiler, mecha-runtime), omnishell v0.53.0 (statechart, SES)",
+                "  compared: 360 single-instance commits (kernel: 150 applied, 210 refused)",
+                "  questions: 360 derived from the bounds, each answered once by the table",
+                "  agree: 360; differ: 0",
+                "  tier: 8 of 8 events refused by pronto's runtime when sent by the other tier",
+                "  pronto's refusals: illegal_event 174, isLate 12, isPermanent 24",
+                "  not comparable: 0 (state, event) pairs",
+                "Verdict: AGREE (360 of 360)"
+            ],
+            "matches": [],
+            "note": "The same questions as oracle-cancel, with the guards written as rules: pronto's runtime is asked every cancel arrow, and every other event of the order, from each of the 12 states with the shipment known and not, on a translation of the program in which the two guards are the author's rules (rules.js) called as they are, not generated code. The kernel's answers come from the sidecar, which runs the same rules in pronto's runtime on a one-arrow machine per rule with only the context fields and payload the rule declares; the translation hands the rule the whole state. Both are pronto evaluating the author's rule, so the row does not test the rule: it checks that the kernel takes the verdict into the same move (the order of the alternatives, the refusals, the absent instant) and that what a rule declares it reads is all it reads. The same counts as the data flow's row."
+        }
+    }
+}

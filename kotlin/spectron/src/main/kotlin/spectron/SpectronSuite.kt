@@ -87,10 +87,15 @@ object SpectronSuite {
     fun run(flowDir: Path, adapterFactory: (String) -> Adapter?, only: (Row) -> Boolean = { true }, root: Path = Path.of("")): SuiteResult {
         val check = FlowCheck.load(flowDir)
         val ran = ArrayList<RowResult>(); val skipped = ArrayList<String>()
-        for (row in check.rows) {
-            if (!only(row) || row.check == "gaps" || row.check == "oracle" || (row.adapter != null && adapterFactory(row.adapter) == null)) { skipped += row.name; continue }
-            ran += runRow(check, row, adapterFactory, root)
-        }
+        // one program per file for the whole suite: a program with rules has one rules sidecar, ended with the suite
+        val programs = HashMap<String, Program>()
+        try {
+            for (row in check.rows) {
+                if (!only(row) || row.check == "gaps" || row.check == "oracle" || (row.adapter != null && adapterFactory(row.adapter) == null)) { skipped += row.name; continue }
+                val program = try { programs.getOrPut(row.program) { Program.load(root.resolve(row.program)) } } catch (e: Throwable) { null }
+                ran += runRow(check, row, adapterFactory, root, program)
+            }
+        } finally { programs.values.forEach { it.close() } }
         return SuiteResult(ran, skipped)
     }
 
@@ -102,10 +107,11 @@ object SpectronSuite {
         check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path = Path.of(""),
         programOverride: Program? = null, boundsOverride: ((ReplayBounds) -> ReplayBounds)? = null,
     ): RowResult {
-        val (exit, report) = try { execute(check, row, adapterFactory, root, programOverride, boundsOverride) } catch (e: Throwable) {
+        var loaded: Program? = null // a program this row loaded is closed with the row (its rules sidecar ends); one it was handed is its owner's
+        val (exit, report) = try { execute(check, row, adapterFactory, root, programOverride ?: Program.load(root.resolve(row.program)).also { loaded = it }, boundsOverride) } catch (e: Throwable) {
             // an error is never a verdict, as in the CLI: exit 2 and the message (an Error too, never a crash of the caller's JUnit)
             2 to "error: ${e.message ?: e.javaClass.name}\n"
-        }
+        } finally { loaded?.close() }
         val problems = ArrayList<String>()
         if (exit != row.exit) problems += "exit $exit, wanted ${row.exit}"
         for (s in row.contains) if (s !in report) problems += "report lacks: $s"
@@ -115,9 +121,8 @@ object SpectronSuite {
 
     private fun execute(
         check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path,
-        programOverride: Program?, boundsOverride: ((ReplayBounds) -> ReplayBounds)?,
+        program: Program, boundsOverride: ((ReplayBounds) -> ReplayBounds)?,
     ): Pair<Int, String> {
-        val program = programOverride ?: Program.load(root.resolve(row.program))
         when (row.check) {
             "spec" -> return Checks.spec(program).let { it.exit to it.text }
             "trace" -> return Checks.trace(root.resolve(row.trace ?: throw ReplayError("row ${row.name}: a trace row names its trace")), program, row.program).let { it.exit to it.text }

@@ -18,7 +18,7 @@ object Mutate {
 
     /** The program with at most `n` instances per machine (a copy: the bounds are all that changes). */
     fun withInstances(p: Program, n: Int): Program =
-        if (p.bounds.instances <= n) p else Program(p.name, p.rules, p.machines, p.properties, p.bounds.copy(instances = n), p.coverage, p.source)
+        if (p.bounds.instances <= n) p else Program(p.name, p.rules, p.machines, p.properties, p.bounds.copy(instances = n), p.coverage, p.source, p.answers)
 
     private class At(val machine: MachineDef, val state: StateDef, val event: String, val index: Int, val trans: Trans) {
         val label get() = "${machine.name}.${state.name}.$event#$index"
@@ -33,7 +33,7 @@ object Mutate {
     }
 
     private fun Program.with(machine: MachineDef) =
-        Program(name, rules, machines.mapValues { (n, m) -> if (n == machine.name) machine else m }, properties, bounds, coverage, source)
+        Program(name, rules, machines.mapValues { (n, m) -> if (n == machine.name) machine else m }, properties, bounds, coverage, source, answers)
 
     private fun Program.replacing(at: At, t: Trans, guards: Map<String, GuardDef>? = null): Program {
         val m = at.machine
@@ -61,6 +61,15 @@ object Mutate {
             else -> x
         }
         return go(s)
+    }
+
+    /**
+     * The mutations that do not apply: a comparison cannot be flipped in a guard written as a rule (pronto's runtime evaluates it; the kernel cannot see
+     * inside). Said once when a flow-tier arrow uses a rule guard, with no count: not a survivor and not a kill, as no mutant exists.
+     */
+    fun notApplicable(p: Program): List<String> {
+        val ruled = flowArrows(p).any { a -> a.trans.guard?.let { a.machine.guards[it]?.spec?.ruleOf() } != null }
+        return if (ruled) listOf("comparison mutants (flip-cmp) cannot be made for rule guards") else emptyList()
     }
 
     /** Every mutant of `p`, in a stable order: per flow-tier arrow drop-guard, retarget, drop-action, flip-guard; then flip-cmp per guard. */

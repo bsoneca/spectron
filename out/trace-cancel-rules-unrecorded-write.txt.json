@@ -1,0 +1,29 @@
+{
+  "trace" : "flows/cancel/traces/unrecorded-write.jsonl",
+  "program" : "cancel_rules",
+  "verdict" : "violation",
+  "exit" : 1,
+  "capped" : false,
+  "problemAtStep" : 2,
+  "property" : null,
+  "reason" : "order/7: the trace says from confirmed, but the instance was canceled: a write the trace did not record",
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 confirmed -> canceled" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send order/7 cancel {permanent=true, canceled_at=0}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 2
+  }, {
+    "step" : 2,
+    "line" : 3,
+    "rows" : [ "order/7 confirmed -> canceling" ],
+    "verdict" : "VIOLATION",
+    "explainedBy" : [ ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 0
+  } ]
+}

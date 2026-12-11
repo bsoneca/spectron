@@ -42,7 +42,7 @@ private data class SendD(val machine: MachineDef, val key: Int, val event: Event
 fun norm(v: Any?): Any? = when (v) { null -> null; is Boolean -> v; is Number -> v.toLong(); else -> throw IllegalArgumentException("value $v is neither an int nor a bool") }
 private fun normMap(m: Map<String, Any?>): Map<String, Any?> = m.mapValues { norm(it.value) }
 
-class Kernel(val program: Program) {
+class Kernel(val program: Program, private val rules: Rules = program.answers) {
     /** Every guard evaluation, refused commits included. */
     var guardEvaluations = 0L
 
@@ -201,7 +201,8 @@ class Kernel(val program: Program) {
                     if (g == null) { taken = t; break }
                     val rr = g.reads.associateWith { query(d.machine.reads.getValue(it), ref, inst.fields) }
                     guardEvaluations++
-                    if (eval(g.spec, inst.fields, d.payload, rr)) { taken = t; gRows = rr; break }
+                    val holds = try { eval(g.spec, d.event.name, inst.fields, d.payload, rr) } catch (e: RulesError) { throw RulesError("guard ${g.name} of ${d.machine.name}: ${e.message}") }
+                    if (holds) { taken = t; gRows = rr; break }
                 }
             }
             if (taken == null) {
@@ -266,7 +267,7 @@ class Kernel(val program: Program) {
             is Expr.Lit -> e.value
         }
 
-        fun eval(s: Spec, fields: Map<String, Any?>, payload: Map<String, Any?>, rr: Map<String, List<Pair<Ref, Row>>>): Boolean = when (s) {
+        fun eval(s: Spec, event: String?, fields: Map<String, Any?>, payload: Map<String, Any?>, rr: Map<String, List<Pair<Ref, Row>>>): Boolean = when (s) {
             is Spec.CmpS -> {
                 val a = operand(s.a, fields, payload, rr); val b = operand(s.b, fields, payload, rr)
                 if (a !is Long || b !is Long) false else when (s.op) {
@@ -277,9 +278,10 @@ class Kernel(val program: Program) {
             is Spec.FieldS -> fields[s.field] == true
             is Spec.EventS -> payload[s.event] == true
             is Spec.ExistsS -> rr[s.read].orEmpty().isNotEmpty()
-            is Spec.NotS -> !eval(s.spec, fields, payload, rr)
-            is Spec.AllS -> s.specs.all { eval(it, fields, payload, rr) }
-            is Spec.AnyS -> s.specs.any { eval(it, fields, payload, rr) }
+            is Spec.NotS -> !eval(s.spec, event, fields, payload, rr)
+            is Spec.AllS -> s.specs.all { eval(it, event, fields, payload, rr) }
+            is Spec.AnyS -> s.specs.any { eval(it, event, fields, payload, rr) }
+            is Spec.RuleS -> rules.verdict(s, event ?: throw IllegalStateException("a rule is asked on an event"), fields, payload, now)
         }
 
         fun violations(): List<Violation> {
@@ -312,7 +314,7 @@ class Kernel(val program: Program) {
 
         fun enteredInto(e: Every): List<Ref> = touched.keys.filter { ref ->
             val r = rows[ref] ?: return@filter false
-            ref.machine == e.machine && r.state == e.state && (e.where == null || eval(e.where, r.fields, emptyMap(), emptyMap()))
+            ref.machine == e.machine && r.state == e.state && (e.where == null || eval(e.where, null, r.fields, emptyMap(), emptyMap()))
         }
     }
 }
