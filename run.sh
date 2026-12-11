@@ -188,6 +188,15 @@ done
 if out="$(cue export schema/program.cue schema/flow.cue schema/testdata/base.cue schema/testdata/bad-lowered.cue -e lowered --out json 2>&1)"; then echo "FAIL: schema/testdata/bad-lowered.cue was exported: lowering must refuse what vet refuses"; exit 1; fi
 grep -qF -- "undefined field: nosuch" <<<"$out" || { echo "FAIL: schema/testdata/bad-lowered.cue was refused, but not for the missing start state"; echo "$out" | head -5; exit 1; }
 echo "ok   schema/testdata/bad-lowered.cue: an export is refused too"
+# a row's args never say which program runs or where the report goes (the adapter command is the user's, never a file's)
+row1="$(jq -r '.expect | to_entries | map(select(.key | startswith("seq-")) | select(.value.args | length == 0))[0].key' flows/signup/check.json)"   # a row that names no option of its own
+for opt in "--adapter-cmd" "--adapter-cmd=evil" "--adapter-parent" "--adapter-channel" "--adapter" "--spec" "--check" "--out"; do
+  printf 'package spectron\ncheck: expect: "%s": args: ["%s"]\n' "$row1" "$opt" >"$work/bad-args.cue"
+  if cue vet schema/program.cue schema/check.cue flows/signup/check*.cue "$work/bad-args.cue" >/dev/null 2>&1; then echo "FAIL: schema/check.cue accepts $opt in a row's args"; exit 1; fi
+done
+printf 'package spectron\ncheck: expect: "%s": args: ["--depth", "3"]\n' "$row1" >"$work/good-args.cue"
+cue vet schema/program.cue schema/check.cue flows/signup/check*.cue "$work/good-args.cue" || { echo "FAIL: schema/check.cue refuses an ordinary option in a row's args"; exit 1; }
+echo "ok   schema/check.cue refuses the adapter command, the channel, the specification, the check and the report in a row's args, and takes an ordinary option"
 for flow in "${flows[@]}"; do
   cue vet schema/program.cue schema/check.cue flows/$flow/check*.cue; echo "ok   flows/$flow/check*.cue"
 done
@@ -217,7 +226,7 @@ version="$("$spectron" --version)"; echo "ok   $version"
 for tag in "pronto $pronto_tag" "omnishell $omnishell_tag"; do [[ "$version" == *"$tag"* ]] || { echo "FAIL: the binary does not say it embeds $tag"; exit 1; }; done
 export SPECTRON="$spectron"   # the JVM kernel's rules sidecar is the binary's `_rules-sidecar`
 # the binary's unit tests: data (ts/tests/cases/*.json) read by ts/tests/cases_test.ts
-NO_COLOR=1 "$deno" test --frozen --config ts/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' --allow-read --allow-run ts/tests/cases_test.ts >"$work/deno-test.log" 2>&1 || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/deno-test.log" | tail -40; echo "FAIL: the binary's unit tests"; exit 1; }
+NO_COLOR=1 "$deno" test --frozen --config ts/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' --allow-read --allow-write --allow-run ts/tests/cases_test.ts >"$work/deno-test.log" 2>&1 || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/deno-test.log" | tail -40; echo "FAIL: the binary's unit tests"; exit 1; }
 ts_tests="$(sed -n 's/^ok | \([0-9]*\) passed.*/\1/p' "$work/deno-test.log")"
 [[ -n "$ts_tests" && "$ts_tests" -gt 0 ]] || { echo "FAIL: the binary's unit tests ran none"; exit 1; }
 echo "binary unit tests run: $ts_tests"
@@ -264,9 +273,9 @@ echo
 echo "== the binary against a scripted adapter: each way an adapter can go wrong is exit 2 naming the step, never a pass, never a hang, and no process is left"
 fake() { # <mode> <tag> [extra adapter args]: the command line that starts the scripted adapter
   local mode="$1" tag="$2"; shift 2
-  echo "$deno run --frozen --config ts/deno.json --allow-read --allow-env=LOCKDOWN_* --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --mode $mode --tag $tag $*"
+  echo "$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --mode $mode --tag $tag $*"
 }
-for pair in "bad-version|the handshake (hello)|the major versions differ" "garbage|sequential replay|stdout carries protocol lines only" "wrong-id|sequential replay|the request waiting is" "die|sequential replay|ended its output before it answered steps" \
+for pair in "bad-version|the handshake (hello)|the major versions differ" "garbage|sequential replay|the channel carries protocol lines only" "wrong-id|sequential replay|the request waiting is" "die|sequential replay|ended its output before it answered steps" \
             "truncated|sequential replay|not JSON" "flaky|sequential replay|observe after reset is not what reset reported" "error-reply|sequential replay|refused steps" "hang|sequential replay|did not answer steps"; do
   IFS='|' read -r mode step why <<<"$pair"; tag="spectron-fake-$$-$mode"; code=0
   "$spectron" replay --adapter fake --adapter-cmd "$(fake "$mode" "$tag")" --spec ts/tests/programs/chain.json --mode seq --depth 6 --adapter-timeout 4000 --out "$work/fake-$mode.txt" >/dev/null 2>"$work/fake-$mode.err" || code=$?
@@ -280,7 +289,7 @@ tag="spectron-fake-$$-nocap"; code=0
 "$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --spec ts/tests/programs/chain.json --mode inter --depth 3 --out "$work/fake-inter.txt" >/dev/null 2>"$work/fake-inter.err" || code=$?
 { [[ "$code" == 2 ]] && grep -qF "inter rows are not supported by this adapter (it does not declare pause)" "$work/fake-inter.err"; } || { echo "FAIL: an interleaved row on an adapter with no pause: exit $code"; cat "$work/fake-inter.err"; exit 1; }
 code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --spec ts/tests/programs/chain.json --mode inter --depth 3 --skip-unsupported --out "$work/fake-inter2.txt" >/dev/null 2>&1 || code=$?
-{ [[ "$code" == 0 ]] && grep -qF "skipped: inter rows are not supported by this adapter" "$work/fake-inter2.txt"; } || { echo "FAIL: --skip-unsupported did not skip an interleaved row (exit $code)"; exit 1; }
+{ [[ "$code" == 3 ]] && grep -qF "skipped: inter rows are not supported by this adapter" "$work/fake-inter2.txt"; } || { echo "FAIL: --skip-unsupported did not skip an interleaved row (exit $code)"; exit 1; }
 ! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: an adapter is still running after a row it does not support"; exit 1; }
 echo "ok   an adapter with no pause: its interleaved row is exit 2 (not supported), skipped only when told to be, and no process is left"
 # the scripted adapter that is the specification conforms, and a defective one differs, with the shortest sequence
@@ -302,7 +311,7 @@ echo "== the protocol: the worked transcripts are what the binary and the script
 transcript() { # <name> <the scripted adapter's extra arguments> -- <the replay's arguments>
   local name="$1" extra="$2"; shift 3
   rm -f "$work/$name.in" "$work/$name.out"
-  "$spectron" replay --spec ts/tests/programs/chain.json --adapter fake --adapter-cmd "sh -c 'tee $work/$name.in | $(fake none "spectron-fake-$$-$name" $extra) | tee $work/$name.out'" --out "$work/$name.report.txt" "$@" >/dev/null 2>&1 || true
+  "$spectron" replay --spec ts/tests/programs/chain.json --adapter fake --adapter-channel stdio --adapter-cmd "sh -c 'tee $work/$name.in | $(fake none "spectron-fake-$$-$name" $extra) | tee $work/$name.out'" --out "$work/$name.report.txt" "$@" >/dev/null 2>&1 || true
   paste -d'\n' <(sed 's/^/> /' "$work/$name.in") <(sed 's/^/< /' "$work/$name.out") >"$work/$name.transcript.txt"
   cmp -s "$work/$name.transcript.txt" "docs/transcripts/$name.txt" || { echo "FAIL: docs/transcripts/$name.txt is not what the binary and the scripted adapter exchange"; diff "docs/transcripts/$name.txt" "$work/$name.transcript.txt" | head -4 | cut -c1-200; exit 1; }
 }
@@ -497,6 +506,17 @@ echo "ok   a trace of $stream_lines lines is checked in $rss_mb MB, as a stream"
 printf '%s\n' '{"covers":{"order":"all"}}' '{"machine":"order","key":1,"from":"pending","to":"error","at":3}' '{"machine":"order","key":1,"from":"error","to":"pending","at":1}' >"$work/back.jsonl"
 code=0; "$spectron" trace "$work/back.jsonl" --spec flows/cancel/cancel.json --out "$work/back.txt" >/dev/null 2>&1 || code=$?
 [[ "$code" == 2 ]] && grep -q '^error: .*goes back in time' "$work/back.txt" && grep -q '"exit" : 2' "$work/back.txt.json" || { echo "FAIL: a trace that is an error leaves no report that says so (exit $code)"; exit 1; }
+# an option given twice is a usage error (exit 2), never the later one winning quietly
+code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "spectron-fake-$$-twice")" --spec ts/tests/programs/chain.json --mode seq --depth 3 --depth 4 --out "$work/twice.txt" >/dev/null 2>"$work/twice.err" || code=$?
+{ [[ "$code" == 2 ]] && grep -qF -- "--depth is given twice" "$work/twice.err"; } || { echo "FAIL: an option given twice is not refused (exit $code)"; exit 1; }
+code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "spectron-fake-$$-twice")" --adapter-cmd "true" --spec ts/tests/programs/chain.json --mode seq --out "$work/twice.txt" >/dev/null 2>"$work/twice.err" || code=$?
+{ [[ "$code" == 2 ]] && grep -qF -- "--adapter-cmd is given twice" "$work/twice.err"; } || { echo "FAIL: a repeated --adapter-cmd is not refused (exit $code)"; exit 1; }
+! pgrep -f -- "--tag spectron-fake-$$-twice" >/dev/null || { echo "FAIL: a refused command line started an adapter"; exit 1; }
+echo "ok   an option given twice is refused before anything starts"
+# a search of no command is not a pass
+code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "spectron-fake-$$-empty")" --spec ts/tests/programs/chain.json --mode seq --depth 0 --out "$work/empty.txt" >/dev/null 2>"$work/empty.err" || code=$?
+{ [[ "$code" == 2 ]] && grep -qF -- "no command was replayed" "$work/empty.err"; } || { echo "FAIL: a search of no command is not an error (exit $code)"; exit 1; }
+echo "ok   a search in which no command was replayed is exit 2, not a pass"
 echo "ok   a trace that is an error (exit 2) leaves reports that say so"
 # the program a header points to is never quoted in an error
 printf '%s\n' 'QUOTEDWORD is not a program' >"$work/quote-spec.txt"
@@ -544,7 +564,9 @@ for flow in "${flows[@]}"; do
       b0="$(now)"; bcode=0; bin_run "$bout" >/dev/null 2>"$work/$name.bin.err" || bcode=$?; b1="$(now)"; bin_secs="$(since "$b0" "$b1" 1)"
       if [[ "$bcode" != "$code" ]]; then problems+=("binary through the adapter: exit $bcode, the in-process replay's was $code"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.bin.err" | tail -5 >&2 || true
       else
-        cmp -s "$bout" "$out" || { problems+=("binary through the adapter: the report differs from the in-process replay's"); diff "$out" "$bout" | head -5 >&2 || true; }
+        # the one allowed difference: the line that says which adapter answered (the in-process replay has none)
+        sed '/^Adapter: /d' "$bout" | cmp -s - "$out" || { problems+=("binary through the adapter: the report differs from the in-process replay's"); diff "$out" <(sed '/^Adapter: /d' "$bout") | head -5 >&2 || true; }
+        grep -q '^Adapter: ' "$bout" || problems+=("binary through the adapter: the report does not say which adapter answered")
         for i in 2 3; do
           bin_run "$work/bin/$name.$i.txt" >/dev/null 2>&1 || true
           cmp -s "$bout" "$work/bin/$name.$i.txt" || problems+=("binary through the adapter: run $i of the row gave a different report")

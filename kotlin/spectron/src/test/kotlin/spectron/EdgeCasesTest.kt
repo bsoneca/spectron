@@ -88,6 +88,17 @@ class EdgeCasesTest {
         assertTrue(assertFailsWith<ReplayError> { r.faults() }.message!!.contains("no outside call was made to fail"))
     }
 
+    @Test fun aDeclaredLabelNoCallCarriesIsAnErrorNamingItThoughAnotherWasInjected() {
+        val rules = mapOf("Port.send" to FaultRule(FaultRule.After.UNCHANGED), "Port.typo" to FaultRule(FaultRule.After.UNCHANGED))
+        val message = assertFailsWith<ReplayError> { Replay(synthetic, Stub(OnFault.HONEST), emptyMap(), bounds, faultRules = rules).faults() }.message!!
+        assertTrue("\"Port.typo\"" in message && "\"Port.send\"" !in message && "matched exactly" in message, message)
+    }
+
+    @Test fun aSearchOfNoCommandIsAnErrorNotAPass() {
+        val message = assertFailsWith<ReplayError> { Replay(synthetic, Stub(OnFault.HONEST), emptyMap(), ReplayBounds(0, 3, 2)).sequential() }.message!!
+        assertTrue("no command was replayed" in message && "replay depth 0" in message, message)
+    }
+
     @Test fun reactionsDeclaredAndNoPairRunIsAnErrorWhenTheRunConformed() {
         val none = listOf(Reaction("nothing_sends_this", "verify"))
         val conforming = cancelReplay(CancelAdapter("cancel-fixed", true), reactions = none)

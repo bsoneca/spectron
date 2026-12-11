@@ -30,6 +30,8 @@ export class Stats {
   commands = 0;
   faults = 0;
   retries = 0;
+  /** Injections by label. */
+  injected = new Map<string, number>();
 }
 
 // ---- what can be compared
@@ -95,10 +97,11 @@ export function project(w: World, exclude: Map<string, Set<string>>): Projection
   return build(rows, outbox);
 }
 
+/** A value the adapter observed: an integer within ±2^53 or a boolean. An absent value is left out; `null`, a string and a number with a fraction are not values. */
 function fieldValue(v: unknown, where: string, step: string): V {
-  if (v === null || typeof v === "boolean") return v;
+  if (typeof v === "boolean") return v;
   if (typeof v === "number" && Number.isSafeInteger(v)) return v;
-  throw new AdapterError(`${step}: ${where} is ${JSON.stringify(v)}, and a value is an integer within ±2^53, a boolean or null`);
+  throw new AdapterError(`${step}: ${where} is ${JSON.stringify(v)}, and a value is an integer within ±2^53 or a boolean (an absent value is left out, never null)`);
 }
 
 /** What the adapter observed, compared in the same way. */
@@ -112,7 +115,7 @@ export function projectObserved(o: Observed, exclude: Map<string, Set<string>>, 
     const fields = new Map<string, V>();
     for (const [k, v] of Object.entries(row.fields)) {
       const x = fieldValue(v, `${name}.${k}`, step);
-      if (x !== null && !(ex !== undefined && ex.has(k))) fields.set(k, x);
+      if (!(ex !== undefined && ex.has(k))) fields.set(k, x);
     }
     rows.set(name, { machine, key, state: row.state, fields });
   }
@@ -120,7 +123,7 @@ export function projectObserved(o: Observed, exclude: Map<string, Set<string>>, 
   for (const o2 of o.outbox) {
     if (typeof o2?.ref !== "string" || typeof o2.effect !== "string" || o2.payload === null || typeof o2.payload !== "object") throw new AdapterError(`${step}: an outbox entry is not {ref, effect, payload}`);
     const payload = new Map<string, V>();
-    for (const [k, v] of Object.entries(o2.payload)) { const x = fieldValue(v, `outbox ${o2.ref} ${o2.effect}.${k}`, step); if (x !== null) payload.set(k, x); }
+    for (const [k, v] of Object.entries(o2.payload)) { payload.set(k, fieldValue(v, `outbox ${o2.ref} ${o2.effect}.${k}`, step)); }
     const key = outKey(o2.ref, o2.effect, payload);
     const had = outbox.get(key);
     if (had) had.n++;
@@ -133,7 +136,7 @@ export function projectObserved(o: Observed, exclude: Map<string, Set<string>>, 
  * Whether what the adapter observed is, once what is not compared is left out, the world: the same rows in the same states with the same fields, and the same outbox
  * as a multiset. The same judgement as comparing two projections, without building them (the search asks it of every command).
  */
-export function worldMatches(program: Program, w: World, o: Observed, exclude: Map<string, Set<string>>): boolean {
+export function worldMatches(program: Program, w: World, o: Observed, exclude: Map<string, Set<string>>, step: string): boolean {
   let n = 0;
   for (const name in o.rows) {
     n++;
@@ -149,7 +152,8 @@ export function worldMatches(program: Program, w: World, o: Observed, exclude: M
     let seen = 0;
     for (const k in row.fields) {
       const v = row.fields[k];
-      if (v === null || (ex !== undefined && ex.has(k))) continue;
+      if (typeof v !== "boolean" && !(typeof v === "number" && Number.isSafeInteger(v))) fieldValue(v, `${name}.${k}`, step);
+      if (ex !== undefined && ex.has(k)) continue;
       seen++;
       if (spec.fields.get(k) !== v) return false;
     }
@@ -161,13 +165,16 @@ export function worldMatches(program: Program, w: World, o: Observed, exclude: M
   const so = w.outbox, oo = o.outbox;
   if (so.length !== oo.length) return false;
   if (so.length === 0) return true;
-  const keyOf = (ref: string, effect: string, payload: Iterable<[string, unknown]>): string => {
+  const keyOf = (ref: string, effect: string, payload: Iterable<[string, unknown]>, observed: boolean): string => {
     const m = new Map<string, V>();
-    for (const [k, v] of payload) if (v !== null) m.set(k, v as V);
+    for (const [k, v] of payload) {
+      if (observed) fieldValue(v, `outbox ${ref} ${effect}.${k}`, step);
+      if (v !== null) m.set(k, v as V);
+    }
     return outKey(ref, effect, m);
   };
-  const a = so.map((x) => keyOf(x.ref.name, x.effect, x.payload)).sort(cmpStr);
-  const b = oo.map((x) => keyOf(x.ref, x.effect, Object.entries(x.payload ?? {}))).sort(cmpStr);
+  const a = so.map((x) => keyOf(x.ref.name, x.effect, x.payload, false)).sort(cmpStr);
+  const b = oo.map((x) => keyOf(x.ref, x.effect, Object.entries(x.payload ?? {}), true)).sort(cmpStr);
   return a.every((k, i) => k === b[i]);
 }
 
@@ -274,10 +281,11 @@ export class Replay {
     readonly exclude: Map<string, Set<string>>,
     readonly bounds: ReplayBounds,
     private readonly faultRules: Map<string, FaultAfter> = new Map(),
-    private readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean } = { batch: true, variants: true, fingerprint: true },
+    private readonly caps: { batch: boolean; variants: boolean; fingerprint: boolean; maxItems?: number | null } = { batch: true, variants: true, fingerprint: true },
   ) {
     this.kernel = new Kernel(program);
-    this.batch = caps.batch ? BATCH_ITEMS : 1;
+    // the items a request carries: what the adapter says it takes, and one when it does not batch
+    this.batch = caps.batch ? Math.min(BATCH_ITEMS, caps.maxItems ?? BATCH_ITEMS) : 1;
     refuseExclusions(program, exclude);
   }
 
@@ -303,9 +311,13 @@ export class Replay {
     return { from, cmd: wire, variant, now, points, observe, fingerprint: fingerprint && this.caps.fingerprint, keep };
   }
 
+  /** The items, in order, in as many requests as the adapter's limit asks for (`current` is the state the code is in, whichever request left it). */
   private async run(items: StepItem[], step: string): Promise<StepResult[]> {
-    const release = this.pendingRelease.splice(0);
-    return await this.client.steps(items, release, step);
+    const limit = this.caps.batch ? (this.caps.maxItems ?? Infinity) : 1;
+    if (items.length <= limit) return await this.client.steps(items, this.pendingRelease.splice(0), step);
+    const out: StepResult[] = [];
+    for (let at = 0; at < items.length; at += limit) out.push(...await this.client.steps(items.slice(at, at + limit), this.pendingRelease.splice(0), step));
+    return out;
   }
 
   private fingerprintOf(r: StepResult, step: string): string {
@@ -367,7 +379,7 @@ export class Replay {
         this.stats.commands++;
         const out = this.kernel.commit(e.world, act.cmd);
         const expected = out.applied ? out.world : e.world;
-        if (!matches(r.reply, out) || !worldMatches(this.program, expected, r.observe!, this.exclude)) {
+        if (!matches(r.reply, out) || !worldMatches(this.program, expected, r.observe!, this.exclude, step)) {
           return { k: "seq", path: [...pathOf(e.idx), act], lastReply: r.reply, observedKey: projectObserved(r.observe!, this.exclude, step).key };
         }
         const key = out.applied ? worldKey(this.program, out.world) : e.key;
@@ -419,9 +431,18 @@ export class Replay {
   private async start(step: string): Promise<{ snap: Handle; fp: string }> {
     const r = await this.client.reset(step);
     const again = await this.client.observe(step);
-    if (JSON.stringify(r.observe) !== JSON.stringify(again)) {
+    // two observations of the same state are the same state, whatever order the adapter writes its rows in
+    const first = projectObserved(r.observe, new Map(), step), second = projectObserved(again, new Map(), step);
+    if (!first.same(second)) {
       await this.client.abandon();
-      throw new AdapterError(`${step}: the adapter's observe after reset is not what reset reported: it is not deterministic`);
+      throw new AdapterError(`${step}: the adapter's observe after reset is not what reset reported (${difference(first, second, "reset", "observe").join("; ")}): it is not deterministic`);
+    }
+    // and the state the code starts in is the specification's initial world
+    const initial = project(this.kernel.initialWorld(), this.exclude);
+    const seen = projectObserved(r.observe, this.exclude, step);
+    if (!seen.same(initial)) {
+      await this.client.abandon();
+      throw new AdapterError(`${step}: after reset the code is not in the specification's initial world (${difference(initial, seen).join("; ")}): the adapter does not start the code from nothing`);
     }
     return { snap: r.snap, fp: this.caps.fingerprint ? r.fingerprint : JSON.stringify(r.observe) };
   }
@@ -429,7 +450,9 @@ export class Replay {
   async sequential(): Promise<Failure | null> {
     const step = "sequential replay";
     const { snap, fp } = await this.start(step);
-    return await this.bfs(this.kernel.initialWorld(), snap, fp, this.bounds.depth, new Map(), null, step);
+    const failure = await this.bfs(this.kernel.initialWorld(), snap, fp, this.bounds.depth, new Map(), null, step);
+    if (failure === null && this.stats.commands === 0) throw new ReplayError(`no command was replayed (replay depth ${this.bounds.depth}, and no command enabled at the start, or none within it): the row proves nothing`);
+    return failure;
   }
 
   /** Fault mode: every command, at every product state up to the prefix depth, with each declared outside call failing in turn. */
@@ -440,6 +463,11 @@ export class Replay {
     const failure = await this.bfs(this.kernel.initialWorld(), snap, fp, this.bounds.prefix, new Map(), (w, s, path) => this.faultsAt(w, s, path), step);
     if (failure === null && this.stats.faults === 0) {
       throw new ReplayError(`faults are declared (${[...this.faultRules.keys()].join(", ")}) but no outside call was made to fail: no command of this code makes one, so the row proves nothing about them`);
+    }
+    if (failure === null) {
+      // each declared label must have been failed: a label no call of the code carries (a misspelling, another adapter's naming) would pass for nothing
+      const never = [...this.faultRules.keys()].filter((l) => !this.stats.injected.has(l));
+      if (never.length > 0) throw new ReplayError(`faults are declared for ${never.map((l) => JSON.stringify(l)).join(", ")}, and no outside call of ${never.length === 1 ? "that label was" : "those labels were"} made to fail: no command within the bounds makes ${never.length === 1 ? "such a call" : "such calls"} (a label is the adapter's own text, matched exactly), so the row proves nothing about ${never.length === 1 ? "it" : "them"}`);
     }
     return failure;
   }
@@ -475,7 +503,14 @@ export class Replay {
           throw new ReplayError(`the command ${describeCmd(act.cmd)} made fewer outside calls than in its dry run (it did not reach its call ${p.k}): the code is nondeterministic, so the replay cannot say anything`);
         }
         if (r.injected !== p.label) throw new ReplayError(`the command ${describeCmd(act.cmd)} made ${r.injected} as its call ${p.k}, and ${p.label} in its dry run: the code is nondeterministic, so the replay cannot say anything`);
+        // the calls the code made while its call k failed are its own: the first k are the dry run's, and the k-th is the one that failed
+        const dryCalls = dry[a].calls!;
+        const made = r.calls!;
+        if (made.length < p.k || made.slice(0, p.k).some((l, i) => l !== dryCalls[i])) {
+          throw new AdapterError(`${step}, failing calls: the adapter reports for the command ${describeCmd(act.cmd)} with its call ${p.k} failed the outside calls [${made.join(", ")}], and its dry run made [${dryCalls.join(", ")}]: the first ${p.k} must be the same, the failed call included (the call fails inside the code's port, and the command runs on from there)`);
+        }
         this.stats.faults++;
+        this.stats.injected.set(p.label, (this.stats.injected.get(p.label) ?? 0) + 1);
         const observed = projectObserved(r.observe!, this.exclude, `${step}, failing call ${p.k}`);
         if (p.after === "unchanged") {
           const want = r.reply.kind === "applied" ? specAfter : before;
@@ -504,6 +539,7 @@ export class Replay {
   /** The replies of the code and the specification along a path, for reports: the code is reset and run again. */
   async trace(steps: Act[], step = "the report's replay"): Promise<Trace> {
     const r = await this.client.reset(step);
+    this.free(r.snap);
     let w = this.kernel.initialWorld();
     const replies: Reply[] = [], outs: Outcome[] = [], befores: World[] = [];
     let observedRaw: Observed = r.observe;
@@ -610,12 +646,16 @@ function sentence(out: string[], diffs: string[]) {
 }
 
 /** The text report of a sequential or fault replay: the same words as the in-process replay of the JVM library. */
-export async function replayText(r: Replay, mode: "seq" | "fault", specPath: string, failure: Failure | null): Promise<string> {
+/** Who answered for the code: what the adapter calls itself and the digest of its sources, so that a gate can pin the adapter. */
+export type AdapterIdentity = { implementation: string; sources: string | null };
+
+export async function replayText(r: Replay, mode: "seq" | "fault", specPath: string, failure: Failure | null, adapter: AdapterIdentity | null = null): Promise<string> {
   const out: string[] = [];
   const p = r.program;
   const b = p.bounds;
   const rb = r.bounds;
   out.push(`Replay of ${r.adapterName} against ${p.name}, rules ${p.rules} (${specPath}), ${mode === "seq" ? "sequential" : "fault injection"}`);
+  if (adapter !== null) out.push(`Adapter: ${adapter.implementation === "" ? "(unnamed)" : adapter.implementation}; sources ${adapter.sources === null ? "not declared" : `sha256:${adapter.sources}`}`);
   out.push(`bounds: ${b.instances} instances, contacts ${showList(b.contacts)}, clock ${showList(b.clock)}` + (b.values.size === 0 ? "" : `, values ${showValues(b.values)}`) +
     `, replay depth ${mode === "seq" ? rb.depth : `${rb.prefix} prefix`}`);
   if (r.exclude.size > 0) out.push(`not compared: ${[...r.exclude].map(([m, f]) => `${m}.${[...f].join(",")}`).join("; ")}`);

@@ -22,7 +22,7 @@ import { FileSource, MemorySource, TraceError, TraceFile } from "../trace.ts";
 import { check3 } from "../tracereport.ts";
 import { defaultOptions } from "../tracecheck.ts";
 import type { V } from "../fmt.ts";
-import { AdapterError, ChildTransport, splitCommand } from "../adapter.ts";
+import { AdapterError, splitCommand } from "../adapter.ts";
 import { CheckError, parseCheck } from "../flowcheck.ts";
 import { replayRow } from "../replaycmd.ts";
 import { ReplayError } from "../replay.ts";
@@ -494,11 +494,10 @@ const kinds: Record<string, Run> = {
   async replay(c) {
     const program = await loadWithRules(c.program);
     const tag = `spectron-case-${Deno.pid}-${++fakeCount}`;
-    const argv = [
-      Deno.execPath(), "run", "--frozen", "--config", "ts/deno.json", "--allow-read", "--allow-env=LOCKDOWN_*", "--allow-import=raw.githubusercontent.com",
+    const cmd = [
+      Deno.execPath(), "run", "--frozen", "--config", "ts/deno.json", "--allow-read", "--allow-write", "--allow-env", "--allow-import=raw.githubusercontent.com",
       "ts/tests/fake_adapter.ts", programFile(c.program), ...(c.adapter ?? []), "--tag", tag,
-    ];
-    const transport = ChildTransport.spawn(argv);
+    ].join(" ");
     const check = c.check === undefined ? null : parseCheck(JSON.stringify(c.check), "case");
     const bounds = { depth: c.depth ?? 9, prefix: c.prefix ?? 3, suffix: 2 };
     let outcome: { exit: number; text: string; warnings: string[] } | null = null;
@@ -506,7 +505,7 @@ const kinds: Record<string, Run> = {
     try {
       outcome = await replayRow({
         program, programSha: "0".repeat(64), specPath: "spec.json", mode: c.mode ?? "seq", adapter: c.adapterName ?? "fake", mutant: c.mutant ?? null, check, bounds,
-        connect: { transport }, timeoutMs: c.timeout ?? 8000, skipUnsupported: c.skip ?? false,
+        connect: { cmd, channel: c.channel ?? "pipes" }, timeoutMs: c.timeout === 0 ? undefined : c.timeout ?? 8000, skipUnsupported: c.skip ?? false,
       });
     } catch (e) {
       failed = e;

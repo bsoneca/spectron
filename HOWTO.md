@@ -157,9 +157,12 @@ A report names the files it reads and writes by the paths it was given, and neve
 - From a service's own JUnit suite: `SpectronSuite.run(flowDir, adapterFactory)`. The flow's rows come from the committed `check.json`;
   the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped). The `seq` and `fault` rows run through the
   binary (the one named by the `SPECTRON` environment variable, else `spectron` on the `PATH`): the suite starts it with `--adapter-parent` and serves the adapter protocol
-  over its pipes, so the service's code runs in the test's own JVM. With no binary, they run in process. `inter` and `gaps` rows run in process.
+  over its pipes, so the service's code runs in the test's own JVM. With no binary, they run in process; a `SPECTRON` that names a file that cannot run is an error, not a fall back. Each `RowResult` says
+  which path it ran on (`via`). `inter` and `gaps` rows run in process.
 - Through the binary, for any language: write an adapter that speaks `spectron-adapter/1` (docs/adapter-protocol.md) and run
-  `spectron replay --spec <program.json> --mode seq|fault --check <check.json> --adapter <name> --adapter-cmd "<your adapter command>"`. A JVM service needs
+  `spectron replay --spec <program.json> --mode seq|fault --check <check.json> --adapter <name> --adapter-cmd "<your adapter command>"` (the adapter reads its requests from the file named by
+  `SPECTRON_ADAPTER_REQUESTS` and writes its replies to the one named by `SPECTRON_ADAPTER_REPLIES`; `--adapter-channel stdio` uses stdin and stdout). The adapter is trusted code: write it apart from the code it checks, pin it,
+  and read the `Adapter:` line of the report (docs/adapter-protocol.md, "Trust"). A JVM service needs
   `kotlin/adapter-jvm` (the `Adapter` interface, `Wrap`, and `Host` for a process of its own) and a JDK 21; nothing else.
 
 ```kotlin

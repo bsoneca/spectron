@@ -4,9 +4,14 @@ import { createHash } from "node:crypto";
 import type { V } from "./fmt.ts";
 
 export const PROTOCOL = "spectron-adapter/1";
+/** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
+export const ENV_REQUESTS = "SPECTRON_ADAPTER_REQUESTS";
+export const ENV_REPLIES = "SPECTRON_ADAPTER_REPLIES";
 export const DEFAULT_TIMEOUT_MS = 10_000;
-const MAX_LINE = 256 * 1024 * 1024;
+/** The longest line either side writes: 64 MiB. */
+export const MAX_LINE = 64 * 1024 * 1024;
 const STDERR_LINES = 40;
+const ENDED_GRACE_MS = 300;
 
 export class AdapterError extends Error {}
 
@@ -14,7 +19,15 @@ export class AdapterError extends Error {}
 export type Capability = "snapshot" | "points" | "pause" | "fault" | "fingerprint" | "batch" | "variants" | "decide";
 export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "fingerprint", "batch", "variants", "decide"];
 
-export type AdapterInfo = { capabilities: Set<string>; mutants: string[]; sources: string[] };
+export type AdapterInfo = {
+  capabilities: Set<string>; mutants: string[];
+  /** The files the adapter is made of, each with its SHA-256 (hex): what a gate pins. */
+  sources: Map<string, string>;
+  /** The most items the adapter takes in one `steps` (absent: the tool's own limit). */
+  maxItems: number | null;
+  /** The time the adapter needs for one item, in ms (absent: 10000). */
+  itemTimeoutMs: number | null;
+};
 export type Hello = { protocol: string; implementation: string; adapters: Map<string, AdapterInfo> };
 
 /** What the code said about one command: applied, refused, aborted (a give-up the adapter declares legal) or crashed. */
@@ -53,6 +66,8 @@ export interface Transport {
   settle(ms: number): Promise<void>;
   /** What to tell about the adapter in an error: its last lines on stderr, its exit status. */
   context(): string;
+  /** Removes what the tool made for the channel (named pipes), once the adapter has opened it. Needs the right to write. */
+  cleanup(): void;
 }
 
 /** A command line as words: spaces separate, single and double quotes group, a backslash takes the next character. No shell is involved. */
@@ -79,26 +94,43 @@ export function splitCommand(line: string): string[] {
 
 /** Splits bytes read from a stream into lines. */
 class LineSplitter {
-  private carry = "";
-  private readonly decoder = new TextDecoder("utf-8");
+  /** The pieces of the line that has not ended, and their length. */
+  private parts: string[] = [];
+  private length = 0;
+  private readonly decoder: TextDecoder;
   readonly lines: string[] = [];
 
+  /** `strict`: bytes that are not UTF-8 are an error (the protocol channel); else they are replaced (a log). */
+  constructor(strict = false) {
+    this.decoder = new TextDecoder("utf-8", { fatal: strict });
+  }
+
   push(chunk: Uint8Array) {
-    this.carry += this.decoder.decode(chunk, { stream: true });
+    let text: string;
+    try {
+      text = this.decoder.decode(chunk, { stream: true });
+    } catch {
+      throw new AdapterError("the adapter wrote bytes that are not UTF-8 (the protocol is UTF-8 text)");
+    }
     let from = 0;
     for (;;) {
-      const i = this.carry.indexOf("\n", from);
+      const i = text.indexOf("\n", from);
       if (i < 0) break;
-      this.lines.push(this.carry.slice(from, i));
+      this.parts.push(text.slice(from, i));
+      this.lines.push(this.parts.length === 1 ? this.parts[0] : this.parts.join(""));
+      this.parts = [];
+      this.length = 0;
       from = i + 1;
     }
-    if (from > 0) this.carry = this.carry.slice(from);
-    if (this.carry.length > MAX_LINE) throw new AdapterError(`the adapter wrote a line longer than ${MAX_LINE} bytes`);
+    if (from < text.length) { this.parts.push(from === 0 ? text : text.slice(from)); this.length += text.length - from; }
+    if (this.length > MAX_LINE) throw new AdapterError(`the adapter wrote a line longer than ${MAX_LINE} characters (64 MiB): a line of the protocol is shorter`);
   }
 
   /** What is left when the stream ends: text with no end of line. */
   rest(): string {
-    return this.carry + this.decoder.decode();
+    let tail = "";
+    try { tail = this.decoder.decode(); } catch { /* not UTF-8 */ }
+    return this.parts.join("") + tail;
   }
 }
 
@@ -107,11 +139,14 @@ type Chunk = ReadableStreamReadResult<Uint8Array>;
 /** Reads lines from a stream; a read that is pending is kept, so that a timeout loses nothing. */
 class LineReader {
   private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
-  private readonly split = new LineSplitter();
+  private readonly split = new LineSplitter(true);
   private pending: Promise<Chunk> | null = null;
   private done = false;
+  private endedAt: number | null = null;
 
-  constructor(stream: ReadableStream<Uint8Array>) {
+  /** `ended`: resolves when the process that writes the stream has ended: a stream nobody can close (a named pipe the tool holds both ends of) then ends a moment later. */
+  constructor(stream: ReadableStream<Uint8Array>, ended?: Promise<unknown>) {
+    ended?.then(() => { this.endedAt = Date.now(); });
     this.reader = stream.getReader();
     // a read is always outstanding, so that an adapter that writes while the tool is busy is not held up by a full pipe
     this.pending = this.reader.read();
@@ -129,11 +164,17 @@ class LineReader {
       if (line !== undefined) return line;
       if (this.done) return null;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const left = Math.max(0, deadline - Date.now());
+      // a writer that has ended gets a moment for what it wrote to arrive, and then its output has ended
+      if (this.endedAt !== null && Date.now() - this.endedAt > ENDED_GRACE_MS) { this.done = true; return null; }
+      const left = this.endedAt !== null ? Math.max(0, Math.min(deadline - Date.now(), ENDED_GRACE_MS)) : Math.max(0, deadline - Date.now());
       const waited = new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), left); });
       const got = await Promise.race([this.pending!, waited]);
       clearTimeout(timer);
-      if (got === "timeout") return "timeout";
+      if (got === "timeout") {
+        if (this.endedAt !== null && Date.now() - this.endedAt >= ENDED_GRACE_MS) { this.done = true; return null; }
+        if (Date.now() >= deadline) return "timeout";
+        continue;
+      }
       if (got.done) { this.done = true; this.pending = null; continue; }
       this.pending = this.reader.read();
       this.split.push(got.value);
@@ -141,30 +182,39 @@ class LineReader {
   }
 
   async close() {
-    try { await this.reader.cancel(); } catch { /* the stream is gone */ }
+    // a read of a named pipe the tool holds both ends of cannot be told to stop by the pipe: it is not waited for
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const give = new Promise<void>((r) => { timer = setTimeout(r, 300); });
+    try { await Promise.race([this.reader.cancel(), give]); } catch { /* the stream is gone */ }
+    clearTimeout(timer);
     try { this.reader.releaseLock(); } catch { /* a read was still pending */ }
   }
 }
 
 const enc = new TextEncoder();
 
+/** How the tool talks to an adapter it starts: over two named pipes it creates (the default), or over the adapter's own stdin and stdout. */
+export type Channel = "pipes" | "stdio";
+
 /** The adapter is a child process of the tool. */
 export class ChildTransport implements Transport {
   private readonly out: LineReader;
   private readonly writer: WritableStreamDefaultWriter<Uint8Array>;
   private readonly tail: string[] = [];
-  private readonly errLoop: Promise<void>;
+  private readonly logs: Promise<void>[] = [];
   private status: Promise<Deno.CommandStatus>;
   private code: number | null = null;
   private finished = false;
+  private files: Deno.FsFile[] = [];
+  private dir: string | null = null;
 
-  private constructor(private readonly child: Deno.ChildProcess, readonly argv: string[]) {
-    this.out = new LineReader(child.stdout);
-    this.writer = child.stdin.getWriter();
+  private constructor(private readonly child: Deno.ChildProcess, readable: ReadableStream<Uint8Array>, writable: WritableStream<Uint8Array>, readonly argv: string[]) {
     this.status = child.status.then((s) => { this.code = s.code; return s; });
-    this.errLoop = this.readStderr(child.stderr);
+    this.out = new LineReader(readable, this.status);
+    this.writer = writable.getWriter();
   }
 
+  /** The adapter speaks on its stdin and stdout; its stderr is kept for the error that needs it. */
   static spawn(argv: string[]): ChildTransport {
     if (argv.length === 0) throw new AdapterError("the adapter command is empty");
     let child: Deno.ChildProcess;
@@ -173,14 +223,61 @@ export class ChildTransport implements Transport {
     } catch (e) {
       throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
     }
-    return new ChildTransport(child, argv);
+    const t = new ChildTransport(child, child.stdout, child.stdin, argv);
+    t.logs.push(t.readLog(child.stderr));
+    return t;
+  }
+
+  /**
+   * The adapter speaks on two named pipes the tool makes in a folder of its own and hands over in ENV_REQUESTS (the tool writes, the adapter reads) and ENV_REPLIES (the
+   * adapter writes, the tool reads); its stdin is closed, and its stdout and stderr are its own: the code under test may print what it likes. The pipes are removed by `cleanup`.
+   */
+  static async spawnPipes(argv: string[]): Promise<ChildTransport> {
+    if (argv.length === 0) throw new AdapterError("the adapter command is empty");
+    const dir = Deno.makeTempDirSync({ prefix: "spectron-" });
+    const requests = `${dir}/requests`, replies = `${dir}/replies`;
+    const files: Deno.FsFile[] = [];
+    try {
+      const made = new Deno.Command("mkfifo", { args: [requests, replies], stdin: "null", stdout: "null", stderr: "piped" }).outputSync();
+      if (!made.success) throw new AdapterError(`cannot make the named pipes of the channel (mkfifo: ${new TextDecoder().decode(made.stderr).trim()}); on a system without them, --adapter-channel stdio`);
+      // both ends are opened here for reading and writing, so that opening never waits for the adapter
+      files.push(await Deno.open(requests, { read: true, write: true }), await Deno.open(replies, { read: true, write: true }));
+      let child: Deno.ChildProcess;
+      try {
+        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies } }).spawn();
+      } catch (e) {
+        throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
+      }
+      const toAdapter = files[0];
+      // a write goes through the file itself: the file's own stream does not hand a write to a named pipe until it is closed
+      const writable = new WritableStream<Uint8Array>({
+        async write(chunk) { for (let off = 0; off < chunk.length;) off += await toAdapter.write(chunk.subarray(off)); },
+        close() { try { toAdapter.close(); } catch { /* closed */ } },
+      });
+      const t = new ChildTransport(child, files[1].readable, writable, argv);
+      t.files = files;
+      t.dir = dir;
+      t.logs.push(t.readLog(child.stderr), t.readLog(child.stdout));
+      return t;
+    } catch (e) {
+      for (const f of files) { try { f.close(); } catch { /* closed */ } }
+      try { Deno.removeSync(dir, { recursive: true }); } catch { /* gone */ }
+      throw e;
+    }
   }
 
   get pid(): number {
     return this.child.pid;
   }
 
-  private async readStderr(s: ReadableStream<Uint8Array>) {
+  /** Removes the named pipes, once the adapter has opened them (its reply to `hello` says it has). Needs the right to write. */
+  cleanup() {
+    if (this.dir === null) return;
+    try { Deno.removeSync(this.dir, { recursive: true }); } catch { /* gone */ }
+    this.dir = null;
+  }
+
+  private async readLog(s: ReadableStream<Uint8Array>) {
     const split = new LineSplitter();
     const reader = s.getReader();
     try {
@@ -192,7 +289,7 @@ export class ChildTransport implements Transport {
       }
     } catch { /* the stream was cancelled */ }
     const rest = split.rest();
-    if (rest !== "") this.tail.push(rest);
+    if (rest !== "") this.tail.push(rest.slice(0, 500));
   }
 
   async send(line: string): Promise<void> {
@@ -210,8 +307,8 @@ export class ChildTransport implements Transport {
   context(): string {
     const lines = this.tail.slice(-STDERR_LINES);
     const rest = this.out.unterminated();
-    const stdout = rest === "" ? "" : `; its unfinished line on stdout: ${rest.slice(0, 200)}`;
-    return (this.code === null ? "" : `; it ended with exit status ${this.code}`) + stdout + (lines.length ? `; its stderr, last ${lines.length} lines:\n  ${lines.join("\n  ")}` : "");
+    const unfinished = rest === "" ? "" : `; its unfinished line: ${rest.slice(0, 200)}`;
+    return (this.code === null ? "" : `; it ended with exit status ${this.code}`) + unfinished + (lines.length ? `; its output on stderr and stdout, last ${lines.length} lines:\n  ${lines.join("\n  ")}` : "");
   }
 
   async settle(ms: number): Promise<void> {
@@ -226,11 +323,24 @@ export class ChildTransport implements Transport {
     return ended;
   }
 
+  /** A read of a named pipe that this process holds both ends of waits for ever: a byte written to it sets that read free, before the tool lets the pipe go. */
+  private wake() {
+    // not waited for: into a pipe that is full the byte waits, and then no read waits for it
+    try { this.files[1]?.write(new Uint8Array([10])).catch(() => {}); } catch { /* closed */ }
+  }
+
+  private closeFiles() {
+    for (const f of this.files) { try { f.close(); } catch { /* closed */ } }
+    this.cleanup();
+  }
+
   /** Lets the child go, and everything the tool holds of it (streams, tasks). */
   private async release() {
     try { await this.writer.close(); } catch { /* it ended */ }
+    this.wake();
     await this.out.close();
-    await this.errLoop;
+    this.closeFiles();
+    await Promise.all(this.logs);
   }
 
   async kill(): Promise<void> {
@@ -244,20 +354,24 @@ export class ChildTransport implements Transport {
   async finish(ms: number): Promise<{ ended: boolean; code: number | null }> {
     if (this.finished) return { ended: true, code: this.code };
     this.finished = true;
+    // an adapter on named pipes finds its input at an end only when the tool closes its writing end
     try { await this.writer.close(); } catch { /* it ended */ }
     const ended = await this.waitEnded(ms);
     if (!ended) {
       try { this.child.kill("SIGKILL"); } catch { /* it ended */ }
       await this.status;
     }
+    this.wake();
     await this.out.close();
-    await this.errLoop;
+    this.closeFiles();
+    await Promise.all(this.logs);
     return { ended, code: this.code };
   }
 }
 
 /** The roles flipped: the adapter is the process that started the tool, and speaks on the tool's own stdin and stdout. */
 export class ParentTransport implements Transport {
+  cleanup() {}
   private readonly out = new LineReader(Deno.stdin.readable);
 
   async send(line: string): Promise<void> {
@@ -299,25 +413,59 @@ export class AdapterClient {
   private ended = false;
   /** Capabilities and mutants of the adapter opened, from `hello`. */
   info: AdapterInfo | null = null;
+  /** The snapshot handles the adapter has handed out and the tool has not released. */
+  private readonly live = new Set<number>();
 
-  constructor(private readonly t: Transport, readonly timeoutMs = DEFAULT_TIMEOUT_MS) {}
+  /** `timeoutMs`: the time an adapter has for a request, and for each item of a `steps`. */
+  constructor(private readonly t: Transport, public timeoutMs = DEFAULT_TIMEOUT_MS) {}
+
+  cleanup() {
+    this.t.cleanup();
+  }
+
+  /** Whether the adapter holds this handle. */
+  holds(h: number): boolean {
+    return this.live.has(h);
+  }
+
+  private keep(h: number, step: string, why: string) {
+    if (this.live.has(h)) this.bad(step, `${why} is the snapshot handle ${h}, which the adapter has handed out and the tool has not released: a handle is unique while it lives`);
+    this.live.add(h);
+  }
 
   /** The text of a request: `fields` is the JSON text of the members after `id` and `op`, without braces. */
-  async callRaw(op: string, fields: string, step: string): Promise<Record<string, unknown>> {
+  async callRaw(op: string, fields: string, step: string, items = 0): Promise<Record<string, unknown>> {
     if (this.ended) throw new AdapterError(`${step}: the adapter session has ended`);
     const id = ++this.id;
     const line = `{"id":${id},"op":"${op}"${fields === "" ? "" : "," + fields}}`;
+    // the time a request has: the limit for one, times the items it carries
+    const limit = this.timeoutMs * Math.max(1, items);
+    const within = items > 0 ? `${limit} ms (${this.timeoutMs} ms an item, ${items} items)` : `${limit} ms`;
     try {
-      await this.t.send(line);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), limit); });
+      const sent = await Promise.race([this.t.send(line).then(() => "sent" as const), late]);
+      clearTimeout(timer);
+      if (sent === "timeout") {
+        const ctx = this.t.context();
+        await this.abandon();
+        throw new AdapterError(`the adapter did not take ${op} (request ${id}) within ${within}; it was ended${ctx}`);
+      }
     } catch (e) {
       await this.abandon();
       throw e instanceof AdapterError ? new AdapterError(`${step}: ${e.message}`) : e;
     }
-    const got = await this.t.recv(this.timeoutMs);
+    let got: string | null | "timeout";
+    try {
+      got = await this.t.recv(limit);
+    } catch (e) {
+      await this.abandon();
+      throw e instanceof AdapterError ? new AdapterError(`${step}: ${e.message}`) : e;
+    }
     if (got === "timeout") {
       const ctx = this.t.context();
       await this.abandon();
-      throw new AdapterError(`${step}: the adapter did not answer ${op} (request ${id}) within ${this.timeoutMs} ms; it was ended${ctx}`);
+      throw new AdapterError(`${step}: the adapter did not answer ${op} (request ${id}) within ${within}; it was ended${ctx}`);
     }
     if (got === null) {
       await this.t.settle(500);
@@ -330,11 +478,15 @@ export class AdapterClient {
       reply = JSON.parse(got);
     } catch {
       await this.abandon();
-      throw new AdapterError(`${step}: the adapter wrote a line that is not JSON (stdout carries protocol lines only; a program that prints must write to stderr): ${got.slice(0, 120)}`);
+      throw new AdapterError(`${step}: the adapter wrote a line that is not JSON (the channel carries protocol lines only; with --adapter-channel stdio the code under test must print to stderr): ${got.slice(0, 120)}`);
     }
     if (!isObj(reply)) {
       await this.abandon();
       throw new AdapterError(`${step}: the adapter wrote a line that is not a JSON object: ${got.slice(0, 120)}`);
+    }
+    if (reply.id === undefined) {
+      await this.abandon();
+      throw new AdapterError(`${step}: the adapter wrote a JSON line that is no reply (it has no id), while the request waiting is ${id} (${op}): most likely the code under test logs on the channel the protocol runs on; on stdout, use the default channel (named pipes) or write the log to stderr: ${got.slice(0, 120)}`);
     }
     if (reply.id !== id) {
       await this.abandon();
@@ -367,18 +519,26 @@ export class AdapterClient {
       return this.bad(step, what);
     };
     if (typeof r.protocol !== "string") return await fail("the reply has no protocol");
-    const m = /^spectron-adapter\/([0-9]+)$/.exec(r.protocol);
+    const m = /^spectron-adapter\/([0-9]+)(\.[0-9]+)?$/.exec(r.protocol);
     if (m === null) return await fail(`the adapter speaks "${r.protocol}", which is not a spectron-adapter protocol`);
     if (`spectron-adapter/${m[1]}` !== PROTOCOL) return await fail(`the adapter speaks ${r.protocol}, this tool speaks ${PROTOCOL}: the major versions differ`);
+    if (r.program !== undefined && r.program !== program) return await fail(`the adapter echoes the program ${JSON.stringify(r.program)}, and the tool sent ${program}: it is not serving the program the row is run against`);
     if (!isObj(r.adapters)) return await fail("the reply has no adapters object");
     const adapters = new Map<string, AdapterInfo>();
     for (const [name, v] of Object.entries(r.adapters)) {
       if (!isObj(v) || !Array.isArray(v.capabilities) || !v.capabilities.every((c) => typeof c === "string")) return await fail(`adapter ${name}: capabilities is not a list of names`);
       const mutants = v.mutants ?? [];
       if (!Array.isArray(mutants) || !mutants.every((c) => typeof c === "string")) return await fail(`adapter ${name}: mutants is not a list of names`);
-      const sources = v.sources ?? [];
-      if (!Array.isArray(sources) || !sources.every((c) => typeof c === "string")) return await fail(`adapter ${name}: sources is not a list of names`);
-      adapters.set(name, { capabilities: new Set(v.capabilities as string[]), mutants: mutants as string[], sources: sources as string[] });
+      const sources = new Map<string, string>();
+      if (v.sources !== undefined) {
+        if (!isObj(v.sources) || !Object.values(v.sources).every((d) => typeof d === "string" && /^[0-9a-f]{64}$/.test(d))) return await fail(`adapter ${name}: sources is not {name: sha-256 in hex}`);
+        for (const [k, d] of Object.entries(v.sources)) sources.set(k, d as string);
+      }
+      const positive = (x: unknown) => x === undefined ? null : Number.isSafeInteger(x) && (x as number) >= 1 ? (x as number) : NaN;
+      const maxItems = positive(v.maxItems), itemTimeoutMs = positive(v.itemTimeoutMs);
+      if (Number.isNaN(maxItems)) return await fail(`adapter ${name}: maxItems is a whole number of 1 or more`);
+      if (Number.isNaN(itemTimeoutMs)) return await fail(`adapter ${name}: itemTimeoutMs is a whole number of milliseconds, 1 or more`);
+      adapters.set(name, { capabilities: new Set(v.capabilities as string[]), mutants: mutants as string[], sources, maxItems, itemTimeoutMs });
     }
     return { protocol: r.protocol, implementation: typeof r.implementation === "string" ? r.implementation : "", adapters };
   }
@@ -391,9 +551,9 @@ export class AdapterClient {
   async variants(cmds: string[], step: string): Promise<string[][]> {
     const r = await this.callRaw("variants", `"cmds":[${cmds.join(",")}]`, step);
     const v = r.variants;
-    if (!Array.isArray(v) || v.length !== cmds.length || !v.every((x) => Array.isArray(x) && x.length > 0 && x.every((s) => typeof s === "string"))) {
+    if (!Array.isArray(v) || v.length !== cmds.length || !v.every((x) => Array.isArray(x) && x.length > 0 && x.every((s) => typeof s === "string") && new Set(x).size === x.length)) {
       await this.abandon();
-      this.bad(step, `variants is not one non-empty list of strings for each of the ${cmds.length} commands asked`);
+      this.bad(step, `variants is not one non-empty list of different strings for each of the ${cmds.length} commands asked`);
     }
     return v as string[][];
   }
@@ -401,6 +561,7 @@ export class AdapterClient {
   async reset(step: string): Promise<{ snap: number; fingerprint: string; observe: Observed }> {
     const r = await this.callRaw("reset", "", step);
     if (!Number.isSafeInteger(r.snap) || typeof r.fingerprint !== "string") { await this.abandon(); this.bad(step, "the reply to reset has no snap and fingerprint"); }
+    try { this.keep(r.snap as number, step, "the handle reset returned"); } catch (e) { await this.abandon(); throw e; }
     return { snap: r.snap as number, fingerprint: r.fingerprint as string, observe: await this.observed(r.observe, step) };
   }
 
@@ -421,7 +582,8 @@ export class AdapterClient {
         i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : `{"fail":${i.points.fail}}`
       }${i.observe ? "" : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}}`
     );
-    const r = await this.callRaw("steps", `"items":[${parts.join(",")}]` + (release.length ? `,"release":[${release.join(",")}]` : ""), step);
+    const r = await this.callRaw("steps", `"items":[${parts.join(",")}]` + (release.length ? `,"release":[${release.join(",")}]` : ""), step, items.length);
+    for (const h of release) this.live.delete(h);
     const res = r.results;
     if (!Array.isArray(res) || res.length !== items.length) { await this.abandon(); this.bad(step, `the reply to steps has ${Array.isArray(res) ? res.length : "no"} results for ${items.length} items`); }
     const out: StepResult[] = [];
@@ -451,6 +613,7 @@ export class AdapterClient {
       if (want.keep) {
         if (!Number.isSafeInteger(x.snap)) return await fail("the result has no snap");
         result.snap = x.snap as number;
+        try { this.keep(result.snap, at, "the snap of the result"); } catch (e) { await this.abandon(); throw e; }
       }
       out.push(result);
     }
@@ -458,7 +621,7 @@ export class AdapterClient {
   }
 
   async release(snaps: number[], step: string) {
-    if (snaps.length) await this.callRaw("release", `"snaps":[${snaps.join(",")}]`, step);
+    if (snaps.length) { await this.callRaw("release", `"snaps":[${snaps.join(",")}]`, step); for (const h of snaps) this.live.delete(h); }
   }
 
   /** The end of the session: `bye`, then the adapter has `graceMs` to end. A warning (in the return) when it does not. */

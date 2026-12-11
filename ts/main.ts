@@ -7,16 +7,17 @@
 //                                                               (or, with --strict or --max-not-covered, steps that are not covered), 2 an error, a trace of no rows, or a capped world set
 //   spectron oracle <program.json> [--table <t.jsonl>] [--out <file>]
 //                                                               pronto's runtime asked every question of the table; exit 0 agree, 1 differ
-//   spectron replay --spec <program.json> --mode seq|fault --adapter <name> (--adapter-cmd "<command>" | --adapter-parent) [--check <check.json>] [--out <file>]
+//   spectron replay --spec <program.json> --mode seq|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
 //                   [--depth n] [--prefix n] [--suffix n] [--adapter-timeout <ms>] [--skip-unsupported] [--permissions]
 //                                                               check 2, sequential or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
-//                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run
+//                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run, 3 a row
+//                                                               the adapter cannot run and --skip-unsupported said to skip
 //   spectron --version
 //
 // `--permissions` (on spec, table, trace, oracle and replay) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read, write or start a process.
 //
 // With --out, a text report goes to <file> and, for `spec` and `trace`, a machine-readable <file>.json beside it: the only files this command writes.
-// Exit codes: 0 holds (or agrees), 1 a violation or a difference, 2 an error (a bad input, a rule that fails, a flag it does not know).
+// Exit codes: 0 holds (or agrees), 1 a violation or a difference, 2 an error (a bad input, a rule that fails, a flag it does not know), 3 a replay row skipped on request.
 // What it may do shrinks as it goes: a verb opens its report files, then gives up writing, and gives up reading once the program and its rules files are loaded; the
 // rules of the author then run in a process that cannot write and cannot read. Only `replay` may start a process (the adapter, once); every other verb gives that up first.
 // `_rules-sidecar` is the one verb that is not for a person: the JVM kernel starts it to ask a rule guard of pronto's runtime (JSON lines on stdin and stdout).
@@ -32,7 +33,7 @@ import { versionLine } from "./version.ts";
 import { FileSource, TraceError, TraceFile } from "./trace.ts";
 import { AdapterError, sha256Hex } from "./adapter.ts";
 import { CheckError, parseCheck } from "./flowcheck.ts";
-import { MODES, replayRow, ReplayError } from "./replaycmd.ts";
+import { connectAdapter, MODES, openSession, ReplayError, runSession } from "./replaycmd.ts";
 import type { Mode } from "./replaycmd.ts";
 import { check3 } from "./tracereport.ts";
 import { dirname, normalize, relative, resolve, sep } from "node:path";
@@ -41,7 +42,7 @@ const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions
        spectron table <program.json> --out <file> [--permissions]
        spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--permissions]
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
-       spectron replay --spec <program.json> --mode seq|fault --adapter <name> (--adapter-cmd "<command>" | --adapter-parent) [--check <check.json>] [--out <file>]
+       spectron replay --spec <program.json> --mode seq|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
                        [--depth n] [--prefix n] [--suffix n] [--adapter-timeout <ms>] [--skip-unsupported] [--permissions]
        spectron --version
 (interleaved rows, gaps and the oracle's JVM twin run on the JVM kernel today: see README.md)`;
@@ -54,10 +55,11 @@ function parse(args: string[], known: string[], flags: string[] = [], positional
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (flags.includes(a)) options.set(a, "");
+    if (flags.includes(a)) { if (options.has(a)) throw new UsageError(`${a} is given twice`); options.set(a, ""); }
     else if (a.startsWith("--")) {
       if (!known.includes(a)) throw new UsageError(`unknown option ${a} (this verb takes ${[...known, ...flags].join(", ") || "none"})`);
       if (i + 1 >= args.length) throw new UsageError(`${a} needs a value`);
+      if (options.has(a)) throw new UsageError(`${a} is given twice: a later one would replace the earlier, and which one counts is not for a command line to leave open`);
       options.set(a, args[++i]);
     } else positional.push(a);
   }
@@ -118,7 +120,7 @@ async function trace(args: string[]): Promise<number> {
 
 /** Check 2, one row: the code behind an adapter, run on every command sequence (or with each declared outside call failing). The adapter is the only process this one starts. */
 async function replay(args: string[]): Promise<number> {
-  const { options } = parse(args, ["--adapter", "--adapter-cmd", "--spec", "--mode", "--check", "--out", "--depth", "--prefix", "--suffix", "--adapter-timeout"], ["--adapter-parent", "--all", "--skip-unsupported", "--permissions"], 0);
+  const { options } = parse(args, ["--adapter", "--adapter-cmd", "--adapter-channel", "--spec", "--mode", "--check", "--out", "--depth", "--prefix", "--suffix", "--adapter-timeout"], ["--adapter-parent", "--all", "--skip-unsupported", "--permissions"], 0);
   const need = (name: string): string => {
     const v = options.get(name);
     if (v === undefined) throw new UsageError(`replay needs ${name}`);
@@ -155,18 +157,25 @@ async function replay(args: string[]): Promise<number> {
   try { bytes = Deno.readFileSync(specPath); } catch (e) { throw new ProgramError(`${specPath}: cannot read the program: ${e instanceof Error ? e.message : e}`); }
   const loaded = loadProgram(specPath);
   const files = out ? ReportFiles.open(out, false) : null;
-  giveUp("write");
+  const programSha = sha256Hex(bytes);
+  const base = adapter.split("~")[0];
+  const mutant = adapter.includes("~") ? adapter.slice(adapter.indexOf("~") + 1) : null;
+  const channel = options.get("--adapter-channel") ?? "pipes";
+  if (channel !== "pipes" && channel !== "stdio") throw new UsageError(`--adapter-channel is pipes or stdio, not ${channel}`);
+  if (parent && options.has("--adapter-channel")) throw new UsageError("--adapter-channel is for an adapter the tool starts (--adapter-cmd): with --adapter-parent the protocol runs on the tool's own stdin and stdout");
+  let session: Awaited<ReturnType<typeof openSession>> | null = null;
   try {
+    // the adapter is started and says what it is while the tool may still write (the named pipes of its channel are made, and removed once it holds them)
+    const transport = await connectAdapter(parent ? { parent: true } : { cmd: cmd!, channel }, timeoutMs);
+    session = await openSession(transport, programSha, timeoutMs);
+    session.client.cleanup();
+    giveUp("write");
     const program = await withRules(loaded);
-    const programSha = sha256Hex(bytes);
-    const base = adapter.split("~")[0];
-    const mutant = adapter.includes("~") ? adapter.slice(adapter.indexOf("~") + 1) : null;
-    const result = await replayRow({
-      program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: parent ? { parent: true } : { cmd: cmd! }, timeoutMs, skipUnsupported: options.has("--skip-unsupported"),
-    }, () => {
-      // the adapter is running: this process starts nothing else, and reads nothing more
-      giveUp("run", "read");
-      if (options.has("--permissions")) console.error(permissionLine());
+    // the adapter is running: this process starts nothing else, and reads nothing more
+    giveUp("run", "read");
+    if (options.has("--permissions")) console.error(permissionLine());
+    const result = await runSession(session, {
+      program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: { transport }, timeoutMs, skipUnsupported: options.has("--skip-unsupported"),
     });
     for (const w of result.warnings) console.error(`warning: ${w}`);
     if (files) files.write(result.text); else if (parent) console.error(result.text.trimEnd());
@@ -174,6 +183,7 @@ async function replay(args: string[]): Promise<number> {
     else if (!parent) await say(result.text);
     return result.exit;
   } catch (e) {
+    await session?.client.abandon();
     files?.fail(e instanceof Error ? e.message : String(e));
     throw e;
   }

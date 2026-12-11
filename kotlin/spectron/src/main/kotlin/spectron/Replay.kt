@@ -59,6 +59,7 @@ class Stats {
     var runs = 0L            // pairs x points: scheduler runs
     var noCall = 0L          // A steps that make no outside call, so there is nothing to park at
     var faults = 0L          // fault mode: outside calls made to fail
+    val injected = HashMap<String, Long>() // fault mode: how often each label was made to fail
     var retries = 0L         // fault mode: commands run again after a failure
     var reactionPairs = 0L   // (A, B) pairs where B answers an effect of A
     var reactionRuns = 0L    // reaction pairs x points (only those where A's effect was already made)
@@ -151,7 +152,9 @@ class Replay(
 
     fun sequential(): Failure? {
         adapter.reset()
-        return bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.depth, emptyList(), HashMap(), false)
+        val failure = bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.depth, emptyList(), HashMap(), false)
+        if (failure == null && stats.commands == 0L) throw ReplayError("no command was replayed (replay depth ${bounds.depth}, and no command enabled at the start, or none within it): the row proves nothing")
+        return failure
     }
 
     private val suffixSeen = HashMap<Pair<Long, Long>, Int>()
@@ -180,6 +183,14 @@ class Replay(
         val failure = bfs(kernel.initialWorld(), adapter.snapshot(), adapter.fingerprint(), bounds.prefix, emptyList(), HashMap(), false) { w, s, path -> faultsAt(w, s, path) }
         if (failure == null && stats.faults == 0L)
             throw ReplayError("faults are declared (${faultRules.keys.joinToString()}) but no outside call was made to fail: no command of this code makes one, so the row proves nothing about them")
+        if (failure == null) {
+            // each declared label must have been failed: a label no call of the code carries (a misspelling, another adapter's naming) would pass for nothing
+            val never = faultRules.keys.filter { it !in stats.injected }
+            if (never.isNotEmpty()) {
+                val one = never.size == 1
+                throw ReplayError("faults are declared for ${never.joinToString(", ") { "\"$it\"" }}, and no outside call of ${if (one) "that label was" else "those labels were"} made to fail: no command within the bounds makes ${if (one) "such a call" else "such calls"} (a label is the adapter's own text, matched exactly), so the row proves nothing about ${if (one) "it" else "them"}")
+            }
+        }
         return failure
     }
 
@@ -202,6 +213,7 @@ class Replay(
                 val reply = adapter.apply(cmd, now, variant) { l -> if (++calls == k) { injected = true; throw InjectedFault(l) } }
                 if (!injected) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
                 stats.faults++
+                stats.injected.merge(label, 1L, Long::plus)
                 val observed = adapter.observe().project(exclude)
                 when (rule.after) {
                     FaultRule.After.UNCHANGED -> {

@@ -8,11 +8,14 @@ import spectron.kernel.Cmd
 import spectron.kernel.World
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileDescriptor
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.security.MessageDigest
 import kotlin.system.exitProcess
 
 /**
@@ -20,20 +23,33 @@ import kotlin.system.exitProcess
  * `adapters` maps a name to the code-mutant flags it declares; `make` builds a fresh adapter by name (and the flag to flip, or null), or null when it knows none.
  *
  * The host serves sequential replay and fault injection (capabilities snapshot, points, fault, fingerprint, batch, variants); it does not declare `pause`.
- * It ends when its input ends, or after `bye`.
+ * It ends when its input ends, or after `bye`, or when its parent process ends (see `exitWithParent`). `sources` names the files it is made of with their SHA-256.
  */
 class Host(
     private val adapters: Map<String, List<String>>,
     private val make: (name: String, mutant: String?) -> Adapter?,
     private val input: InputStream,
     private val output: OutputStream,
+    private val sources: Map<String, String> = emptyMap(),
 ) {
     companion object {
         const val PROTOCOL = "spectron-adapter/1"
-        const val IMPLEMENTATION = "spectron-adapter-jvm 0.4.0"
+        const val IMPLEMENTATION = "spectron-adapter-jvm 0.5.0"
+        /** The most items the host takes in one `steps`. */
+        const val MAX_ITEMS = 1024
+        private const val INT_MAX = Int.MAX_VALUE.toLong()
         val CAPABILITIES = listOf("snapshot", "points", "fault", "fingerprint", "batch", "variants")
         private val mapper = ObjectMapper()
         private val json = JsonFactory()
+
+        /**
+         * The process ends the moment its parent does, whatever the code under test is doing: the host is a child of the tool, and a tool that is killed leaves nothing running.
+         * (On a named-pipe channel the host sees no end of input when the tool dies: the tool holds both ends.)
+         */
+        fun exitWithParent() {
+            val parent = ProcessHandle.current().parent().orElse(null) ?: return
+            parent.onExit().thenRun { Runtime.getRuntime().halt(1) }
+        }
     }
 
     private class BadRequest(message: String, val kind: String = "bad-request") : RuntimeException(message)
@@ -67,9 +83,9 @@ class Host(
                     "steps" -> steps(req, gen)
                     "release" -> { release(req["snaps"]); gen.writeBooleanField("ok", true) }
                     "observe" -> { gen.writeFieldName("observe"); observe(gen, current().observe()) }
-                    "start", "resume", "abort" -> throw BadRequest("this adapter does not declare the capability pause: $op", "unsupported")
+                    "start", "resume", "abort", "decide" -> throw BadRequest("this adapter does not declare the capability for $op", "unsupported")
                     "bye" -> { gen.writeBooleanField("ok", true); bye = true }
-                    else -> throw BadRequest("unknown op $op")
+                    else -> throw BadRequest("unknown op $op", "unsupported")
                 }
                 gen.writeEndObject(); gen.close()
                 emit(reply)
@@ -105,22 +121,25 @@ class Host(
             throw BadRequest("this host speaks $PROTOCOL, the tool asked for $want")
         g.writeStringField("protocol", PROTOCOL)
         g.writeStringField("implementation", IMPLEMENTATION)
+        req["program"]?.takeIf { it.isTextual }?.let { g.writeStringField("program", it.asText()) }
         g.writeObjectFieldStart("adapters")
         for ((name, mutants) in adapters) {
             g.writeObjectFieldStart(name)
             g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; g.writeEndArray()
             g.writeArrayFieldStart("mutants"); mutants.forEach { g.writeString(it) }; g.writeEndArray()
+            if (sources.isNotEmpty()) { g.writeObjectFieldStart("sources"); for ((f, sha) in sources) g.writeStringField(f, sha); g.writeEndObject() }
+            g.writeNumberField("maxItems", MAX_ITEMS)
             g.writeEndObject()
         }
         g.writeEndObject()
     }
 
     private fun open(req: JsonNode, g: JsonGenerator) {
-        val name = req["adapter"]?.asText() ?: throw BadRequest("open names an adapter")
+        val name = req["adapter"]?.takeIf { it.isTextual }?.asText() ?: throw BadRequest("open names an adapter")
         val mutant = req["mutant"]?.takeIf { !it.isNull }?.asText()
-        val known = adapters[name] ?: throw BadRequest("no adapter $name", "unknown-adapter")
-        if (mutant != null && mutant !in known) throw BadRequest("adapter $name has no mutant $mutant", "unknown-mutant")
-        adapter = make(name, mutant) ?: throw BadRequest("no adapter $name", "unknown-adapter")
+        val known = adapters[name] ?: throw BadRequest("no adapter $name", "not-found")
+        if (mutant != null && mutant !in known) throw BadRequest("adapter $name has no mutant $mutant", "not-found")
+        adapter = make(name, mutant) ?: throw BadRequest("no adapter $name", "not-found")
         handles = HashMap()
         g.writeBooleanField("ok", true)
     }
@@ -145,6 +164,7 @@ class Host(
 
     private fun keep(a: Adapter): Long { val h = nextHandle++; handles[h] = a.snapshot(); return h }
 
+    /** A handle the host does not hold is ignored: a release is of what the tool no longer needs. */
     private fun release(snaps: JsonNode?) { snaps?.forEach { handles.remove(it.asLong()) } }
 
     private fun steps(req: JsonNode, g: JsonGenerator) {
@@ -159,10 +179,11 @@ class Host(
 
     private fun stepItem(a: Adapter, item: JsonNode, g: JsonGenerator) {
         val from = item["from"] ?: throw BadRequest("an item has from")
-        if (from.isNumber) a.restore(handles[from.asLong()] ?: throw BadRequest("no snapshot ${from.asLong()}"))
-        else if (from.asText() != "current") throw BadRequest("from is a snapshot handle or \"current\"")
+        if (from.isIntegralNumber) a.restore(handles[from.asLong()] ?: throw BadRequest("no snapshot ${from.asLong()}", "not-found"))
+        else if (!from.isTextual || from.asText() != "current") throw BadRequest("from is a snapshot handle or \"current\"")
         val command = cmd(item["cmd"] ?: throw BadRequest("an item has cmd"))
-        val now = item["now"]?.asInt() ?: throw BadRequest("an item has now")
+        val nowNode = item["now"]?.takeIf { it.isIntegralNumber } ?: throw BadRequest("an item has now, an integer")
+        val now = nowNode.asLong().takeIf { it in 0..INT_MAX } ?: throw BadRequest("now is $nowNode: out of range (an instant from 0 to $INT_MAX)")
         val variant = item["variant"]?.asText() ?: ""
         val points = item["points"]
         val labels = ArrayList<String>()
@@ -172,12 +193,12 @@ class Host(
             points == null || (points.isTextual && points.asText() == "none") -> Points.NONE
             points.isTextual && points.asText() == "record" -> Points { labels += it }
             points.isObject && points["fail"]?.isIntegralNumber == true -> {
-                failAt = points["fail"].asInt()
+                failAt = points["fail"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points fail is a whole number of 1 or more")
                 Points { l -> labels += l; if (labels.size == failAt) { injected = l; throw InjectedFault(l) } }
             }
             else -> throw BadRequest("points is \"none\", \"record\" or {\"fail\":k}")
         }
-        val reply = try { a.apply(command, now, variant, pts) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
+        val reply = try { a.apply(command, now.toInt(), variant, pts) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
         g.writeStartObject()
         g.writeFieldName("reply"); reply(g, reply)
         if (!(points == null || (points.isTextual && points.asText() == "none"))) {
@@ -245,19 +266,40 @@ class Host(
 
     /** A command as the tool writes it: `{"create":{...}}`, `{"send":{...}}`, `{"env":{...}}` or `{"advance":to}`. */
     private fun cmd(n: JsonNode): Cmd {
-        n["create"]?.let { c -> return Cmd.Create(c["machine"].asText(), c["key"].asInt(), values(c["input"]), c["state"]?.takeIf { !it.isNull }?.asText()) }
-        n["send"]?.let { c -> return Cmd.Send(c["machine"].asText(), c["key"].asInt(), c["event"].asText(), values(c["payload"])) }
-        n["env"]?.let { c -> return Cmd.Env(c["machine"].asText(), c["key"].asInt(), c["event"].asText()) }
-        n["advance"]?.let { return Cmd.Advance(it.asLong()) }
+        n["create"]?.let { c -> return Cmd.Create(text(c, "machine"), key(c), values(c["input"]), c["state"]?.takeIf { !it.isNull }?.asText()) }
+        n["send"]?.let { c -> return Cmd.Send(text(c, "machine"), key(c), text(c, "event"), values(c["payload"])) }
+        n["env"]?.let { c -> return Cmd.Env(text(c, "machine"), key(c), text(c, "event")) }
+        n["advance"]?.let { if (!it.isIntegralNumber) throw BadRequest("advance is an integer"); return Cmd.Advance(it.asLong()) }
         throw BadRequest("not a command: $n")
     }
+
+    private fun text(c: JsonNode, field: String): String = c[field]?.takeIf { it.isTextual }?.asText() ?: throw BadRequest("a command has $field, text")
+
+    private fun key(c: JsonNode): Int =
+        c["key"]?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt() ?: throw BadRequest("a command has key, an integer of 32 bits")
 }
 
-/** The JVM adapter host: `java -jar spectron-host.jar`. Nothing but protocol lines goes to stdout: System.out is redirected to stderr. */
+/**
+ * The JVM adapter host: `java -jar spectron-host.jar`. It talks on the two named pipes the tool names in SPECTRON_ADAPTER_REQUESTS and SPECTRON_ADAPTER_REPLIES, or, where those are
+ * not set, on stdin and stdout. Nothing but protocol lines goes on the channel: System.out is redirected to stderr.
+ */
 fun main() {
-    val protocol = FileOutputStream(FileDescriptor.out)
+    val requests = System.getenv("SPECTRON_ADAPTER_REQUESTS")
+    val replies = System.getenv("SPECTRON_ADAPTER_REPLIES")
+    val input: InputStream = if (requests != null) FileInputStream(requests) else System.`in`
+    val protocol: OutputStream = if (replies != null) FileOutputStream(replies) else FileOutputStream(FileDescriptor.out)
     System.setOut(System.err)
+    Host.exitWithParent()
     val names = adapterNames().associateWith { flagsOf(it) }
-    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, System.`in`, protocol)
+    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources())
     exitProcess(host.serve())
+}
+
+/** The jar the host runs from, by name, with its SHA-256 (nothing when it runs from a directory of classes). */
+private fun ownSources(): Map<String, String> {
+    val file = runCatching { File(Host::class.java.protectionDomain.codeSource.location.toURI()) }.getOrNull() ?: return emptyMap()
+    if (!file.isFile) return emptyMap()
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { s -> val buf = ByteArray(1 shl 16); while (true) { val n = s.read(buf); if (n < 0) break; digest.update(buf, 0, n) } }
+    return mapOf(file.name to digest.digest().joinToString("") { "%02x".format(it) })
 }

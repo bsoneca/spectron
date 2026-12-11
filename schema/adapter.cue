@@ -1,7 +1,8 @@
-// The messages of `spectron-adapter/1` (docs/adapter-protocol.md): JSON lines over the adapter's stdin and stdout. A request is vetted against #Request, and a reply
-// against the definition of the request's op (#HelloReply, #OkReply, #VariantsReply, #ResetReply, #ObserveReply, #StepsReply) or #ErrorReply, e.g.
+// The messages of `spectron-adapter/1` (docs/adapter-protocol.md): JSON lines over the channel the tool and the adapter share. A request is vetted against #Request, and
+// a reply against the definition of the request's op (#HelloReply, #OkReply, #VariantsReply, #ResetReply, #ObserveReply, #StepsReply) or #ErrorReply, e.g.
 //   cue vet -c -d '#StepsReply' schema/adapter.cue replies.jsonl
-// The definitions are closed: a key they do not name is refused here, and ignored by the tool (an adapter may add keys a later version names).
+// The message definitions are open: a field they do not name is ignored by whoever reads it (a later minor version may add one), and what they do name is exact.
+// The value definitions (#Cmd, #Value, #Observed, #Reply) are closed: they are what the comparison is made of.
 package spectron
 
 #Int: int & >=-9007199254740991 & <=9007199254740991
@@ -10,7 +11,10 @@ package spectron
 // a value of a field, a payload entry or an input: an integer or a boolean
 #Value: #Int | bool
 
-#Capability: "snapshot" | "points" | "pause" | "fault" | "fingerprint" | "batch" | "variants" | "decide"
+// the capabilities this version names are: snapshot, points, pause, fault, fingerprint, batch, variants, decide; an adapter may declare others, which the tool ignores
+#Capability: string & !=""
+#Version: =~"^spectron-adapter/1(\\.[0-9]+)?$"
+#Sha256: =~"^[0-9a-f]{64}$"
 
 // ---- the commands, as the specification's kernel writes them
 
@@ -21,11 +25,11 @@ package spectron
 
 // ---- requests
 
-#Hello: {id: int, op: "hello", protocol: =~"^spectron-adapter/[0-9]+$", tool: string, program: string}
-#Open: {id: int, op: "open", adapter: string, mutant?: string}
-#Variants: {id: int, op: "variants", cmds: [...#Cmd]}
-#Reset: {id: int, op: "reset"}
-#Observe: {id: int, op: "observe"}
+#Hello: {id: int, op: "hello", protocol: "spectron-adapter/1", tool: string, program: #Sha256, ...}
+#Open: {id: int, op: "open", adapter: string, mutant?: string, ...}
+#Variants: {id: int, op: "variants", cmds: [...#Cmd], ...}
+#Reset: {id: int, op: "reset", ...}
+#Observe: {id: int, op: "observe", ...}
 #Item: {
 	// a snapshot handle, or "current": the state the previous item of this request left
 	from:   int | "current"
@@ -42,10 +46,10 @@ package spectron
 	// the state after the command is kept, and its handle returned as `snap`
 	keep?: true
 }
-#Steps: {id: int, op: "steps", items: [...#Item], release?: [...int]}
-#Release: {id: int, op: "release", snaps: [...int]}
-#Bye: {id: int, op: "bye"}
-// reserved: an adapter answers an error of kind `unsupported`
+#Steps: {id: int, op: "steps", items: [...#Item], release?: [...int], ...}
+#Release: {id: int, op: "release", snaps: [...int], ...}
+#Bye: {id: int, op: "bye", ...}
+// reserved: an adapter answers an error of kind `unsupported`, as it does to an op it does not know
 #Reserved: {id: int, op: "start" | "resume" | "abort" | "decide", ...}
 
 #Request: #Hello | #Open | #Variants | #Reset | #Observe | #Steps | #Release | #Bye | #Reserved
@@ -61,23 +65,37 @@ package spectron
 
 #Result: {
 	reply:        #Reply
-	calls?:       [...{label: string}]
+	calls?:       [...{label: string, ...}]
 	injected?:    string
 	observe?:     #Observed
 	fingerprint?: string
 	snap?:        int
+	...
 }
 
 #HelloReply: {
 	id:              int
-	protocol:        =~"^spectron-adapter/[0-9]+$"
+	protocol:        #Version
 	implementation?: string
-	program?:        string
-	adapters: [string]: {capabilities: [...#Capability], mutants?: [...string], sources?: [...string]}
+	// the program as the adapter was given it: the tool refuses a reply that echoes another
+	program?: #Sha256
+	adapters: [string]: {
+		capabilities: [...#Capability]
+		mutants?: [...string]
+		// the files the adapter is made of, by name, with the SHA-256 of each: the report prints a digest of them (docs/adapter-protocol.md, Trust)
+		sources?: [string]: #Sha256
+		// the most items the adapter takes in one `steps` (the tool sends no more), and the time in milliseconds it needs for one item
+		maxItems?:      int & >=1
+		itemTimeoutMs?: int & >=1
+		...
+	}
+	...
 }
-#OkReply: {id: int, ok: true}
-#VariantsReply: {id: int, variants: [...[...string]]}
-#ResetReply: {id: int, snap: int, fingerprint: string, observe: #Observed}
-#ObserveReply: {id: int, observe: #Observed}
-#StepsReply: {id: int, results: [...#Result]}
-#ErrorReply: {id: int, error: {kind: string, message: string}}
+#OkReply: {id: int, ok: true, ...}
+#VariantsReply: {id: int, variants: [...[...string]], ...}
+#ResetReply: {id: int, snap: int, fingerprint: string, observe: #Observed, ...}
+#ObserveReply: {id: int, observe: #Observed, ...}
+#StepsReply: {id: int, results: [...#Result], ...}
+// the kinds this version names are: bad-request (a request the adapter cannot read or that is out of range or out of order), unsupported (an op or a capability it has not),
+// not-found (a name or a handle it does not know), internal (its own failure); the tool reads any other kind as an error too, and prints it
+#ErrorReply: {id: int, error: {kind: string, message: string, ...}, ...}

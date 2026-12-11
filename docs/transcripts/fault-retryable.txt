@@ -1,5 +1,5 @@
 > {"id":1,"op":"hello","protocol":"spectron-adapter/1","tool":"0.4.0","program":"108e13f7084da6c41c8df6cb9cdec3e49b19b726143bb1d55ea823e0049b4c78"}
-< {"id":1,"protocol":"spectron-adapter/1","implementation":"fake-adapter","adapters":{"fake":{"capabilities":["snapshot","points","fault","fingerprint","batch","variants"],"mutants":["m1"]}},"program":"108e13f7084da6c41c8df6cb9cdec3e49b19b726143bb1d55ea823e0049b4c78"}
+< {"id":1,"protocol":"spectron-adapter/1","implementation":"fake-adapter 1.0","adapters":{"fake":{"capabilities":["snapshot","points","fault","fingerprint","batch","variants"],"mutants":["m1"]}},"program":"108e13f7084da6c41c8df6cb9cdec3e49b19b726143bb1d55ea823e0049b4c78"}
 > {"id":2,"op":"open","adapter":"fake"}
 < {"id":2,"ok":true}
 > {"id":3,"op":"reset"}
