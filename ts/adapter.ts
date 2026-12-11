@@ -14,11 +14,14 @@ export const PROTOCOL = "spectron-adapter/1";
  */
 export const HANG_WAITS = 3;
 
+/** What a request needs beyond its hang waits: the adapter's last interrupts past the deadline, starting threads, the round trip and the reply. */
+export const HANG_SLACK_MS = 100;
+
 /** Why a hang wait is too long for the time of a request, or null when it fits (docs/adapter-protocol.md, "Time and size"). */
 export function hangTooLong(hangMs: number, timeoutMs: number): string | null {
-  if (hangMs * HANG_WAITS < timeoutMs) return null;
+  if (hangMs * HANG_WAITS + HANG_SLACK_MS < timeoutMs) return null;
   return `the time a command may make no progress (${hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${timeoutMs} ms): a resume may wait for A, ` +
-    `for B and for both to unwind, so ${HANG_WAITS} times the first must be less than the second`;
+    `for B and for both to unwind, so ${HANG_WAITS} times the first, and ${HANG_SLACK_MS} ms more, must be less than the second`;
 }
 /** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
 export const ENV_REQUESTS = "SPECTRON_ADAPTER_REQUESTS";

@@ -703,7 +703,7 @@
   "hangMs": 100,
   "error": [
    "--hang-ms",
-   "3 times the first must be less than the second"
+   "3 times the first, and 100 ms more, must be less than the second"
   ]
  }
 ]
