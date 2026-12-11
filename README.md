@@ -25,7 +25,7 @@ that should not be possible. A finding is always a short, concrete example you c
 
 ## What a finding looks like
 
-The rules allow a canceled order to come back:
+A recorded history in which a canceled order came back, which the rules forbid:
 
 ```
 Verdict: VIOLATION at step 2 (line 3): order/7 canceled -> canceling
@@ -33,7 +33,8 @@ Verdict: VIOLATION at step 2 (line 3): order/7 canceled -> canceling
   order/7 left canceled for canceling, and cancel_final says a canceled or canceled_after_shipment instance stays
 ```
 
-Two signups ran at the same time and the code sent the verification code twice:
+Two signups ran at the same time and the code sent the verification code twice (from the signup example,
+`flows/signup/`; the outbox holds the messages the code sent):
 
 ```
 A: send signup/1 check_contact
@@ -54,10 +55,10 @@ git clone https://github.com/bsoneca/spectron && cd spectron
 ```
 
 `run.sh` builds the `spectron` binary into `dist/`, runs every example and every test, and exits 0 only when all
-of them pass. The first run downloads about 40 MB of pinned dependencies and takes a while; later runs work
-offline. Reports land in `out/`.
+of them pass. The first run downloads the pinned dependencies (CUE modules, Deno packages, and Gradle with the Kotlin
+build's dependencies) and takes several minutes; later runs work offline. Reports land in `out/`.
 
-The binary is one self-contained file: running it needs no JVM, no Deno and no network. Copy it onto your `PATH`:
+The binary is one self-contained file: running it needs no JVM, no Deno and no network. Copy it onto your `PATH` (or call it as `dist/spectron`):
 
 ```bash
 cp dist/spectron ~/.local/bin/
@@ -84,24 +85,37 @@ spectron replay --spec flows/cancel/cancel.json --check flows/cancel/check.json 
 ```
 
 `cancel-v1` has a planted bug: it reads an order, then writes `canceling` without checking that the order is
-still in the status it read, so it can overwrite another writer's cancel. The one-at-a-time run passes. The two-at-once run finds the bug. `cancel-fixed` is the corrected
-version and passes both.
+still in the status it read, so it can overwrite another writer's cancel. The one-at-a-time run passes. The
+two-at-once run finds the bug. `cancel-fixed` is the corrected version and passes both.
+
+`--out f.txt` writes the report to `f.txt` and a JSON copy to `f.txt.json`.
 
 Every command exits **0** when everything holds, **1** when it finds a difference, and **2** when it cannot
 decide (a bad input, or an adapter that misbehaves). The same input always gives the same report, byte for byte.
 
 ## Using it on your own code
 
-1. **Write the flow** in CUE: the states, the events, the guards and the properties. Copy `flows/cancel/` as a
-   start. [HOWTO.md](HOWTO.md) walks through each part.
-2. **Check the rules** with `spectron spec`. Fix the rules until the properties hold.
-3. **Write an adapter**: a small program that runs your code's commands and reports the resulting state.
+1. **Write the flow** in CUE: the states, the events, the guards (the conditions an event needs) and the
+   properties. Copy `flows/cancel/` as a start. [HOWTO.md](HOWTO.md) walks through each part.
+2. **Export it to JSON**, which is what spectron reads. From the spectron folder:
+
+   ```bash
+   cue export schema/program.cue schema/flow.cue flows/<flow>/<name>.cue -e lowered --out json -f -o flows/<flow>/<name>.json
+   ```
+
+   (name every file of the flow, such as a shared one, in that command.)
+3. **Check the rules** with `spectron spec`. Fix the rules until the properties hold.
+4. **Write an adapter**: a small program that runs your code's commands and reports the resulting state.
    Adapters talk to spectron over a simple JSON protocol, so they can be written in any language. There are
    reference adapters for the JVM (`kotlin/adapter-jvm`) and Python (`adapters/python`).
    [docs/adapters.md](docs/adapters.md) shows how to write one, and `spectron adapter-test` checks that your
    adapter speaks the protocol correctly.
-4. **Check the code** with `spectron replay`, in `seq`, `inter` and `fault` modes.
-5. **Gate on it.** Run it in CI when the code or the rules change; a non-zero exit fails the build.
+5. **Check the code** with `spectron replay`: `seq` (one command at a time), `inter` (two at once, one paused)
+   and `fault` (outside calls fail). The rows to run go in a `check.cue`, exported to `check.json`
+   (HOWTO.md, "The overlay").
+6. **Check what production did** (optional): export a log or a table to JSON lines and run `spectron trace`
+   (HOWTO.md, "Traces").
+7. **Gate on it.** Run it in CI when the code or the rules change; a non-zero exit fails the build.
 
 If you use an AI coding agent, [skills/spectron/SKILL.md](skills/spectron/SKILL.md) is a skill that walks it
 through these steps.
@@ -116,7 +130,13 @@ through these steps.
 - It checks the code against the rules, not the rules against what the business wants. A person who owns the
   flow should review the properties.
 
-[docs/reference.md](docs/reference.md) lists every limit in detail.
+- The mutation self-check (`gaps`: would some test notice if a rule were wrong?) still needs the JVM; the binary
+  refuses that command and says so.
+
+A rules file's code runs sandboxed, with no access to your files or processes, and the binary itself drops its
+rights to read, write and start processes before it starts checking; `--permissions` shows what it may still
+do. [docs/reference.md](docs/reference.md)
+lists every limit in detail.
 
 ## Learn more
 
