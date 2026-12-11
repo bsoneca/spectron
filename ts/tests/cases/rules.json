@@ -770,7 +770,7 @@
    },
    {
     "id": 8,
-    "permissions": "may read: no, may write: no"
+    "permissions": "may read: no, may write: no, may run: no"
    }
   ]
  },

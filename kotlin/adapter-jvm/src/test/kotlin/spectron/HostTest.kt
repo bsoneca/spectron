@@ -1,0 +1,121 @@
+package spectron
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The host speaks `spectron-adapter/1`: each request is a line, each reply one line, answered in order. */
+class HostTest {
+    private val mapper = ObjectMapper()
+
+    private fun serve(vararg requests: String): List<JsonNode> {
+        val out = ByteArrayOutputStream()
+        val host = Host(mapOf("cancel-fixed" to listOf("guardTransient")), { name, mutant -> if (name == "cancel-fixed" && mutant == null) adapterByName(name) else null },
+            ByteArrayInputStream((requests.joinToString("\n") + "\n").toByteArray()), out)
+        assertEquals(0, host.serve())
+        return out.toString(Charsets.UTF_8).lines().filter { it.isNotBlank() }.map { mapper.readTree(it) }
+    }
+
+    @Test fun helloNamesTheProtocolTheCapabilitiesAndTheAdapters() {
+        val r = serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/1"}""")[0]
+        assertEquals(1, r["id"].asInt())
+        assertEquals("spectron-adapter/1", r["protocol"].asText())
+        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].map { it.asText() }.containsAll(listOf("snapshot", "points", "fault", "fingerprint", "batch")))
+        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].none { it.asText() == "pause" })
+    }
+
+    @Test fun anErrorReplyKeepsTheRequestIdAndNamesItsKind() {
+        val r = serve("""{"id":7,"op":"nope"}""", "this is not json", """{"id":9,"op":"start"}""")
+        assertEquals(7, r[0]["id"].asInt())
+        assertEquals("unsupported", r[0]["error"]["kind"].asText())
+        assertEquals("bad-request", r[1]["error"]["kind"].asText())
+        assertEquals("unsupported", r[2]["error"]["kind"].asText())
+        assertEquals(9, r[2]["id"].asInt())
+    }
+
+    @Test fun resetGivesAHandleAFingerprintAndTheObservedWorld() {
+        val r = serve(
+            """{"id":1,"op":"hello","protocol":"spectron-adapter/1"}""",
+            """{"id":2,"op":"open","adapter":"cancel-fixed"}""",
+            """{"id":3,"op":"reset"}""",
+            """{"id":4,"op":"bye"}""",
+        )
+        assertEquals(3, r[2]["id"].asInt())
+        assertTrue(r[2]["snap"].isIntegralNumber)
+        assertTrue(r[2]["fingerprint"].isTextual)
+        assertTrue(r[2]["observe"]["rows"].isObject)
+        assertEquals(4, r[3]["id"].asInt())
+    }
+
+    private val opened = arrayOf("""{"id":1,"op":"open","adapter":"cancel-fixed"}""")
+
+    private fun kind(reply: JsonNode) = reply["error"]["kind"].asText()
+
+    @Test fun anObserveBeforeOpenIsABadRequestAndNotACrash() {
+        val r = serve("""{"id":1,"op":"observe"}""", """{"id":2,"op":"reset"}""", """{"id":3,"op":"steps","items":[]}""")
+        assertEquals(listOf("bad-request", "bad-request", "bad-request"), r.map(::kind))
+    }
+
+    @Test fun aStepsOfNoItemsIsAnEmptyListOfResults() {
+        val r = serve(*opened, """{"id":2,"op":"steps","items":[]}""")
+        assertEquals(0, r[1]["results"].size())
+        assertTrue(r[1]["results"].isArray)
+    }
+
+    @Test fun anInstantOutOfRangeIsABadRequestNamingTheItemAndNotAWrappedNumber() {
+        val item = { now: String -> """{"id":2,"op":"steps","items":[{"from":"current","cmd":{"advance":1},"variant":"","now":$now,"points":"none"}]}""" }
+        for (bad in listOf("4294967296", "-1", "2147483648", "1.5", "\"7\"")) {
+            val e = serve(*opened, item(bad))[1]
+            assertEquals("bad-request", kind(e), bad)
+            assertTrue(e["error"]["message"].asText().startsWith("item 0: "), e.toString())
+        }
+        assertTrue(serve(*opened, item("2147483647"))[1].has("results"))
+    }
+
+    @Test fun aKeyThatIsNotA32BitIntegerIsABadRequest() {
+        val send = """{"id":2,"op":"steps","items":[{"from":"current","cmd":{"create":{"machine":"order","key":4294967297,"input":{}}},"variant":"","now":0,"points":"none"}]}"""
+        assertEquals("bad-request", kind(serve(*opened, send)[1]))
+    }
+
+    @Test fun aSnapshotItDoesNotHoldIsNotFoundAndAnUnknownAdapterToo() {
+        val item = """{"id":2,"op":"steps","items":[{"from":99,"cmd":{"advance":1},"variant":"","now":0,"points":"none"}]}"""
+        assertEquals("not-found", kind(serve(*opened, item)[1]))
+        assertEquals("not-found", kind(serve("""{"id":1,"op":"open","adapter":"nothing"}""")[0]))
+    }
+
+    @Test fun aReleaseOfAHandleItDoesNotHoldIsIgnored() {
+        assertEquals(true, serve(*opened, """{"id":2,"op":"release","snaps":[41,42]}""")[1]["ok"].asBoolean())
+    }
+
+    @Test fun helloEchoesTheProgramAcceptsAMinorVersionIgnoresWhatItDoesNotKnowAndSaysItsLimits() {
+        val r = serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/1.7","tool":"t","program":"${"a".repeat(64)}","futureField":{"x":1}}""")[0]
+        assertEquals("spectron-adapter/1", r["protocol"].asText())
+        assertEquals("a".repeat(64), r["program"].asText())
+        assertEquals(Host.MAX_ITEMS, r["adapters"]["cancel-fixed"]["maxItems"].asInt())
+        assertEquals("bad-request", kind(serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/2"}""")[0]))
+        assertEquals("bad-request", kind(serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/10"}""")[0]))
+    }
+
+    @Test fun theHostEndsTheMomentItsParentDoesWhateverTheCodeUnderTestIsDoing() {
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val cp = System.getProperty("java.class.path")
+        val parent = ProcessBuilder(java, "-cp", cp, "spectron.OrphanParent").redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        try {
+            val lines = parent.inputStream.bufferedReader()
+            val pid = lines.readLine().toLong()
+            assertEquals("blocked", lines.readLine()) // the code under test is inside `apply`, and stays there
+            assertTrue(ProcessHandle.of(pid).map { it.isAlive }.orElse(false))
+            parent.destroyForcibly().waitFor()
+            val deadline = System.nanoTime() + 15_000_000_000L
+            while (ProcessHandle.of(pid).map { it.isAlive }.orElse(false) && System.nanoTime() < deadline) Thread.sleep(50)
+            assertEquals(false, ProcessHandle.of(pid).map { it.isAlive }.orElse(false), "the host outlived its parent")
+        } finally {
+            parent.destroyForcibly()
+        }
+    }
+}

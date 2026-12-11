@@ -1,0 +1,130 @@
+// `spectron replay`: one row of check 2 (sequential or under faults) against the code behind an adapter. It starts the adapter (or serves the process that started
+// the tool), negotiates what it can do, runs the replay and returns the exit status and the report. What the adapter cannot do is said, never passed over.
+import { createHash } from "node:crypto";
+import { AdapterClient, AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ParentTransport, splitCommand } from "./adapter.ts";
+import type { AdapterInfo, Channel, Hello, Transport } from "./adapter.ts";
+import type { FlowCheck } from "./flowcheck.ts";
+import { Replay, ReplayError, replayText } from "./replay.ts";
+import type { ReplayBounds } from "./replay.ts";
+import type { Program } from "./program.ts";
+import { VERSION } from "./version.ts";
+
+export type Mode = "seq" | "inter" | "fault";
+export const MODES: readonly string[] = ["seq", "inter", "fault"];
+
+/** The exit status of a row the adapter cannot run and the user said to skip: not a pass (0), not an error (2). */
+export const EXIT_SKIPPED = 3;
+
+export type Connect = { cmd: string; channel?: Channel } | { parent: true } | { transport: Transport };
+
+export type ReplayRequest = {
+  program: Program;
+  /** The hash of the program file `hello` names. */
+  programSha: string;
+  /** The path the report names for the program (as given). */
+  specPath: string;
+  mode: Mode;
+  adapter: string;
+  /** A code mutant of the adapter (`base~flag`): the flag. */
+  mutant: string | null;
+  check: FlowCheck | null;
+  bounds: ReplayBounds;
+  connect: Connect;
+  /** The time the adapter has for a request, and for each item of one (default: what it declares, else 10 s). */
+  timeoutMs?: number;
+  /** A row the adapter cannot run is skipped (exit 3, said), not an error. */
+  skipUnsupported?: boolean;
+};
+
+export type ReplayOutcome = { exit: number; text: string; warnings: string[] };
+
+/** What a mode needs of an adapter: capability names. */
+const NEEDS: Record<Mode, string[]> = { seq: ["snapshot"], fault: ["snapshot", "points", "fault"], inter: ["snapshot", "points", "pause"] };
+
+/** Starts the adapter, or takes the process that started the tool for it. Needs the right to write (the named pipes of the channel) and to run. */
+export async function connectAdapter(c: Connect, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Transport> {
+  void timeoutMs;
+  if ("transport" in c) return c.transport;
+  if ("parent" in c) return new ParentTransport();
+  return (c.channel ?? "pipes") === "stdio" ? ChildTransport.spawn(splitCommand(c.cmd)) : await ChildTransport.spawnPipes(splitCommand(c.cmd));
+}
+
+/** The digest of the adapter's sources: SHA-256 over `name<TAB>sha-256` lines in the order of the names. */
+export function sourcesDigest(sources: Map<string, string>): string | null {
+  if (sources.size === 0) return null;
+  const h = createHash("sha256");
+  for (const name of [...sources.keys()].sort()) h.update(`${name}\t${sources.get(name)}\n`);
+  return h.digest("hex");
+}
+
+/** An adapter that is running and has said what it is. */
+export type Session = { client: AdapterClient; hello: Hello };
+
+/** The first half: the adapter is told which program the row is run against and says what it can do. */
+export async function openSession(transport: Transport, programSha: string, timeoutMs?: number): Promise<Session> {
+  const client = new AdapterClient(transport, timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  try {
+    return { client, hello: await client.hello(programSha, VERSION) };
+  } catch (e) {
+    await client.abandon();
+    throw e;
+  }
+}
+
+/** Runs the row on a session. */
+export async function runSession(session: Session, req: ReplayRequest): Promise<ReplayOutcome> {
+  const { client, hello } = session;
+  const warnings: string[] = [];
+  try {
+    const info = hello.adapters.get(req.adapter);
+    if (info === undefined) {
+      await client.abandon();
+      throw new AdapterError(`the adapter does not know ${JSON.stringify(req.adapter)} (it knows: ${[...hello.adapters.keys()].join(", ") || "none"})`);
+    }
+    if (req.mutant !== null && !info.mutants.includes(req.mutant)) {
+      await client.abandon();
+      throw new AdapterError(`the adapter ${req.adapter} declares no code mutant ${JSON.stringify(req.mutant)} (it declares: ${info.mutants.join(", ") || "none"})`);
+    }
+    // the time an item has: what the user said, else what the adapter says it needs, else the default
+    client.timeoutMs = req.timeoutMs ?? info.itemTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const skipped = async (what: string): Promise<ReplayOutcome> => {
+      const w = await client.bye();
+      if (w !== null) warnings.push(w);
+      return req.skipUnsupported ? { exit: EXIT_SKIPPED, text: `skipped: ${what}\n`, warnings } : { exit: 2, text: `error: ${what}\n`, warnings };
+    };
+    const missing = NEEDS[req.mode].filter((c) => !info.capabilities.has(c));
+    if (missing.length > 0) {
+      const what = req.mode === "seq" && missing.includes("snapshot")
+        ? `${req.mode} rows need the capability snapshot, which this adapter does not declare (this version of the tool does not replay a path to restore a state)`
+        : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
+      return await skipped(what);
+    }
+    if (req.mode === "inter") return await skipped("interleaved rows are not run by this version of the tool (they run on the JVM replay: README.md says which checks run where)");
+    await client.open(req.adapter, req.mutant, `opening ${req.adapter}${req.mutant === null ? "" : `~${req.mutant}`}`);
+    if (!info.capabilities.has("fingerprint")) warnings.push("the adapter declares no fingerprint: what it observes stands for its state, and state it hides is not checked");
+    const faults = req.check?.faults ?? new Map();
+    const replay = new Replay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, faults, {
+      batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
+    });
+    const failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
+    const text = await replayText(replay, req.mode, req.specPath, failure, { implementation: hello.implementation, sources: sourcesDigest(info.sources) });
+    const w = await client.bye();
+    if (w !== null) warnings.push(w);
+    return { exit: failure === null ? 0 : 1, text, warnings };
+  } catch (e) {
+    await client.abandon();
+    throw e;
+  }
+}
+
+/** Both halves: the adapter is started, and the row is run on it. */
+export async function replayRow(req: ReplayRequest): Promise<ReplayOutcome> {
+  const transport = await connectAdapter(req.connect, req.timeoutMs);
+  const session = await openSession(transport, req.programSha, req.timeoutMs);
+  // the adapter has answered, so it holds the channel: what the tool made for it can go
+  session.client.cleanup();
+  return await runSession(session, req);
+}
+
+export type { AdapterInfo };
+export { AdapterError, ReplayError };

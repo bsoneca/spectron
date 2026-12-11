@@ -50,8 +50,9 @@ package spectron
 	// the program the code or trace is checked against, relative to the repository root
 	program: string
 	adapter?: string // seq, inter, fault
-	// extra command-line arguments, passed verbatim after the row's own (e.g. ["--depth", "8"])
-	args: [...string] | *[]
+	// extra command-line arguments, passed verbatim after the row's own (e.g. ["--depth", "8"]); never an option that says which program runs or where
+	// the report goes (the adapter command is the user's to give on their own command line, never a file's)
+	args: [...(string & !~"^--(adapter-cmd|adapter-parent|adapter-channel|adapter|spec|check|out)(=|$)")] | *[]
 	trace?:   string // trace, relative to the repository root
 	// inter only: do not stop at the first world difference; list every distinct one (replay --all)
 	all: bool | *false

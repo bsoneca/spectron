@@ -1,0 +1,66 @@
+// A flow's check.json (schema/check.cue, exported): what the replay needs of it: the replay bounds, what is not compared, the faults and the declared give-ups.
+import { cmpStr } from "./fmt.ts";
+
+export class CheckError extends Error {}
+
+export type FaultAfter = "unchanged" | "retryable";
+
+export type FlowCheck = {
+  flow: string;
+  depth: number;
+  prefix: number;
+  suffix: number;
+  /** machine -> the fields left out of the comparison. */
+  exclude: Map<string, Set<string>>;
+  /** outside call label -> what must hold after it failed. */
+  faults: Map<string, FaultAfter>;
+  reactions: { effect: string; event: string }[];
+  /** env events whose writer may give up on a lost race. */
+  aborts: Set<string>;
+};
+
+// deno-lint-ignore no-explicit-any
+type Json = any;
+
+export function parseCheck(text: string, source: string): FlowCheck {
+  let n: Json;
+  try {
+    n = JSON.parse(text);
+  } catch (e) {
+    const at = /position (\d+)/.exec(e instanceof Error ? e.message : "");
+    throw new CheckError(`${source}: not JSON${at === null ? "" : ` at position ${at[1]}`}`);
+  }
+  const fail = (m: string): never => {
+    throw new CheckError(`${source}: ${m}`);
+  };
+  if (n === null || typeof n !== "object" || Array.isArray(n)) fail("a check is a JSON object");
+  const replay = n.replay;
+  if (replay === undefined || replay === null || typeof replay !== "object") fail("no replay bounds");
+  const int = (v: Json, what: string, dflt?: number): number => {
+    if (v === undefined && dflt !== undefined) return dflt;
+    if (!Number.isSafeInteger(v)) return fail(`${what} is not an integer`);
+    return v;
+  };
+  const exclude = new Map<string, Set<string>>();
+  for (const [m, v] of Object.entries<Json>(n.observe ?? {})) exclude.set(m, new Set<string>(v?.exclude ?? []));
+  const faults = new Map<string, FaultAfter>();
+  for (const [label, v] of Object.entries<Json>(n.faults ?? {})) {
+    const after = v?.after ?? "unchanged";
+    if (after !== "unchanged" && after !== "retryable") fail(`faults.${label}.after: ${after} is neither unchanged nor retryable`);
+    faults.set(label, after);
+  }
+  const reactions = (n.reactions ?? []).map((r: Json) => ({ effect: String(r.effect), event: String(r.event) }));
+  return {
+    flow: String(n.flow ?? ""),
+    depth: int(replay.depth, "replay.depth"),
+    prefix: int(replay.interleave?.prefix, "replay.interleave.prefix", 3),
+    suffix: int(replay.interleave?.suffix, "replay.interleave.suffix", 2),
+    exclude,
+    faults,
+    reactions,
+    aborts: new Set<string>((n.aborts ?? []).map(String)),
+  };
+}
+
+/** The faults sorted by label, for a message. */
+export const faultLabels = (c: FlowCheck): string => [...c.faults.keys()].sort(cmpStr).join(", ");
