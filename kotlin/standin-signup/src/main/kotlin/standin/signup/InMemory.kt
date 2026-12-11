@@ -107,6 +107,8 @@ class InMemoryVerificationPort : VerificationPort {
         return id
     }
 
+    override fun findByReference(reference: String): String? = sent.lastOrNull { it.reference == reference }?.verificationId
+
     fun snapshot(): Any = ArrayList(sent)
     @Suppress("UNCHECKED_CAST")
     fun restore(s: Any) { sent = ArrayList(s as List<Call>) }

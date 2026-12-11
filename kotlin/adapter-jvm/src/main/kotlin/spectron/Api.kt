@@ -39,6 +39,12 @@ fun interface Points {
      */
     fun returned(label: String) {}
 
+    /**
+     * Told after `point(label)`, with the call itself. Returning true takes the call: it is not made now, the use case sees a timeout (`lost`, or a
+     * `LostResponse` with `late` set), and the holder makes `call` later, once the command returned. Nothing but `LateAt` does.
+     */
+    fun defer(label: String, call: () -> Unit): Boolean = false
+
     companion object { val NONE = Points { } }
 }
 
@@ -49,7 +55,10 @@ class InjectedFault(val label: String) : RuntimeException("injected failure: $la
  * What a call whose answer was lost throws once it took effect: the port's client timed out. Unchecked, so `Wrap` passes it through unchanged, and not an
  * InjectedFault (that one is a call that never reached the outside). A port that wants its own timeout type gives `Wrap.port` a `lost` factory.
  */
-class LostResponse(val label: String) : RuntimeException("injected lost response: $label took effect, and its answer did not come back (timed out)")
+class LostResponse(val label: String, val late: Boolean = false) : RuntimeException(
+    if (late) "injected late effect: $label timed out before it took effect, and takes effect after the command"
+    else "injected lost response: $label took effect, and its answer did not come back (timed out)"
+)
 
 /**
  * The points of a `{lose: k}` item: the k-th call runs whole, then fails in place of its answer. A call that starts after it disarms it (the k-th did not
@@ -67,6 +76,34 @@ class LoseAt(private val k: Int, private val seen: (String) -> Unit = {}) : Poin
 
     override fun returned(label: String) {
         if (armed && lost == null) { armed = false; lost = label; throw LostResponse(label) }
+    }
+}
+
+/**
+ * The points of a `{late: k}` item: the k-th call is not made; the code sees it time out, and the call is made when `land()` is called (after the command
+ * returned), as the code gave it. The calls of a command are assumed sequential.
+ */
+class LateAt(private val k: Int, private val seen: (String) -> Unit = {}) : Points {
+    private var n = 0
+    private var pending: (() -> Unit)? = null
+
+    /** The label of the call that timed out, or null while none did. */
+    var late: String? = null
+        private set
+
+    override fun point(label: String) { seen(label); n++ }
+
+    override fun defer(label: String, call: () -> Unit): Boolean {
+        if (n != k || late != null) return false
+        late = label; pending = call
+        return true
+    }
+
+    /** Makes the late call. A failure of the real call is the outside refusing it: nothing landed. */
+    fun land() {
+        val c = pending ?: return
+        pending = null
+        try { c() } catch (e: Exception) { }
     }
 }
 

@@ -23,6 +23,8 @@ data class Rules(
     val compensateFailedSend: Boolean = false,
     /** The send carries the request's id as an idempotency key, so the provider sends once for a request, however often the call is made. */
     val idempotentSend: Boolean = false,
+    /** A send that failed is looked up at the provider by its request before the claim is taken back: a code already sent is kept. */
+    val reconcileFailedSend: Boolean = false,
 ) {
     companion object {
         val V1 = Rules(skipTrusted = true, reuse = true, claimBeforeSend = false)
@@ -33,6 +35,9 @@ data class Rules(
 
         /** V2_FIXED2 plus a send whose answer was lost is not sent again on retry: the provider keys it by the request. */
         val V2_FIXED3 = V2_FIXED2.copy(idempotentSend = true)
+
+        /** V2_FIXED2 plus a look-up after a failed send: a lost answer is reconciled, but a send still in flight is not found, is taken back, and lands after. */
+        val V2_LOOKUP = V2_FIXED2.copy(reconcileFailedSend = true)
     }
 }
 
@@ -94,6 +99,13 @@ class StartCheckUseCase(
             try {
                 dispatchCode(request)
             } catch (e: Exception) {
+                if (rules.reconcileFailedSend) {
+                    val sent = verification.findByReference(request.id.toString())
+                    if (sent != null) {
+                        checks.linkCodeReference(claimed.id, sent)
+                        return claimed.copy(verificationId = sent)
+                    }
+                }
                 if (rules.compensateFailedSend) checks.delete(claimed.id)
                 throw e
             }

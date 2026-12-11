@@ -2,7 +2,7 @@
 
 A port is an object the code under test calls to reach the outside (a repository, a gateway, a queue).
 `wrap(port, "Name")` returns an object whose methods report `Name.method` to the command being run, can fail
-the k-th call before it reaches the port, can make the k-th call whole and then lose its answer, and can hold the command before it (asyncio: `async` methods only).
+the k-th call before it reaches the port, can make the k-th call whole and then lose its answer, can time the k-th out before it takes effect and make it after the command, and can hold the command before it (asyncio: `async` methods only).
 """
 from __future__ import annotations
 
@@ -36,13 +36,15 @@ class CannotHold(BaseException):
 class Run:
     """What one command being run needs to know about its outside calls."""
 
-    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None):
+    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None, late=None):
         self.world = world  # callable: the committed world, as a normalized observation
         self.record = record
         self.observe_calls = observe_calls
         self.fail = fail
         self.park = park
         self.lose = lose
+        self.late = late
+        self.landing = None  # the late call, made by land() after the command
         self.count = 0
         self.calls = []
         self.injected = None
@@ -65,7 +67,7 @@ class Run:
                 if not pausable:
                     entry["pausable"] = False
             self.calls.append(entry)
-        if self.lose == k:
+        if self.lose == k or self.late == k:
             self._stopped = True  # the calls reported are the first k
         if self.fail == k:
             self.injected = label
@@ -84,6 +86,26 @@ class Run:
             self.injected = label
             return True
         return False
+
+    def defers(self, label, k, thunk):
+        """Told after the k-th call was reported, with the call itself: True when it is not to be made now (it timed out before it took effect, and `land` makes it)."""
+        if self.late == k and self.injected is None:
+            self.injected = label
+            self.landing = thunk
+            return True
+        return False
+
+    async def land(self):
+        """Makes the late call, after the command ended. A call that fails now is the outside refusing it: nothing landed."""
+        thunk, self.landing = self.landing, None
+        if thunk is None:
+            return
+        try:
+            r = thunk()
+            if inspect.isawaitable(r):
+                await r
+        except Exception:
+            pass
 
     async def before(self, label):
         k = self._enter(label, True)
@@ -117,6 +139,11 @@ class _Wrapped:
             return ResponseLost("%s: the call took effect and its answer was lost: injected" % label)
         return self._lost(label)
 
+    def _timed_out(self, label):
+        if self._lost is None:
+            return ResponseLost("%s: the call timed out before it took effect, and takes effect after the command: injected" % label)
+        return self._lost(label)
+
     def __getattr__(self, attr):
         member = getattr(self._target, attr)
         if attr.startswith("_") or not callable(member):
@@ -126,6 +153,8 @@ class _Wrapped:
             async def call(*args, **kwargs):
                 run = _active.get()
                 k = await run.before(label) if run is not None else 0
+                if run is not None and run.defers(label, k, lambda: member(*args, **kwargs)):
+                    raise self._timed_out(label)
                 result = await member(*args, **kwargs)
                 if run is not None and run.returned(label, k):
                     raise self._answer_lost(label)
@@ -134,6 +163,8 @@ class _Wrapped:
             def call(*args, **kwargs):
                 run = _active.get()
                 k = run.before_sync(label) if run is not None else 0
+                if run is not None and run.defers(label, k, lambda: member(*args, **kwargs)):
+                    raise self._timed_out(label)
                 result = member(*args, **kwargs)
                 if run is not None and run.returned(label, k):
                     raise self._answer_lost(label)
@@ -142,6 +173,6 @@ class _Wrapped:
 
 
 def wrap(port, name, lost=None):
-    """`lost`: what the code sees when a call's answer is lost (`{lose: k}`): an exception class, or a function from the label to an exception (the port client's own
-    timeout); by default `ResponseLost`, a `TimeoutError`."""
+    """`lost`: what the code sees when a call's answer is lost (`{lose: k}`) or the call times out before it takes effect (`{late: k}`): an exception class, or a function
+    from the label to an exception (the port client's own timeout); by default `ResponseLost`, a `TimeoutError`."""
     return _Wrapped(port, name, lost)

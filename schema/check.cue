@@ -16,8 +16,12 @@ package spectron
 	// lost (adapter capability `lose`): the call may also be made, take its effect, and have its answer lost (a timeout after the effect). Its effect
 	//        is in the world (the outbox shows it), so the world is never the one before the command, and the only rule is retryable: a reply of applied
 	//        leaves the specification's world; otherwise the same command run again gives the specification's reply and world after ONE application
-	//        (the outbox, a multiset, holds the effect once). A label declared lost is injected both ways.
-	faults?: [string]: {after: *"unchanged" | "retryable", lost?: "retryable"}
+	//        (the outbox, a multiset, holds the effect once).
+	// late (adapter capability `late`): the call may also time out before it takes effect, and take its effect after the command ended (the code
+	//        gave up on it, and it lands anyway, before anything else happens). Judged on the world once it landed, and the only rule is retryable: a reply of
+	//        applied leaves the specification's world; otherwise the same command run again gives the specification's reply and world after ONE application.
+	//        A label is injected each way it declares.
+	faults?: [string]: {after: *"unchanged" | "retryable", lost?: "retryable", late?: "retryable"}
 	// added: an event the outside world sends only in answer to an effect, to the instance that emitted it. An interleaved row also
 	// pairs a command A with such an event, delivered only at the points where the code has already made the effect; only A;B is serial then.
 	reactions?: [...{effect: #Name, event: #Name}]

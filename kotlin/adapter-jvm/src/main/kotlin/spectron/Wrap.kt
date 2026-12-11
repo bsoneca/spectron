@@ -22,7 +22,10 @@ object Wrap {
      *
      * After a call returned (a suspend call: after it resumed with a value), `points.returned` is told; when it throws `LostResponse` the use case
      * sees `lost(label)` instead (the per-port type of a lost answer, e.g. the client's own timeout), or the `LostResponse` itself without a factory.
-     * `done` is told the real outcome first. A checked exception from `lost` must be declared by the port method (`@Throws`), or the Proxy
+     * `done` is told the real outcome first.
+     *
+     * With `points.defer` the call is not made now: the use case sees `lost(label)` (or a `LostResponse` with `late` set) as a timeout, and the holder of the
+     * points makes the call later (`LateAt.land`), as the code gave it; `done` is told when it lands. A checked exception from `lost` must be declared by the port method (`@Throws`), or the Proxy
      * wraps it in an UndeclaredThrowableException.
      */
     fun <T : Any> port(iface: Class<T>, real: T, points: Points, done: Done? = null, lost: ((String) -> Throwable)? = null): T {
@@ -32,6 +35,7 @@ object Wrap {
             val label = "${iface.simpleName}.${method.name.substringBefore('-')}"
             points.point(label)
             val suspending = method.parameterTypes.lastOrNull() == Continuation::class.java
+            if (points.defer(label) { later(label, method, real, actual, suspending, done) }) throw lost?.invoke(label) ?: LostResponse(label, late = true)
             val sent = if (suspending) actual.copyOf().also { it[it.size - 1] = resuming(label, it.last() as Continuation<Any?>, points, done, lost) } else actual
             val result = try {
                 method.invoke(real, *sent)
@@ -47,6 +51,22 @@ object Wrap {
             result
         }
         return iface.cast(Proxy.newProxyInstance(iface.classLoader, arrayOf(iface), handler))
+    }
+
+    /** The call a `defer` took, made as the code made it: straight to `real`, not through the points. `done` is told the real outcome; a failure is thrown to the holder of the call. */
+    private fun later(label: String, method: java.lang.reflect.Method, real: Any, actual: Array<out Any?>, suspending: Boolean, done: Done?) {
+        val result = try {
+            if (suspending) Blocking.run {
+                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c -> method.invoke(real, *actual.copyOf().also { it[it.size - 1] = c }) }
+            } else method.invoke(real, *actual)
+        } catch (e: InvocationTargetException) {
+            done?.done(label, null, e.targetException)
+            throw e.targetException
+        } catch (e: Throwable) {
+            done?.done(label, null, e)
+            throw e
+        }
+        done?.done(label, result, null)
     }
 
     private fun resuming(label: String, inner: Continuation<Any?>, points: Points, done: Done?, lost: ((String) -> Throwable)?): Continuation<Any?> = object : Continuation<Any?> {

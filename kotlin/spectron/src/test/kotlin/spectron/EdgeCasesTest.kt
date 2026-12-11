@@ -95,11 +95,21 @@ class EdgeCasesTest {
         assertTrue("lost responses are declared for \"OrderRepository.findById\" (check.cue faults lost)" in message && "proves nothing about a lost response" in message, message)
     }
 
+    @Test fun aLateEffectOfACallWithNoObservedEffectProvesNothingAboutALateEffect() {
+        val r = cancelReplay(CancelAdapter("cancel-fixed", true), faults = mapOf("OrderRepository.findById" to FaultRule(FaultRule.After.UNCHANGED, late = true)))
+        val message = assertFailsWith<ReplayError> { r.faults() }.message!!
+        assertTrue("late effects are declared for \"OrderRepository.findById\" (check.cue faults late)" in message && "proves nothing about a late effect" in message, message)
+    }
+
     @Test fun aLostRuleOtherThanRetryableIsRefusedWhenTheCheckIsRead() {
         val json = """{"flow":"f","spec":"s","replay":{"depth":1},"faults":{"P.m":{"after":"unchanged","lost":"unchanged"}},"expect":{}}"""
         val message = assertFailsWith<ReplayError> { FlowCheck.parse(json) }.message!!
         assertTrue("faults.P.m.lost: unchanged is not retryable (the call took effect" in message, message)
         assertEquals(true, FlowCheck.parse(json.replace("\"lost\":\"unchanged\"", "\"lost\":\"retryable\"")).faults.getValue("P.m").lost)
+        val late = """{"flow":"f","spec":"s","replay":{"depth":1},"faults":{"P.m":{"after":"unchanged","late":"unchanged"}},"expect":{}}"""
+        val refusal = assertFailsWith<ReplayError> { FlowCheck.parse(late) }.message!!
+        assertTrue("faults.P.m.late: unchanged is not retryable (the call takes effect after the code gave up on it" in refusal, refusal)
+        assertEquals(true, FlowCheck.parse(late.replace("\"late\":\"unchanged\"", "\"late\":\"retryable\"")).faults.getValue("P.m").late)
     }
 
     @Test fun aDeclaredLabelNoCallCarriesIsAnErrorNamingItThoughAnotherWasInjected() {

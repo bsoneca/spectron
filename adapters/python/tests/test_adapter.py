@@ -158,6 +158,59 @@ class Ports(unittest.IsolatedAsyncioTestCase):
         finally:
             ports.deactivate(token)
 
+    async def test_a_late_call_lands_after_the_command_async(self):
+        run = ports.Run(lambda: {}, record=True, late=2)
+        token = ports.activate(run)
+        repo = Repo()
+        try:
+            p = ports.wrap(repo, "Repo")
+            await p.find(1)
+            with self.assertRaises(ports.ResponseLost) as caught:
+                await p.find(2)
+            self.assertIsInstance(caught.exception, TimeoutError)
+            self.assertEqual(repo.found, [1])  # the command's own read sees no effect of the call
+            await p.find(3)  # the command runs on
+        finally:
+            ports.deactivate(token)
+        self.assertEqual(repo.found, [1, 3])
+        await run.land()
+        self.assertEqual(repo.found, [1, 3, 2])  # the effect lands after the command
+        await run.land()
+        self.assertEqual(repo.found, [1, 3, 2])  # once
+        self.assertEqual(run.injected, "Repo.find")
+        self.assertEqual([c["label"] for c in run.calls], ["Repo.find", "Repo.find"])  # the calls up to and including the late one
+
+    async def test_a_late_sync_call_lands_after_the_command_and_a_timeout_type_is_the_ports_own(self):
+        class MyTimeout(Exception):
+            pass
+
+        run = ports.Run(lambda: {}, record=True, late=1)
+        token = ports.activate(run)
+        repo = Repo()
+        try:
+            p = ports.wrap(repo, "Repo", lost=MyTimeout)
+            with self.assertRaises(MyTimeout):
+                p.sync()
+        finally:
+            ports.deactivate(token)
+        self.assertEqual(run.injected, "Repo.sync")
+        self.assertEqual(repo.found, [])
+        await run.land()
+
+    async def test_a_late_call_that_fails_when_it_lands_is_swallowed(self):
+        class Refusing:
+            async def find(self, x):
+                raise ValueError("refused")
+
+        run = ports.Run(lambda: {}, record=True, late=1)
+        token = ports.activate(run)
+        try:
+            with self.assertRaises(ports.ResponseLost):
+                await ports.wrap(Refusing(), "R").find(1)
+        finally:
+            ports.deactivate(token)
+        await run.land()  # nothing landed, and that is not an error
+
     async def test_a_call_that_fails_by_itself_loses_no_answer(self):
         class Broken:
             def boom(self):
@@ -301,6 +354,22 @@ class HeldRuns(unittest.IsolatedAsyncioTestCase):
         await self.lose_session(["snapshot", "points", "fault", "lose"])
         self.assertEqual((await self.call(self.lose_item(0)))["error"]["kind"], "bad-request")
         self.assertEqual((await self.call(self.lose_item(1.5)))["error"]["kind"], "bad-request")
+
+    def late_item(self, k):
+        return {"op": "steps", "items": [{"from": self.h, "cmd": self.A, "now": 0, "points": {"late": k}}]}
+
+    async def test_a_late_item_without_the_capability_is_unsupported_and_late_0_is_a_bad_request(self):
+        await self.lose_session(["snapshot", "points", "fault", "lose"])
+        self.assertEqual((await self.call(self.late_item(1)))["error"]["kind"], "unsupported")
+        await self.lose_session(["snapshot", "points", "fault", "late"])
+        self.assertEqual((await self.call(self.late_item(0)))["error"]["kind"], "bad-request")
+
+    async def test_a_late_item_names_the_call_injected_and_reports_the_calls_up_to_it(self):
+        await self.lose_session(["snapshot", "points", "fault", "late"])
+        r = (await self.ok(self.late_item(1)))["results"][0]
+        self.assertEqual(r["injected"], "Port.call")
+        self.assertEqual([c["label"] for c in r["calls"]], ["Port.call"])
+        self.assertEqual(r["reply"]["kind"], "crashed")
 
     async def test_a_lose_item_makes_the_call_and_names_it_injected(self):
         await self.lose_session(["snapshot", "points", "fault", "lose"])

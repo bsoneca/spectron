@@ -25,7 +25,7 @@ class HostTest {
         val r = serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/1"}""")[0]
         assertEquals(1, r["id"].asInt())
         assertEquals("spectron-adapter/1.1", r["protocol"].asText())
-        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].map { it.asText() }.containsAll(listOf("snapshot", "points", "fault", "lose", "fingerprint", "batch")))
+        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].map { it.asText() }.containsAll(listOf("snapshot", "points", "fault", "lose", "late", "fingerprint", "batch")))
         assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].any { it.asText() == "pause" })
     }
 
@@ -165,6 +165,14 @@ class HostTest {
         assertTrue("{\"lose\":k}" in e["error"]["message"].asText(), e.toString())
         // a {lose:k} whose call the command never makes loses nothing: no injected, and the calls it made are the ones it made
         val r = serve(*opened, item("{\"lose\":3}"))[1]["results"][0]
+        assertEquals(false, r.has("injected"), r.toString())
+    }
+
+    @Test fun aLateItemOutOfRangeIsABadRequestAndALateCallThatTheCommandNeverMakesInjectsNothing() {
+        val item = { points: String -> """{"id":2,"op":"steps","items":[{"from":"current","cmd":{"advance":1},"variant":"","now":0,"points":$points}]}""" }
+        for (bad in listOf("{\"late\":0}", "{\"late\":-1}", "{\"late\":2147483648}")) assertEquals("bad-request", kind(serve(*opened, item(bad))[1]), bad)
+        assertTrue("{\"late\":k}" in serve(*opened, item("{\"nope\":1}"))[1]["error"]["message"].asText())
+        val r = serve(*opened, item("{\"late\":3}"))[1]["results"][0]
         assertEquals(false, r.has("injected"), r.toString())
     }
 

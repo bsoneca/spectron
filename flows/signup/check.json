@@ -11,7 +11,8 @@
     "faults": {
         "VerificationPort.dispatchCode": {
             "after": "retryable",
-            "lost": "retryable"
+            "lost": "retryable",
+            "late": "retryable"
         }
     },
     "reactions": [
@@ -142,6 +143,23 @@
             "matches": [],
             "note": "signup-fixed2 takes back the claim of a send that failed, so after a lost answer (the provider sent the code) the retry claims again and sends a second one; a failure before the call alone passes it."
         },
+        "fault-signup-lookup": {
+            "check": "fault",
+            "adapter": "signup-lookup",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) timed out before it took effect, and took effect after the command (injected)",
+                "must hold after (check.cue faults): late: retryable",
+                "retry reply: applied",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2"
+            ],
+            "matches": [],
+            "note": "signup-lookup asks the provider after a failed send and keeps a code already sent (a lost answer passes), but a send still in flight is not found: the claim is taken back, the code lands after, and the retry sends a second one."
+        },
         "fault-signup-fixed3": {
             "check": "fault",
             "adapter": "signup-fixed3",
@@ -154,7 +172,7 @@
                 "COUNTS3"
             ],
             "matches": [],
-            "note": "signup-fixed3 sends with the request as an idempotency key: the provider does not send twice for one key, so the retry after a lost answer leaves the code sent once."
+            "note": "signup-fixed3 sends with the request as an idempotency key: the provider does not send twice for one key, so the retry after a lost answer, or after a send that lands late, leaves the code sent once."
         },
         "spec-signup-v1": {
             "check": "spec",

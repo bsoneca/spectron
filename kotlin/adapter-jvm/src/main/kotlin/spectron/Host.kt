@@ -42,7 +42,7 @@ class Host(
         const val MAX_ITEMS = 1024
         private const val INT_MAX = Int.MAX_VALUE.toLong()
         /** `-Dspectron.changes=false` leaves out the capability `changes`: the tool is then sent the whole world each time (the fallback, and what the measurements compare with). */
-        val CAPABILITIES = listOf("snapshot", "points", "fault", "lose", "pause", "fingerprint", "batch", "variants") + if (System.getProperty("spectron.changes") == "false") emptyList() else listOf("changes")
+        val CAPABILITIES = listOf("snapshot", "points", "fault", "lose", "late", "pause", "fingerprint", "batch", "variants") + if (System.getProperty("spectron.changes") == "false") emptyList() else listOf("changes")
         /** How long a command may make no progress while the host waits for it (SPECTRON_HANG_MS, for the tests that make one hang). */
         val HANG_MS: Long = System.getenv("SPECTRON_HANG_MS")?.toLongOrNull()?.takeIf { it > 0 } ?: 2000L
         private val mapper = ObjectMapper()
@@ -245,13 +245,20 @@ class Host(
                 val loseAt = points["lose"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points lose is a whole number of 1 or more")
                 LoseAt(loseAt) { l -> if (calls.labels.size < loseAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
             }
-            else -> throw BadRequest("points is \"none\", \"record\", {\"fail\":k} or {\"lose\":k}")
+            points.isObject && points["late"]?.isIntegralNumber == true -> {
+                val lateAt = points["late"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points late is a whole number of 1 or more")
+                LateAt(lateAt) { l -> if (calls.labels.size < lateAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
+            }
+            else -> throw BadRequest("points is \"none\", \"record\", {\"fail\":k}, {\"lose\":k} or {\"late\":k}")
         }
         val reply = try { a.apply(command, now, variant, pts) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
+        // a late call is made now: after the command, before anything is observed
+        (pts as? LateAt)?.land()
         g.writeStartObject()
         g.writeFieldName("reply"); reply(g, reply)
         if (!(points == null || (points.isTextual && points.asText() == "none"))) calls(g, calls)
         (pts as? LoseAt)?.lost?.let { injected = it }
+        (pts as? LateAt)?.late?.let { injected = it }
         injected?.let { g.writeStringField("injected", it) }
         var seen: World? = null
         if (wantChanges) { val w = a.observe(); seen = w; changes(g, base!!, w); g.writeStringField("digest", Canon.digest(w)) }

@@ -1,11 +1,11 @@
-// A scripted adapter for the tool's unit cases: the protocol `spectron-adapter/1` (1.1 when it declares `lose`) served by the specification's own kernel, as the code under test, with the defects and the
+// A scripted adapter for the tool's unit cases: the protocol `spectron-adapter/1` (1.1 when it declares `lose` or `late`) served by the specification's own kernel, as the code under test, with the defects and the
 // misbehaviours a case asks for. It does what a real adapter never does: speak the wrong version, lack a capability, write garbage, answer another request, die, hang, lie
 // about a failed call. Each lie is a mode, and each mode has a data case in ts/tests/cases/replay.json that says what the tool must make of it.
 //
 //   deno run ts/tests/fake_adapter.ts <program.json> [--name <adapter>] [--tag <t>] [--mode <m>,<m>] [--calls a,b] [--fault clean|partial|lie]
 //                                     [--refuse <event>] [--abort <event>] [--crash <event>] [--variants a,b] [--variant-refuse <v>] [--caps a,b,c]
 //                                     [--max-items n] [--item-timeout ms] [--slow-item ms] [--call-first] [--lost-update] [--early-effects] [--no-pause label,label]
-//                                     [--lock] [--abort-log <file>] [--lax-caps] [--resend]
+//                                     [--lock] [--abort-log <file>] [--lax-caps] [--resend] [--reconcile]
 //
 // Where it talks: on the two named pipes the tool hands it (SPECTRON_ADAPTER_REQUESTS, SPECTRON_ADAPTER_REPLIES), else on its stdin and stdout.
 //
@@ -23,6 +23,8 @@
 //  --lock             a held command holds a lock the command that runs beside it needs: B is `blocked` while A is held, A is resumed, and B ends after it (the order A;B)
 //  --lax-caps         answers the ops of a capability it does not declare (a conforming adapter says `unsupported`)
 //  --resend           the provider the calls go to keeps no memory of what it was sent: after a lost answer (`{lose:k}`) the retry makes the effect again (the defect a lost answer finds)
+//  --reconcile        a code that, after a call timed out, looks at the provider: a lost answer (`{lose:k}`) shows it the effect, so it finishes (reply applied, the effect once, nothing
+//                     left for a retry to repeat); a late call (`{late:k}`) shows it nothing yet, so it gives up as it does for a failure and the effect lands after it
 //  --abort-log f      each `abort` received is written to the file f (a case proves the tool sent it)
 //  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants)
 //  --max-items n      the most items the adapter says it takes in one steps    --item-timeout ms   the time it says an item takes      --slow-item ms   what an item really takes
@@ -41,11 +43,14 @@
 //                noise-held (the world a held run shows differs from the dry run's in the field id), resume-stale-world (the world before the first call after resume is the world before B ran), no-abort-echo (abort's reply names no run)
 //    changes:    wrong-changes (with the capability `changes`: the outbox entries added are left out of the changes, and the rows are right), wrong-digest (the digest is of another world)
 //    lose:       lose-skip-call (on {lose:k} it behaves as a failure before the call: the effect never lands), lose-twice (the lost call's effect lands twice)
+//    late:       late-skip-call (on {late:k} the call is never made after the command: the effect never lands), late-twice (the late call's effect lands twice)
 //    faults:     fewer-calls (a failed call is not reached), skip-on-fail (never runs the command, claims the call failed, reports no calls), skip-on-fail-faithful (the same, and
 //                reports the dry run's first k calls), wrong-calls (a failed run reports other calls)
 // A lost answer (`{lose:k}`, capability `lose`): the k-th call is made and its effect lands (the outbox entries the command adds), then the code sees it fail (reply crashed,
 // injected the call), and the world is the rows before the command with the outbox after it. The provider remembers what landed (`landed`, cleared whenever an item restores
 // a handle): a later command does not add again an entry it holds, it consumes it, so a retry leaves the effect once. With --resend it has no memory and adds it again.
+// A late effect (`{late:k}`, capability `late`): the k-th call times out before it takes effect (reply crashed, injected the call), the command ends, and then the call is made:
+// its effect lands (the outbox entries the command would add), kept by the provider as for a lost answer, so a retry leaves the effect once. With --resend it is made again.
 // `--tag` is only a word on the command line, so that a test can look for the process (pgrep -f) and prove none is left.
 import { Kernel, worldKey } from "../kernel.ts";
 import type { Cmd, World } from "../kernel.ts";
@@ -142,7 +147,7 @@ function observeWorld(w: World) {
 }
 
 /** Runs one command from the state the code is in; `failAt` is the outside call (1-based) that fails before it reaches the outside, `loseAt` the one whose answer is lost after it took effect, 0 for none. */
-function apply(cmd: Cmd, variant: string, record: string[] | null, failAt: number, loseAt = 0): { reply: Reply; injected?: string } {
+function apply(cmd: Cmd, variant: string, record: string[] | null, failAt: number, loseAt = 0, lateAt = 0): { reply: Reply; injected?: string } {
   const event = cmd.k === "send" || cmd.k === "env" ? cmd.event : null;
   if (event !== null) {
     if (opt("--crash") === event) return { reply: { kind: "crashed", why: `the code crashed on ${event}` } };
@@ -154,15 +159,21 @@ function apply(cmd: Cmd, variant: string, record: string[] | null, failAt: numbe
   if (!out.applied && !args.includes("--call-first")) return { reply: { kind: "refused", why: out.reason } };
   for (let i = 0; i < calls.length; i++) {
     record?.push(calls[i]);
-    if (loseAt === i + 1 && !mode("fewer-calls")) {
-      // the call is made whole: its effect lands, and then the code sees it fail
-      if (!mode("lose-skip-call")) {
+    if ((loseAt === i + 1 || lateAt === i + 1) && !mode("fewer-calls")) {
+      // the call is made whole (a lost answer: now; a late call: once the command ended, which leaves the same world), its effect lands, and the code sees it fail
+      const late = lateAt === i + 1;
+      if (!late && args.includes("--reconcile") && out.applied) {
+        // the code looks at the provider after the timeout, finds the effect, and finishes
+        world = out.world;
+        return { reply: { kind: "applied" }, injected: calls[i] };
+      }
+      if (!mode(late ? "late-skip-call" : "lose-skip-call")) {
         const effects = out.applied ? effectsOf(out.world) : [];
-        const twice = mode("lose-twice") ? [...effects, ...effects] : effects;
+        const twice = mode(late ? "late-twice" : "lose-twice") ? [...effects, ...effects] : effects;
         world = { ...world, outbox: [...world.outbox, ...twice] };
         if (!args.includes("--resend")) landed.push(...twice.map((o) => outLine(wire(o))));
       }
-      return { reply: { kind: "crashed", why: `${calls[i]} timed out after it took effect` }, injected: calls[i] };
+      return { reply: { kind: "crashed", why: late ? `${calls[i]} timed out before it took effect` : `${calls[i]} timed out after it took effect` }, injected: calls[i] };
     }
     if (failAt === i + 1 && !mode("fewer-calls")) {
       if (fault === "partial") { world = out.world; return { reply: { kind: "crashed", why: `${calls[i]} failed after the command took effect` }, injected: calls[i] }; }
@@ -201,7 +212,7 @@ function hello(id: number, req: Record<string, unknown>) {
   if (opt("--item-timeout")) entry.itemTimeoutMs = Number(opt("--item-timeout"));
   if (mode("sources")) entry.sources = { "fake_adapter.ts": "a".repeat(64), "kernel.ts": "b".repeat(64) };
   const reply: Record<string, unknown> = {
-    id, protocol: mode("minor") ? "spectron-adapter/1.2" : caps.includes("lose") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
+    id, protocol: mode("minor") ? "spectron-adapter/1.2" : caps.includes("lose") || caps.includes("late") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
     adapters: { [mode("other-name") ? "something-else" : name]: entry }, program: mode("bad-program-echo") ? "f".repeat(64) : req.program,
   };
   if (mode("extras")) { reply.futureField = { anything: [1, 2, 3] }; reply.tool = "echo"; }
@@ -230,8 +241,8 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
   if (mode("wrong-id")) return say({ id: id + 1, results: [] });
   const results: unknown[] = [];
   for (const item of req.items) {
-    const want = item.points as "none" | "record" | { fail: number } | { lose: number };
-    const missing = item.observe === "changes" && !caps.includes("changes") ? "changes" : want !== "none" && !caps.includes("points") ? "points" : typeof want === "object" && "lose" in want && !caps.includes("lose") ? "lose" : typeof want === "object" && !caps.includes("fault") ? "fault" : null;
+    const want = item.points as "none" | "record" | { fail: number } | { lose: number } | { late: number };
+    const missing = item.observe === "changes" && !caps.includes("changes") ? "changes" : want !== "none" && !caps.includes("points") ? "points" : typeof want === "object" && "lose" in want && !caps.includes("lose") ? "lose" : typeof want === "object" && "late" in want && !caps.includes("late") ? "late" : typeof want === "object" && !caps.includes("fault") ? "fault" : null;
     if (missing !== null && !args.includes("--lax-caps")) return say({ id, error: { kind: "unsupported", message: `${missing} is not declared` } });
   }
   for (const item of req.items) {
@@ -240,7 +251,7 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
     const from = item.from;
     if (from !== "current") { world = snaps.get(from as number) ?? (() => { throw new Error(`no snapshot ${from}`); })(); landed = []; }
     const before = world;
-    const points = item.points as "none" | "record" | { fail: number } | { lose: number };
+    const points = item.points as "none" | "record" | { fail: number } | { lose: number } | { late: number };
     const record: string[] | null = points === "none" ? null : [];
     let r: { reply: Reply; injected?: string };
     if (typeof points === "object" && "fail" in points && (mode("skip-on-fail") || mode("skip-on-fail-faithful"))) {
@@ -248,7 +259,7 @@ function steps(id: number, req: { items: Record<string, unknown>[]; release?: nu
       if (mode("skip-on-fail-faithful")) record!.push(...calls.slice(0, points.fail));
       r = { reply: { kind: "crashed", why: "port failed" }, injected: calls[points.fail - 1] };
     } else {
-      r = apply(cmd, (item.variant as string) ?? "", record, typeof points === "object" && "fail" in points ? points.fail : 0, typeof points === "object" && "lose" in points ? points.lose : 0);
+      r = apply(cmd, (item.variant as string) ?? "", record, typeof points === "object" && "fail" in points ? points.fail : 0, typeof points === "object" && "lose" in points ? points.lose : 0, typeof points === "object" && "late" in points ? points.late : 0);
       if (typeof points === "object" && "fail" in points && mode("wrong-calls") && r.injected !== undefined) { record!.length = 0; record!.push("Other.call"); }
     }
     const res: Record<string, unknown> = { reply: mode("bad-kind") ? { kind: "maybe" } : mode("extras") ? { ...r.reply, note: "extra" } : r.reply };
@@ -395,7 +406,7 @@ async function serve() {
           if (it === null || typeof it !== "object" || c === undefined || typeof c !== "object" || c === null) stop = bad(`item ${i}: no command`);
           else if (!Number.isSafeInteger(now) || now < 0 || now > 2 ** 31 - 1) stop = bad(`item ${i}: now is from 0 to 2^31 - 1`);
           else if (body !== null && typeof body === "object" && body.key !== undefined && (!Number.isSafeInteger(body.key) || (body.key as number) < -(2 ** 31) || (body.key as number) >= 2 ** 31)) stop = bad(`item ${i}: key is an integer of 32 bits`);
-          else if (typeof pts === "object" && pts !== null && !(((pts as { lose?: number }).lose !== undefined ? (pts as { lose: number }).lose : (pts as { fail: number }).fail) >= 1)) stop = bad(`item ${i}: fail and lose are 1 or more`);
+          else if (typeof pts === "object" && pts !== null && !(((pts as { late?: number }).late ?? (pts as { lose?: number }).lose ?? (pts as { fail: number }).fail) >= 1)) stop = bad(`item ${i}: fail, lose and late are 1 or more`);
           else if (it.from !== "current" && !snaps.has(it.from as number)) { refuse("not-found", `item ${i}: no snapshot ${it.from}`); stop = true; }
           if (stop) break;
         }

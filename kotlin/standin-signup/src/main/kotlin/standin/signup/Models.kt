@@ -59,4 +59,7 @@ interface VerificationPort {
      * once for a key: a second call with the same key sends nothing and returns the id of the first.
      */
     fun dispatchCode(contact: String, reference: String, idempotencyKey: String? = null): String
+
+    /** The id of the latest verification started for [reference], or null when none was: what a code that gave up on a send asks the provider. */
+    fun findByReference(reference: String): String?
 }

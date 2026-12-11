@@ -31,9 +31,10 @@ enum class PairKind { NO_SERIAL_ORDER, REPLIES_ONLY, HANG, SUFFIX, STAYS }
 
 /**
  * What an outside call that may fail must leave behind: nothing (`unchanged`), or a state the same command can be run again from (`retryable`).
- * With `lost` the call may also be made, take its effect and have its answer lost; the only rule for that is retryable.
+ * With `lost` the call may also be made, take its effect and have its answer lost; with `late` it may also time out before it takes effect and take it
+ * after the command; the only rule for either is retryable.
  */
-data class FaultRule(val after: After, val lost: Boolean = false) { enum class After { UNCHANGED, RETRYABLE } }
+data class FaultRule(val after: After, val lost: Boolean = false, val late: Boolean = false) { enum class After { UNCHANGED, RETRYABLE } }
 
 /** An event the outside world sends only in answer to an effect, to the instance that emitted it. */
 data class Reaction(val effect: String, val event: String)
@@ -56,6 +57,8 @@ data class FaultFailure(
     val afterReply: Boolean = false,
     /** The k-th call took effect and its answer was lost (the other kind of fault): `rule` is then retryable. */
     val lost: Boolean = false,
+    /** The k-th call timed out before it took effect and took it after the command (the third kind of fault): `rule` is then retryable. */
+    val late: Boolean = false,
 ) : Failure
 
 class Stats {
@@ -69,6 +72,8 @@ class Stats {
     val injected = HashMap<String, Long>() // fault mode: how often each label was made to fail
     var lost = 0L            // fault mode: outside calls made and then given a lost answer
     val lostTold = HashSet<String>() // fault mode: labels with a lost answer that left a world other than the failure before the call left
+    var late = 0L            // fault mode: outside calls that timed out and took effect after the command
+    val lateTold = HashSet<String>() // fault mode: labels with a late effect that left a world other than the failure before the call left
     var retries = 0L         // fault mode: commands run again after a failure
     var reactionPairs = 0L   // (A, B) pairs where B answers an effect of A
     var reactionRuns = 0L    // reaction pairs x points (only those where A's effect was already made)
@@ -97,6 +102,9 @@ class Replay(
 
     /** Fault mode: some label is declared lost. */
     val losesDeclared: Boolean get() = faultRules.values.any { it.lost }
+
+    /** Fault mode: some label is declared late. */
+    val latesDeclared: Boolean get() = faultRules.values.any { it.late }
 
     init { Exclusions.refuse(program, exclude) }
 
@@ -213,6 +221,12 @@ class Replay(
                 val one = silent.size == 1
                 throw ReplayError("lost responses are declared for ${silent.joinToString(", ") { "\"$it\"" }} (check.cue faults lost), and no lost answer of ${if (one) "that call" else "those calls"} left a world other than the one the same call failing before it reached the outside left: the ${if (one) "call's" else "calls'"} effect is not seen (it has none the adapter observes, the code undoes it, or the adapter does not make the call), so the row proves nothing about a lost response")
             }
+            // the same for a late effect
+            val quiet = faultRules.filter { it.value.late && it.key !in stats.lateTold }.keys.sorted()
+            if (quiet.isNotEmpty()) {
+                val one = quiet.size == 1
+                throw ReplayError("late effects are declared for ${quiet.joinToString(", ") { "\"$it\"" }} (check.cue faults late), and no late call of ${if (one) "that label" else "those labels"} left a world other than the one the same call failing before it reached the outside left: the late effect is not seen (it has none the adapter observes, the outside refuses it once the code gave up, or the adapter does not make the call after the command), so the row proves nothing about a late effect")
+            }
         }
         return failure
     }
@@ -255,26 +269,45 @@ class Replay(
                         if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen)
                     }
                 }
-                if (rule.lost) {
-                    // the same call, made whole and its answer lost: from the same state, then the retry
-                    adapter.restore(snap)
-                    val loser = LoseAt(k)
-                    val lostReply = adapter.apply(cmd, now, variant, loser)
-                    if (loser.lost == null) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
-                    stats.lost++
-                    val lostObserved = adapter.observe().project(exclude)
-                    if (lostObserved != failObserved) stats.lostTold += label
-                    val lostRule = FaultRule(FaultRule.After.RETRYABLE, lost = true)
-                    if (lostReply is Reply.Applied && (!out.applied || lostObserved != specAfter)) return FaultFailure(prefix, act, k, label, lostRule, lostReply, null, specAfter, lostObserved, afterReply = true, lost = true)
-                    stats.retries++
-                    val retry = adapter.apply(cmd, now, variant, Points.NONE)
-                    stats.commands++
-                    val seen = adapter.observe().project(exclude)
-                    if (!matches(retry, out) || seen != specAfter) return FaultFailure(prefix, act, k, label, lostRule, lostReply, retry, specAfter, seen, lost = true)
-                }
+                if (rule.lost) unreturned(false, snap, prefix, act, now, k, label, failObserved, out, specAfter)?.let { return it }
+                if (rule.late) unreturned(true, snap, prefix, act, now, k, label, failObserved, out, specAfter)?.let { return it }
             }
         }
         return null
+    }
+
+    /**
+     * The k-th call of a command, from the same state, with its answer lost after it took effect (`late` false) or timing out before it takes effect and
+     * taking it after the command (`late` true); then the retry. Both are judged the same way: only by retryable, on the world once the effect is there.
+     * Null when the code conforms.
+     */
+    private fun unreturned(late: Boolean, snap: Any, prefix: List<Act>, act: Act, now: Int, k: Int, label: String, failObserved: Projection, out: Outcome, specAfter: Projection): Failure? {
+        val cmd = act.cmd
+        adapter.restore(snap)
+        val reply: Reply
+        val reached: Boolean
+        if (late) {
+            val p = LateAt(k)
+            reply = adapter.apply(cmd, now, act.variant, p)
+            p.land()
+            reached = p.late != null
+        } else {
+            val p = LoseAt(k)
+            reply = adapter.apply(cmd, now, act.variant, p)
+            reached = p.lost != null
+        }
+        if (!reached) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+        val observed = adapter.observe().project(exclude)
+        if (late) { stats.late++; if (observed != failObserved) stats.lateTold += label } else { stats.lost++; if (observed != failObserved) stats.lostTold += label }
+        val rule = FaultRule(FaultRule.After.RETRYABLE, lost = !late, late = late)
+        if (reply is Reply.Applied && (!out.applied || observed != specAfter)) return FaultFailure(prefix, act, k, label, rule, reply, null, specAfter, observed, afterReply = true, lost = !late, late = late)
+        // a caller told "applied" never retries: that reply already left the specification's world
+        if (reply is Reply.Applied) return null
+        stats.retries++
+        val retry = adapter.apply(cmd, now, act.variant, Points.NONE)
+        stats.commands++
+        val seen = adapter.observe().project(exclude)
+        return if (!matches(retry, out) || seen != specAfter) FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen, lost = !late, late = late) else null
     }
 
     private fun reply(r: Ran<Reply>): Reply = when (r) {

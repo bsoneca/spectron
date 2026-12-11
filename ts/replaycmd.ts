@@ -98,10 +98,16 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       return req.skipUnsupported ? { exit: EXIT_SKIPPED, text: `skipped: ${what}\n`, warnings } : { exit: 2, text: `error: ${what}\n`, warnings };
     };
     const losing = req.mode === "fault" && (req.check?.lost.size ?? 0) > 0;
-    const missing = [...NEEDS[req.mode], ...(losing ? ["lose"] : [])].filter((c) => !info.capabilities.has(c));
+    const lating = req.mode === "fault" && (req.check?.late.size ?? 0) > 0;
+    const missing = [...NEEDS[req.mode], ...(losing ? ["lose"] : []), ...(lating ? ["late"] : [])].filter((c) => !info.capabilities.has(c));
     if (missing.length > 0) {
-      const what = missing.length === 1 && missing[0] === "lose"
+      const extra = missing.filter((c) => c === "lose" || c === "late");
+      const what = extra.length === missing.length && extra.length === 2
+        ? "fault rows with lost responses and late effects (check.cue faults: lost, late) are not supported by this adapter (it does not declare lose, late)"
+        : missing.length === 1 && missing[0] === "lose"
         ? "fault rows with lost responses (check.cue faults: lost) are not supported by this adapter (it does not declare lose)"
+        : missing.length === 1 && missing[0] === "late"
+        ? "fault rows with late effects (check.cue faults: late) are not supported by this adapter (it does not declare late)"
         : req.mode === "seq" && missing.includes("snapshot")
         ? `${req.mode} rows need the capability snapshot, which this adapter does not declare (this version of the tool does not replay a path to restore a state)`
         : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
@@ -128,6 +134,7 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       const replay = new Replay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, faults, {
         batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
         lost: req.mode === "fault" ? req.check?.lost : undefined,
+        late: req.mode === "fault" ? req.check?.late : undefined,
       });
       failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
       text = await replayText(replay, req.mode, req.specPath, failure, identity);

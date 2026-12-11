@@ -16,6 +16,8 @@ export type FlowCheck = {
   faults: Map<string, FaultAfter>;
   /** outside call labels whose answer may also be lost after the call took effect (check.cue faults: lost). */
   lost: Set<string>;
+  /** outside call labels that may also time out before they take effect, and take it after the command (check.cue faults: late). */
+  late: Set<string>;
   reactions: { effect: string; event: string }[];
   /** env events whose writer may give up on a lost race. */
   aborts: Set<string>;
@@ -49,6 +51,7 @@ export function parseCheck(text: string, source: string): FlowCheck {
   for (const [m, v] of Object.entries<Json>(n.observe ?? {})) exclude.set(m, new Set<string>(v?.exclude ?? []));
   const faults = new Map<string, FaultAfter>();
   const lost = new Set<string>();
+  const late = new Set<string>();
   for (const [label, v] of Object.entries<Json>(n.faults ?? {})) {
     const after = v?.after ?? "unchanged";
     if (after !== "unchanged" && after !== "retryable") fail(`faults.${label}.after: ${after} is neither unchanged nor retryable`);
@@ -57,6 +60,11 @@ export function parseCheck(text: string, source: string): FlowCheck {
     if (l === "retryable") lost.add(label);
     else if (l !== undefined) {
       fail(`faults.${label}.lost: ${l} is not retryable (the call took effect, so the world is never the one before the command: retryable is the only rule for a lost answer)`);
+    }
+    const t = v?.late;
+    if (t === "retryable") late.add(label);
+    else if (t !== undefined) {
+      fail(`faults.${label}.late: ${t} is not retryable (the call takes effect after the code gave up on it, so once it lands the world is never the one before the command: retryable is the only rule for a late effect)`);
     }
   }
   const reactions = (n.reactions ?? []).map((r: Json) => ({ effect: String(r.effect), event: String(r.event) }));
@@ -68,6 +76,7 @@ export function parseCheck(text: string, source: string): FlowCheck {
     exclude,
     faults,
     lost,
+    late,
     reactions,
     aborts: new Set<string>((n.aborts ?? []).map(String)),
     unpausable: new Set<string>((n.unpausable ?? []).map(String)),

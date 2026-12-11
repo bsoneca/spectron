@@ -274,9 +274,9 @@ class Session:
             raise fail("now is an integer from 0 to 2^31 - 1")
         points = item.get("points", "none")
         if not (points in ("none", "record") or (isinstance(points, dict) and len(points) == 1
-                                                  and next(iter(points)) in ("fail", "lose")
+                                                  and next(iter(points)) in ("fail", "lose", "late")
                                                   and is_int(next(iter(points.values()))) and next(iter(points.values())) >= 1)):
-            raise fail("points is none, record, {fail: k} or {lose: k} with k from 1")
+            raise fail("points is none, record, {fail: k}, {lose: k} or {late: k} with k from 1")
         observe = item.get("observe")
         if observe not in (None, True, False, "changes"):
             raise fail("observe is false, \"changes\" or absent")
@@ -286,6 +286,8 @@ class Session:
             raise ProtocolError("unsupported", "%s: this adapter does not declare fault" % label)
         if isinstance(points, dict) and "lose" in points and "lose" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare lose" % label)
+        if isinstance(points, dict) and "late" in points and "late" not in self.spec.capabilities:
+            raise ProtocolError("unsupported", "%s: this adapter does not declare late" % label)
         if observe == "changes" and "changes" not in self.spec.capabilities:
             raise ProtocolError("unsupported", "%s: this adapter does not declare changes" % label)
         return frm, item["cmd"], item.get("variant", ""), now, points, False if observe is False else observe
@@ -307,8 +309,11 @@ class Session:
         if points != "none":
             run = Run(self._world, record=True, observe_calls=bool(item.get("observeCalls")),
                       fail=points.get("fail") if isinstance(points, dict) else None,
-                      lose=points.get("lose") if isinstance(points, dict) else None)
+                      lose=points.get("lose") if isinstance(points, dict) else None,
+                      late=points.get("late") if isinstance(points, dict) else None)
         reply = await self._execute(run, cmd, variant)
+        if run is not None:
+            await run.land()  # a late call is made now: after the command, before anything is observed
         res = {"reply": reply}
         if run is not None:
             res["calls"] = run.calls
