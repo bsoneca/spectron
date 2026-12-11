@@ -479,12 +479,13 @@ export class AdapterClient {
   }
 
   /** The text of a request: `fields` is the JSON text of the members after `id` and `op`, without braces. */
-  async callRaw(op: string, fields: string, step: string, items = 0): Promise<Record<string, unknown>> {
+  async callRaw(op: string, fields: string, step: string, items = 0, startUp = false): Promise<Record<string, unknown>> {
     if (this.ended) throw new AdapterError(`${step}: the adapter session has ended`);
     const id = ++this.id;
     const line = `{"id":${id},"op":"${op}"${fields === "" ? "" : "," + fields}}`;
     // the time a request has: the limit for one, times the items it carries
-    const limit = this.timeoutMs * Math.max(1, items);
+    // the handshake covers the adapter process starting, not an item: it has the start-up time, never less than the limit of an item
+    const limit = startUp ? Math.max(this.timeoutMs, DEFAULT_TIMEOUT_MS) : this.timeoutMs * Math.max(1, items);
     const within = items > 0 ? `${limit} ms (${this.timeoutMs} ms an item, ${items} items)` : `${limit} ms`;
     try {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -558,7 +559,7 @@ export class AdapterClient {
 
   async hello(program: string, tool: string): Promise<Hello> {
     const step = "the handshake (hello)";
-    const r = await this.callRaw("hello", `"protocol":"${PROTOCOL}","tool":${JSON.stringify(tool)},"program":${JSON.stringify(program)}`, step);
+    const r = await this.callRaw("hello", `"protocol":"${PROTOCOL}","tool":${JSON.stringify(tool)},"program":${JSON.stringify(program)}`, step, 0, true);
     const fail = async (what: string): Promise<never> => {
       await this.abandon();
       return this.bad(step, what);

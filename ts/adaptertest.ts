@@ -7,7 +7,7 @@
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
-import { AdapterError, ChildTransport, hangTooLong, splitCommand } from "./adapter.ts";
+import { AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, hangTooLong, splitCommand } from "./adapter.ts";
 import { applyChanges, canonText, digestOf } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
@@ -83,7 +83,7 @@ class Wire {
   async call(op: string, fields: Rec = {}, opts: { id?: number; ms?: number } = {}): Promise<Rec> {
     const id = opts.id ?? this.nextId();
     await this.raw(JSON.stringify({ id, op, ...fields }), op);
-    const r = await this.read(op, opts.ms ?? this.timeoutMs);
+    const r = await this.read(op, opts.ms ?? (op === "hello" ? Math.max(this.timeoutMs, DEFAULT_TIMEOUT_MS) : this.timeoutMs));
     if (r.id !== id) throw this.lose(`the adapter answered ${op} (request ${id}) with the id ${JSON.stringify(r.id)}: a reply echoes the id of its request`);
     return r;
   }
