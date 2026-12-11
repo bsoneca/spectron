@@ -1,0 +1,7 @@
+{"name":"cmp","rules":"t","ir":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"properties":{},
+ "bounds":{"instances":1,"contacts":[],"clock":[0],"values":{"lo":[1],"at":[0,1,2]}},
+ "machines":{"m":{
+   "config":{"id":"m","initial":"s0","states":{"s0":{"on":{"poke":[{"target":"hit","guard":"g"}]}},"hit":{"meta":{"ignore":["poke"]}}}},
+   "setup":{"types":{"key":"id","context":{"id":"int","lo":"int?"},"spawnedBy":"outside","input":["lo"],
+            "events":{"poke":{"tier":"outside","payload":{"at":"int?"}}}},
+            "reads":{},"guards":{"g":{"spec":{"cmp":["@op","@a","@b"]},"note":"t"}},"actions":{}}}}}

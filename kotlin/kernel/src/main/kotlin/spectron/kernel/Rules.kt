@@ -8,8 +8,8 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-// Guards written as pronto rules. The kernel does not evaluate a rule: it asks `Rules`, whose one implementation (`DenoRules`) puts the question to a sidecar
-// process (deno/rules.ts) that runs the author's rule in pronto's released runtime. An error of any kind (the sidecar ends, a rule throws, answers a
+// Guards written as pronto rules. The kernel does not evaluate a rule: it asks `Rules`, whose one implementation (`SidecarRules`) puts the question to a sidecar
+// process (`spectron _rules-sidecar`, the binary: SPECTRON names it, else `spectron` on the PATH) that runs the author's rule in pronto's released runtime. An error of any kind (the sidecar ends, a rule throws, answers a
 // non-boolean, or is missing from the file) is a `RulesError` naming the guard: never a verdict.
 
 class RulesError(message: String) : RuntimeException(message)
@@ -32,7 +32,7 @@ object NoRules : Rules {
 data class RulesStats(val asked: Long, val questions: Long)
 
 /**
- * The sidecar's rules: one `deno run` process per kernel run (started on the first question, never for a program with no rule), a JSON line each way,
+ * The sidecar's rules: one `spectron _rules-sidecar` process per kernel run (started on the first question, never for a program with no rule), a JSON line each way,
  * every answer cached by (rule, the declared fields, the declared payload fields, the time when the rule reads it). The process ends when its stdin
  * closes, which is when this JVM ends, however it ends (a shutdown hook closes it too).
  *
@@ -41,7 +41,7 @@ data class RulesStats(val asked: Long, val questions: Long)
  * this one. Each question carries an id that the reply echoes. (A rule that throws is the rule's error, not the sidecar's: it goes on.)
  * `command` replaces the sidecar's command line (for a stand-in in a test).
  */
-class DenoRules(private val program: () -> Program, private val command: List<String>? = null) : Rules {
+class SidecarRules(private val program: () -> Program, private val command: List<String>? = null) : Rules {
     private val mapper = ObjectMapper()
     private val lock = Any()
     private var process: Process? = null
@@ -121,16 +121,10 @@ class DenoRules(private val program: () -> Program, private val command: List<St
     private fun start() {
         if (process != null) return
         val p = program()
-        val files = p.machines.values.mapNotNull { it.rules }.distinct()
-        val dir = System.getenv("SPECTRON_DENO_DIR") ?: "deno"
-        val deno = System.getenv("DENO") ?: "deno"
-        if (command == null && !java.nio.file.Files.exists(java.nio.file.Path.of(dir, "rules.ts"))) throw RulesError("the rules sidecar $dir/rules.ts is not there: run from the repository root (SPECTRON_DENO_DIR names the folder)")
-        val cmd = command?.toMutableList() ?: mutableListOf(
-            deno, "run", "--frozen", "--config", "$dir/deno.json", "--allow-import=raw.githubusercontent.com", "--allow-env=LOCKDOWN_*",
-            "--allow-read=${files.joinToString(",")}", "$dir/rules.ts",
-        )
+        val binary = System.getenv("SPECTRON") ?: "spectron"
+        val cmd = command?.toMutableList() ?: mutableListOf(binary, "_rules-sidecar")
         if (command == null) System.getenv("SPECTRON_RULES_TAG")?.let { cmd += listOf("--tag", it) }
-        val proc = try { ProcessBuilder(cmd).start() } catch (e: java.io.IOException) { throw RulesError("cannot start the rules sidecar ($deno): ${e.message}") }
+        val proc = try { ProcessBuilder(cmd).start() } catch (e: java.io.IOException) { throw RulesError("cannot start the rules sidecar (${cmd[0]}; SPECTRON names the binary): ${e.message}") }
         process = proc
         starts.incrementAndGet()
         out = OutputStreamWriter(proc.outputStream, StandardCharsets.UTF_8)

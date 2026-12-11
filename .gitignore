@@ -4,3 +4,4 @@ build/
 *.class
 .idea/
 .DS_Store
+dist/

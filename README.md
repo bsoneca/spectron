@@ -12,12 +12,40 @@ You write the rules of a flow once, as data (state machines, guards, properties,
 3. checks a recorded trace (a log, or a table) against the rules;
 4. checks itself by mutation: if one rule or one choice of the code were wrong, would some row notice?
 5. runs a second, generated translation of the program inside pronto's released runtime and compares it with the kernel, for every arrow that moves one instance alone (the oracle; it catches the kernel's evaluator departing from spectron's own reading of the rules, not an error in that reading);
-6. when a flow's guards are written as pronto rules (a rules file, as a pronto app writes one), decides their truth by running the author's rule in pronto's released runtime through a Deno sidecar, and checks the code against that flow with every check above.
+6. when a flow's guards are written as pronto rules (a rules file, as a pronto app writes one), decides their truth by running the author's rule in pronto's released runtime, and checks the code against that flow with every check above.
 
 **The examples are stand-in use cases written for this repository.** `kotlin/standin-signup/` (a signup whose contact must be
 proven by a one-time code) and `kotlin/standin-cancel/` (cancelling an order that other writers also move) carry planted
 defects and corrected variants. They show that the tool finds defects of this shape and passes the corrected code. They say
 nothing about any real service. All ids and numbers are made up.
+
+## The binary
+
+`spectron` is one self-contained command: the kernel in TypeScript, built with `deno compile` into `dist/spectron` (git-ignored), with pronto's released compiler and runtime inside it. A run of it needs no JVM, no Deno and no network, and it writes only the report files it is given.
+
+```bash
+dist/spectron spec flows/signup/v2.json --out out/spec-signup-v2.txt      # check 1: explorer, properties, shortest counterexample, reports
+dist/spectron table flows/cancel/cancel.json --out table.jsonl            # the table of single-instance arrows
+dist/spectron oracle flows/cancel/cancel.json --out out/oracle-cancel.txt # pronto's runtime asked every question of the table (built in process unless --table names one)
+dist/spectron --version   # spectron 0.4.0 (pronto v1.37.1, omnishell v0.53.0, deno 2.9.7, adapter protocol 1)
+```
+
+Exit codes: 0 the check ran and holds (a `spec` run exits 0 whenever it ran: its verdicts are in the report) or the oracle agrees, 1 a difference, 2 an error (a bad program, a rule that fails, an unknown option). An error names the file and the field (`flows/x.json: machines.order.setup.types.key is missing`), and a guard that fails names the guard. The same program gives the same report, byte for byte, on every run.
+
+**What runs on it today:** the `spec` rows (the explorer, the six chart checks, the properties, the shortest counterexample, the text report and the JSON beside it), rule guards (the author's rule run in pronto's runtime inside the same process), the `table` verb and the `oracle` rows. **What still runs on the JVM kernel:** the `trace` rows, the replay rows (`seq`, `inter`, `fault`), `gaps`, the adapters and `SpectronSuite`. The JVM kernel stays in the repository as the reference the binary is checked against: `run.sh` runs every `spec` and `oracle` row on both and requires the binary's report to be the JVM kernel's, byte for byte (text, and the JSON beside it), apart from the one line `run.sh` names. The JVM kernel's rule guards ask the binary: `spectron _rules-sidecar` is the process it starts, so the rules run in pronto's runtime on either side.
+
+**How it is built.** `run.sh` compiles it once, with the Deno that pronto pins (2.9.7):
+
+```bash
+deno compile --frozen --config ts/deno.json --allow-read --allow-write --allow-env='LOCKDOWN_*' \
+  --include <omnishell's ses.umd.min.js, at its pinned tag> -o dist/spectron ts/main.ts
+```
+
+`ts/deno.json` imports pronto's and omnishell's released sources by tag and `ts/deno.lock` pins their hashes (`--frozen`); nothing of theirs is copied here. `--include` puts SES in the binary: omnishell loads it with an `import()` the compiler cannot see. The binary carries every module it runs, so it starts without fetching anything: `run.sh` runs it with an empty `HOME` and `DENO_DIR`, with the network and every write outside its report folder refused by the system (`sandbox-exec`, where the machine has it), and checks that it wrote its reports and nothing else.
+
+**Sources** (`ts/`): `program.ts` (the loader, with the errors that name a field), `kernel.ts`, `explorer.ts` (check 1 and the chart checks), `report.ts`, `fmt.ts` (the forms the reports write values in: `{a=1}`, `[1, 2]`, and the pretty JSON), `table.ts`, `rules.ts` and `engine.ts` (the rules in pronto's runtime), `oracle.ts`, `questions.ts` and `reducer.ts` (the oracle's questions and its translation), `main.ts` (the verbs). Its unit tests are data, `ts/tests/cases/*.json`, read by `ts/tests/cases_test.ts`: `deno test --frozen --config ts/deno.json --allow-import=raw.githubusercontent.com --allow-env='LOCKDOWN_*' --allow-read --allow-run ts/tests/cases_test.ts` from the repository root.
+
+**Measured** (one run, a busy machine): the binary is 73 MB and starts in 0.05 s (`spec` of the 25-world cancel flow, median of 5). The heaviest spec row, `flows/signup/v2.json` (382,275 worlds): the JVM kernel 6 s and 4.8 GB peak memory, the binary 5.5 s and 0.7 GB. Over all spec and oracle rows, the JVM kernel 12.8 s, the binary 10.6 s. `run.sh` prints these each run.
 
 ## Quick start
 
@@ -25,7 +53,7 @@ nothing about any real service. All ids and numbers are made up.
 ./run.sh
 ```
 
-Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `deno` 2.9.7 exactly (the version pronto pins; `run.sh` checks it, and `DENO=<binary>` names a copy that is not first on `PATH`), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). The first oracle row has Deno fetch pronto's and omnishell's released sources by tag from raw.githubusercontent.com (a few hundred KB, checked against the committed `deno/deno.lock`) and five npm packages (acorn, acorn-walk, @bufbuild/cel and its two dependencies; about 17 MB in all once unpacked in Deno's cache, `~/Library/Caches/deno` on macOS, `~/.cache/deno` on Linux, or `DENO_DIR`); later runs need no network. Gradle
+Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `deno` 2.9.7 exactly (the version pronto pins; it builds and tests the binary, which needs no Deno itself; `run.sh` checks it, and `DENO=<binary>` names a copy that is not first on `PATH`), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). The first build has Deno fetch pronto's and omnishell's released sources by tag from raw.githubusercontent.com (a few hundred KB, checked against the committed `ts/deno.lock`) and five npm packages (acorn, acorn-walk, @bufbuild/cel and its two dependencies; about 17 MB in all once unpacked in Deno's cache, `~/Library/Caches/deno` on macOS, `~/.cache/deno` on Linux, or `DENO_DIR`); later runs need no network. Gradle
 comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 69 rows
 hold with their key content (exit status, lines, regular expressions) and all 162 unit tests pass. Reports land in `out/`.
 Last run: exit 0, 334 s from the build to the last row (on a busy machine), all 162 tests included.
@@ -40,14 +68,14 @@ One specification per flow drives all of them.
 | 2 | Replay | the code, through an adapter | Does the code do what the specification says? **Sequential**: every command sequence within the bounds. **Interleaved**: one command parked at an outside call while another runs (and events the outside world sends only in answer to an effect). **Faults**: each declared outside call failing before it reaches the outside. Shortest difference. |
 | 3 | Trace | a recorded list of state changes, or a table | Does the specification allow each step (`covers: all`, `own`, `creation`)? Is the table some reachable world (`snapshot`)? |
 | - | `gaps` (self-check) | the flow's rows | If one rule of the specification or one choice of the code were wrong, would some row notice? Mutants nobody kills are listed. |
-| - | `oracle` (second implementation) | the specification, and Deno | Does the kernel's evaluator agree with a second translation of the program, generated by spectron and run inside pronto's released runtime, for every arrow that moves one instance alone, from every state, field value and payload within the bounds? A difference is a finding about one of the two. |
+| - | `oracle` (second implementation) | the specification | Does the kernel's evaluator agree with a second translation of the program, generated by spectron and run inside pronto's released runtime, for every arrow that moves one instance alone, from every state, field value and payload within the bounds? A difference is a finding about one of the two. |
 
 ### The oracle: a second translation, run in pronto's runtime
 
-For each machine whose arrows need no other instance, `kernel table` enumerates every single-instance commit within the bounds (every state, field values,
-event and payload) with the kernel's answer, a move or a refusal with its reason. `deno/reducer.ts` generates from the lowered machine what pronto's reducer
+For each machine whose arrows need no other instance, `spectron table` enumerates every single-instance commit within the bounds (every state, field values,
+event and payload) with the kernel's answer, a move or a refusal with its reason. `ts/reducer.ts` generates from the lowered machine what pronto's reducer
 compiler takes: guards written out from the data specs, `set` steps as one reduce, an absent `int?` as a sentinel (the smallest safe integer), and an event's ordered
-guarded alternatives as one arrow into a transit state whose `always` list carries them in order. `deno/oracle.ts` compiles that with pronto's released
+guarded alternatives as one arrow into a transit state whose `always` list carries them in order. `ts/oracle.ts` compiles that with pronto's released
 `compileMechaReducer`, steps every line with omnishell's released `mechaExecutor` (the compiled script in SES, as PLV8 runs it) and compares the move and the fields.
 
 What is whose. Pronto's runtime decides the refusal mechanics (no arrow, a false guard and its reason), final states, the first-match order of the `always` alternatives,
@@ -55,11 +83,10 @@ the tier of an event (every event is also sent by the other tier and must be ref
 code decides guard truth (the operators, `all`, `anyOf`, `not`, `field`, `event`), the values a `set` writes, the absent-value rule, `ignore` and the encoding of the alternatives.
 So the row catches the kernel's evaluator departing from that reading; it cannot catch an error in the reading itself, or in the lowering to the program, which both sides read.
 
-The questions are not the table's word: `deno/questions.ts` derives them from the program's bounds, and the oracle exits 2 unless the table holds exactly those (naming the first
+The questions are not the table's word: `ts/questions.ts` derives them from the program's bounds, and the oracle exits 2 unless the table holds exactly those (naming the first
 one missing or extra), the same pairs not comparable, the program and rules of the program file, and no refusal but an arrow's (never a bad command or a cycle).
-Nothing of pronto's, omnishell's or mecha's is copied: `deno/deno.json` imports their sources by tag, `deno/deno.lock` pins their hashes, and `run.sh` checks that the tags are the
-versions the CUE pins resolve. The process runs with `--frozen`, `--allow-import=raw.githubusercontent.com`, `--allow-env=LOCKDOWN_*` (SES reads its own settings), read of the table and
-the program, and write of the report file; nothing else. `run.sh` also feeds it planted tables (a changed target, a refused move made applied, a changed field: exit 1; a header only, a truncated table, a forged
+Nothing of pronto's, omnishell's or mecha's is copied: `ts/deno.json` imports their sources by tag, `ts/deno.lock` pins their hashes, and `run.sh` checks that the tags are the
+versions the CUE pins resolve. The binary holds them, builds with `--frozen`, and runs offline with `--allow-env=LOCKDOWN_*` (SES reads its own settings); it reads the table, the program and the rules files, and writes the report file. `run.sh` also feeds it planted tables (a changed target, a refused move made applied, a changed field: exit 1; a header only, a truncated table, a forged
 skip, another program's table, a bad reason: exit 2) and a machine whose rule names would collide if joined.
 
 ### Guards written as pronto rules
@@ -91,13 +118,13 @@ A guard has a `spec` or a `rule`, never both, never neither (`schema/testdata/ba
 
 | Row | Who decides a rule guard |
 | --- | --- |
-| spec, seq, fault, inter, trace, gaps | The kernel asks a Deno sidecar (`deno/rules.ts`), which runs the author's rule in pronto's released runtime: the rules file is compiled by `compileMechaReducer` (Jessie's restrictions, the contract of what the rule reads, the fuel) into a one-arrow machine, `ask --event--> yes` guarded by the rule, and stepped by omnishell's `mechaExecutor` (SES, as PLV8 steps it). The event is accepted when the rule answered `true` and refused with the contract's reason when it answered `false`. Spectron's own code decides nothing of the verdict. |
+| spec, seq, fault, inter, trace, gaps | The kernel asks pronto's runtime: the binary's own kernel in its own process, the JVM kernel through a sidecar (`spectron _rules-sidecar`, the binary: `SPECTRON` names it, else `spectron` on the `PATH`). Either runs the author's rule in pronto's released runtime: the rules file is compiled by `compileMechaReducer` (Jessie's restrictions, the contract of what the rule reads, the fuel) into a one-arrow machine, `ask --event--> yes` guarded by the rule, and stepped by omnishell's `mechaExecutor` (SES, as PLV8 steps it). The event is accepted when the rule answered `true` and refused with the contract's reason when it answered `false`. Spectron's own code decides nothing of the verdict. |
 | oracle | Pronto's runtime, on the whole machine: the author's rule is called as it is from the translation's guard rule (`reducer.ts` generates only the call), with the whole state as its context. The kernel's table was made with the sidecar's answers, so both sides are pronto evaluating the author's rule; the row checks that the kernel takes the verdict into the same move, that the sidecar's encoding of a question (the absent value, the tier, only what is declared) agrees with the whole-machine one, and, since the translation hands the rule the whole context, that a rule that reads a field it did not declare disagrees with the kernel and is shown as a difference. |
 | gaps | `flip-guard` negates a rule's verdict. The report says once that comparison mutants (`flip-cmp`) cannot be made for rule guards, so there is neither a kill nor a survivor to count (a rule has no comparison the kernel can see); a rule guard's boundary is tested by the rows that name it (the trace `late-boundary`) and by the self-test below. |
 
 An error is never a verdict: the sidecar ending, a rule that throws, a rule that answers anything but a boolean, a rule missing from the file, a file that reaches for what Jessie forbids (`Date`), and a rule that reads a payload field it did not declare each stop the run with exit 2 and a message that names the guard. `run.sh` plants each one (`schema/testdata/rules/`) and a rule wrong at the boundary (`late-gt.js`, `>` for `>=`): the rows `trace-cancel-rules-late-boundary` and `seq-cancel-rules-fixed` then fail.
 
-**The sidecar** is one `deno run --frozen` process per kernel run, started on the first question, never for a program with no rule (the data flows run no Deno in a kernel row). It uses `deno/deno.json` and `deno/deno.lock`, the pins the oracle uses, `--allow-import=raw.githubusercontent.com`, `--allow-env=LOCKDOWN_*`, read of the rules files of the program, and nothing else (no write, no network but those imports, no run). It speaks JSON lines on stdin and stdout and ends when its stdin closes, which is when the kernel's JVM ends however it ends, a kill included (`RulesTest` kills a kernel and watches the sidecar go; `run.sh` checks that no sidecar is left after each failed run). The kernel finds `deno` through `DENO` (else `PATH`) and the sidecar's folder from the working directory (`SPECTRON_DENO_DIR` names another).
+**The sidecar** (the JVM kernel's) is one `spectron _rules-sidecar` process per kernel run, started on the first question, never for a program with no rule (the data flows start none in a kernel row). It is the same binary, with the pins the oracle uses; it reads the rules files of the program and writes nothing. The binary's own kernel has no sidecar: it compiles each machine's rules once, in its process, and asks them there (a failure to compile is kept and raised at the first question, so a program whose rules are never asked is not an error of its rules). The sidecar speaks JSON lines on stdin and stdout and ends when its stdin closes, which is when the kernel's JVM ends however it ends, a kill included (`RulesTest` kills a kernel and watches the sidecar go; `run.sh` checks that no sidecar is left after each failed run). The JVM kernel finds the binary through `SPECTRON` (else `PATH`), and the rules files from the working directory.
 
 **What a rule is handed.** The context fields and the payload fields it declares, and `_time` when it declares the clock; any other payload field refuses the read (pronto's contract: an error), and any other context field is `undefined`. Pronto's compiler asks every rules file for `project` and `invariant`; both are about a whole state and a rule is asked of a fragment, so the sidecar and the oracle supply neutral ones (a file written for an app, with its own, works unchanged: its rules are the ones that run). An absent optional integer is `Number.MIN_SAFE_INTEGER`. A data spec's comparison is false on an absent operand; a rule has no such thing: pronto's state has no absent integer, so a rule that compares without looking is true on one (`event.canceled_at >= context.shipped_at` is true when the shipment is absent). Test for `Number.MIN_SAFE_INTEGER` explicitly, as `flows/cancel-rules/rules.js` does; run.sh plants the natural form and the code-side rows must fail on it. A rule may not be named `project` or `invariant`: the schema and the sidecar refuse it.
 
@@ -398,7 +425,7 @@ Measured on one laptop (final run), in-memory stand-ins, one JVM a row:
 | 2 replay, faults | same | 0.3 s to 0.4 s |
 | 3 trace, snapshot | nightly against exported history, or on an incident | 0.2 s to 0.5 s for a few rows; not measured on real volumes |
 | `gaps` | when a specification or a flow's rows change | 3.5 s (signup), 1.7 s (cancel) |
-| `oracle` | when a specification, the kernel's table or the pronto pin changes | 0.4 s (cancel) and 0.5 s (signup v2) once Deno's cache is warm; the first run adds the fetch (a second or two on a fast link) |
+| `oracle` | when a specification, the kernel's table or the pronto pin changes | 0.3 s (cancel), 0.3 s (signup v2) and 3.5 s (guards) on the binary, the table included |
 
 Against a real service the replay's cost is the database: each command is a transaction and each `snapshot`/`restore` a reset
 or savepoint, not measured. At 1 ms a command the largest row would take about 30 minutes, so pull requests would use cut
@@ -438,13 +465,14 @@ LICENSE, NOTICE         GPL-3.0
 run.sh                  every check; exits 0 only when every row holds
 schema/                 flow.cue (a flow: pronto chart plus overlay, and its lowering), program.cue (the lowered program), check.cue (the overlay format), testdata/ (what the schema must refuse; run.sh asserts each refusal; rules/: rules files that are wrong, for run.sh's self-test)
 cue.mod/                the pinned pronto release
-deno/                   deno.json (pronto's and omnishell's released sources, imported by tag), deno.lock; the oracle: reducer.ts (a lowered machine as a pronto machine), questions.ts (the questions, derived from the program), oracle.ts, collision.ts (a self-test of the rule names); rules.ts (the sidecar that runs a flow's rules in pronto's runtime)
+ts/                     the binary's sources: deno.json (pronto's and omnishell's released sources, imported by tag), deno.lock; program.ts, kernel.ts, explorer.ts, report.ts, fmt.ts, table.ts, main.ts; rules.ts and engine.ts (a flow's rules in pronto's runtime, and the sidecar's protocol); the oracle: reducer.ts (a lowered machine as a pronto machine), questions.ts (the questions, derived from the program), oracle.ts, collision.ts (a check of the rule names); tests/ (the unit tests, as data)
+dist/                   the binary, built by run.sh (git-ignored)
 flows/README.md         exports, trace format, what each covers value may conclude
 flows/signup/           shared.cue (what both rule sets share), v1-keyed.cue, v2.cue (a `#Flow` each), v1.patch.cue (v1 = v1-keyed with its patch), v1-keyed.json, v1.json, v2.json (all generated), check*.cue, check.json, golden/, traces/
 flows/guards/           guards.cue (a `#Flow` for the oracle alone: every guard form), guards.json (generated), check.cue, check.json
 flows/cancel/           shared.cue (what the data and the rules spelling share), cancel.cue (a `#Flow`, guards as data), cancel.json (generated), check*.cue, check.json, traces/
 flows/cancel-rules/     cancel-rules.cue (a `#Flow`, guards as rules, `// with: ../cancel/shared.cue`), rules.js, cancel-rules.json (generated), check*.cue (the data flow's rows under their own names), check.json
-kotlin/kernel/          Program, Kernel, Rules (the seam and the Deno sidecar's client), Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate, Table (the oracle's table)
+kotlin/kernel/          the JVM reference kernel: Program, Kernel, Rules (the seam and the sidecar's client), Explorer (check 1), TraceCheck and Snapshot (check 3), Mutate, Table (the oracle's table)
 kotlin/spectron/        Adapter, Wrap, Blocking, Scheduler, Replay (check 2), Gaps, SpectronSuite, Cli, the two adapters
 kotlin/standin-signup/  stand-in use cases, v1 and corrected (flags in Rules)
 kotlin/standin-cancel/  stand-in use cases, v1, corrected, suspend
@@ -453,4 +481,4 @@ out/                    the last run's reports
 
 ## Licence
 
-GPL-3.0 (see `LICENSE`). The specification format imports the machine schema (`#Machine`) of mecha, which the [pronto](https://github.com/bonisoft3/pronto) release re-exports (both GPL-3.0); `cue.mod/module.cue` pins them. The oracle imports pronto's and omnishell's released sources by tag (`deno/deno.json`) and runs them in Deno; none of their files is copied here. The CUE registry has no lock file: integrity rests on the registry serving the same bytes for a published version.
+GPL-3.0 (see `LICENSE`). The specification format imports the machine schema (`#Machine`) of mecha, which the [pronto](https://github.com/bonisoft3/pronto) release re-exports (both GPL-3.0); `cue.mod/module.cue` pins them. The binary imports pronto's and omnishell's released sources by tag (`ts/deno.json`) and runs them inside itself; none of their files is copied here. The CUE registry has no lock file: integrity rests on the registry serving the same bytes for a published version.

@@ -12,7 +12,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-// Guards written as rules: the kernel's seam (a fake `Rules`) and, with Deno, the sidecar that runs the author's rules in pronto's runtime.
+// Guards written as rules: the kernel's seam (a fake `Rules`) and, with the binary, the sidecar that runs the author's rules in pronto's runtime.
 // The working directory is the repository root.
 class RulesTest {
     private val rulesProgram = "flows/cancel-rules/cancel-rules.json"
@@ -103,7 +103,7 @@ class RulesTest {
         assertTrue("names the rules file flows/cancel-rules/rules.js and no guard is a rule" in ChartChecks(Program.parse(ObjectMapper().readTree(Files.readString(Path.of("flows/cancel/cancel.json"))).also { (it["machines"]["order"] as ObjectNode).put("rules", "flows/cancel-rules/rules.js") }.toString(), "edited")).run().filter { !it.ok }.joinToString { it.detail })
     }
 
-    // ---- the sidecar: needs deno (DENO names it, else `deno` on the PATH), as run.sh requires
+    // ---- the sidecar: needs the spectron binary (SPECTRON names it, else `spectron` on the PATH), as run.sh builds it
 
     /** The data program and the rules program explore the same worlds with the same commits, and the cache answers what repeats. */
     @Test fun theSidecarGivesTheDataFlowsWorldsAndCountsItsQuestions() {
@@ -118,18 +118,18 @@ class RulesTest {
         assertEquals(data.guardEvaluations, s.asked)
         // isLate: 2 shipments (absent, 1) x 4 instants (absent, 0, 1, 2); isPermanent: 2 values
         assertEquals(10L, s.questions)
-        (p.answers as DenoRules).stop()
+        (p.answers as SidecarRules).stop()
     }
 
     @Test fun theSameQuestionsGiveTheSameCountsOnAnotherRun() {
-        fun run(): RulesStats { val p = Program.parse(text, rulesProgram); Explorer(p).run(); return p.answers.stats!!.also { (p.answers as DenoRules).stop() } }
+        fun run(): RulesStats { val p = Program.parse(text, rulesProgram); Explorer(p).run(); return p.answers.stats!!.also { (p.answers as SidecarRules).stop() } }
         assertEquals(run(), run())
     }
 
     /** What exploring the program with this rules file says: the error. */
     private fun failure(file: String): String {
         val p = Program.parse(text.replace("flows/cancel-rules/rules.js", "schema/testdata/rules/$file"), "edited")
-        try { return assertFailsWith<RulesError> { Explorer(p).run() }.message!! } finally { (p.answers as DenoRules).stop() }
+        try { return assertFailsWith<RulesError> { Explorer(p).run() }.message!! } finally { (p.answers as SidecarRules).stop() }
     }
 
     @Test fun aRuleThatThrowsAnswersNonBooleanIsMissingReachesOrReadsOutsideItsContractIsAnErrorNamingTheGuard() {
@@ -152,7 +152,7 @@ class RulesTest {
         // canceled_at 1 against shipped_at 1: the data flow's `>=` says late; the wrong rule's `>` says not
         assertEquals(false, shipped(k, 1, mapOf("permanent" to false, "canceled_at" to 1L)).applied)
         assertEquals(true, shipped(k, 1, mapOf("permanent" to false, "canceled_at" to 2L)).applied)
-        (p.answers as DenoRules).stop()
+        (p.answers as SidecarRules).stop()
     }
 
     /** However the kernel ends, the sidecar ends with it: a kernel killed outright (no shutdown hook runs) closes its end of the pipe, which is all the sidecar waits for. */
@@ -178,9 +178,9 @@ class RulesTest {
     private fun permanent(rules: Rules, p: Program, value: Boolean) =
         rules.verdict(p.machine("order").guards.getValue("isPermanent").spec as Spec.RuleS, "cancel", emptyMap(), mapOf("permanent" to value), 0)
 
-    private fun runs(command: List<String>, ask: (DenoRules, Program) -> Unit) {
+    private fun runs(command: List<String>, ask: (SidecarRules, Program) -> Unit) {
         val p = Program.parse(text, rulesProgram)
-        val rules = DenoRules({ p }, command)
+        val rules = SidecarRules({ p }, command)
         try { ask(rules, p) } finally { rules.stop() }
     }
 

@@ -1,0 +1,194 @@
+[
+ {
+  "name": "text that is not JSON names the file",
+  "kind": "program-error",
+  "program": {
+   "text": "{nope"
+  },
+  "file": "flows/x.json",
+  "has": [
+   "flows/x.json: not JSON"
+  ]
+ },
+ {
+  "name": "a program that is not an object",
+  "kind": "program-error",
+  "program": {
+   "text": "[1]"
+  },
+  "file": "flows/x.json",
+  "has": [
+   "flows/x.json",
+   "must be an object"
+  ]
+ },
+ {
+  "name": "a missing machines field is named",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "delete": "machines"
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "flows/x.json: machines is missing"
+  ]
+ },
+ {
+  "name": "a missing key type is named with its path",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "delete": "machines.order.setup.types.key"
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "flows/x.json: machines.order.setup.types.key is missing"
+  ]
+ },
+ {
+  "name": "a type that is not one is named",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.types.context.id",
+     "value": "string"
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "machines.order.setup.types.context.id",
+   "unknown type string"
+  ]
+ },
+ {
+  "name": "a tier that is not one is named",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.types.spawnedBy",
+     "value": "sky"
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "machines.order.setup.types.spawnedBy",
+   "unknown tier sky"
+  ]
+ },
+ {
+  "name": "a number outside \u00b12^53 is refused",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "bounds.values.canceled_at",
+     "value": [
+      0,
+      9007199254740993
+     ]
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "bounds.values.canceled_at.1",
+   "\u00b12^53"
+  ]
+ },
+ {
+  "name": "a number that is not an integer is refused",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "bounds.instances",
+     "value": 1.5
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "bounds.instances",
+   "integer"
+  ]
+ },
+ {
+  "name": "an unknown guard spec is named",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.guards.isPermanent.spec",
+     "value": {
+      "nonsense": 1
+     }
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "machines.order.setup.guards.isPermanent.spec",
+   "unknown spec"
+  ]
+ },
+ {
+  "name": "an unknown action step is named",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "machines.order.setup.actions.mark",
+     "value": [
+      {
+       "nonsense": 1
+      }
+     ]
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "machines.order.setup.actions.mark.0",
+   "unknown action step"
+  ]
+ },
+ {
+  "name": "an unknown property kind is named",
+  "kind": "program-error",
+  "program": {
+   "file": "flows/cancel/cancel.json",
+   "edit": [
+    {
+     "set": "properties.cancel_final",
+     "value": {
+      "nonsense": 1
+     }
+    }
+   ]
+  },
+  "file": "flows/x.json",
+  "has": [
+   "properties.cancel_final",
+   "unknown property kind"
+  ]
+ }
+]

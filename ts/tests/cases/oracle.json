@@ -1,0 +1,80 @@
+[
+ {
+  "name": "pronto's runtime agrees with the kernel on cancel",
+  "kind": "oracle",
+  "program": "flows/cancel/cancel.json",
+  "exit": 0,
+  "has": [
+   "Verdict: AGREE (360 of 360)",
+   "pronto's refusals: illegal_event 174, isLate 12, isPermanent 24"
+  ]
+ },
+ {
+  "name": "a table whose answer is changed is a difference",
+  "kind": "oracle",
+  "program": "flows/cancel/cancel.json",
+  "tamper": [
+   {
+    "line": 1,
+    "set": "result.target",
+    "value": "error"
+   }
+  ],
+  "exit": 1,
+  "has": [
+   "Verdict: DIFFER (1 of 360)"
+  ]
+ },
+ {
+  "name": "a table with only its header is refused",
+  "kind": "oracle",
+  "program": "flows/cancel/cancel.json",
+  "tamper": [
+   {
+    "dropWhere": {
+     "kind": "line"
+    }
+   }
+  ],
+  "error": "questions are missing from the table"
+ },
+ {
+  "name": "a table of another program is refused",
+  "kind": "oracle",
+  "program": "flows/cancel/cancel.json",
+  "tamper": [
+   {
+    "header": {
+     "program": "signup"
+    }
+   }
+  ],
+  "error": "the table is of"
+ },
+ {
+  "name": "a table that leaves out a state is refused",
+  "kind": "oracle",
+  "program": "flows/cancel/cancel.json",
+  "tamper": [
+   {
+    "dropWhere": {
+     "state": "shipped"
+    }
+   }
+  ],
+  "error": "questions are missing from the table"
+ },
+ {
+  "name": "rule names of one machine do not collide",
+  "kind": "collision"
+ },
+ {
+  "name": "the rules twin agrees with pronto's runtime too",
+  "kind": "oracle",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "exit": 0,
+  "has": [
+   "Verdict: AGREE (360 of 360)"
+  ]
+ }
+]
