@@ -11,7 +11,7 @@ package spectron
 // a value of a field, a payload entry or an input: an integer or a boolean
 #Value: #Int | bool
 
-// the capabilities this version names are: snapshot, points, pause, fault, fingerprint, batch, variants, decide; an adapter may declare others, which the tool ignores
+// the capabilities this version names are: snapshot, points, pause, fault, fingerprint, batch, variants, changes, decide; an adapter may declare others, which the tool ignores
 #Capability: string & !=""
 #Version: =~"^spectron-adapter/1(\\.[0-9]+)?$"
 #Sha256: =~"^[0-9a-f]{64}$"
@@ -39,8 +39,8 @@ package spectron
 	now: #Int
 	// "none": run it; "record": run it and report its outside calls; {fail: k}: make its k-th outside call (1-based) fail before it reaches the outside
 	points: "none" | "record" | {fail: int & >=1}
-	// absent: the world is observed after the command; false: it is not
-	observe?: false
+	// absent: the whole world is observed after the command; false: it is not; "changes" (capability `changes`): what differs from the world the item started from, with the digest of the whole world
+	observe?: false | "changes"
 	// the fingerprint of the code's internal state is wanted
 	fingerprint?: true
 	// the state after the command is kept, and its handle returned as `snap`
@@ -62,9 +62,12 @@ package spectron
 	now: #Int
 	// the number of the outside call (counting from 1) the command is held before
 	park: int & >=1
+	// the time in milliseconds the adapter waits for a command to make progress (twice it is less than the time a request has)
+	hangMs?: int & >=1
 	...
 }
-#Resume: {id: int, op: "resume", run: int, observe?: false, fingerprint?: true, keep?: true, ...}
+// `observeCalls`: the result carries the calls A makes from the one it was held before on, each with the world just before it; `reply` is reserved for `decide` and not sent by this version
+#Resume: {id: int, op: "resume", run: int, observe?: false, fingerprint?: true, keep?: true, observeCalls?: true, reply?: #Reply, ...}
 #Abort: {id: int, op: "abort", run: int, ...}
 // reserved: an adapter answers an error of kind `unsupported`, as it does to an op it does not know
 #Reserved: {id: int, op: "decide", ...}
@@ -80,12 +83,19 @@ package spectron
 
 #Reply: {kind: "applied"} | {kind: "refused" | "aborted" | "crashed", why: string}
 
+#OutEntry: {ref: string, effect: string, payload: [string]: #Value}
+// what differs from the world the item started from: rows added or changed (in full), refs removed, outbox entries added and removed (a multiset)
+#Changes: {rows: [string]: {state: string, fields: [string]: #Value}, removed: [...string], outboxAdded: [...#OutEntry], outboxRemoved: [...#OutEntry]}
+
 #Result: {
 	reply: #Reply
 	// with `observeCalls`: `observe` is the world just before the call (the call has not been made); `pausable: false`: the code cannot be held before this call
 	calls?:       [...{label: string, observe?: #Observed, pausable?: bool, ...}]
 	injected?:    string
 	observe?:     #Observed
+	// with `"observe":"changes"`: instead of `observe`; `digest` is the SHA-256 of the canonical text of the whole world after the command (docs/adapter-protocol.md, The digest of a world)
+	changes?:     #Changes
+	digest?:      #Sha256
 	fingerprint?: string
 	snap?:        int
 	...
@@ -114,15 +124,18 @@ package spectron
 #ResetReply: {id: int, snap: int, fingerprint: string, observe: #Observed, ...}
 #ObserveReply: {id: int, observe: #Observed, ...}
 #StepsReply: {id: int, results: [...#Result], ...}
+// the reply to B's step while a run is held, when B made no progress for the time the adapter waits: it waits for what A holds, and ends after A (the resume carries its reply)
+#BlockedReply: {id: int, blocked: {afterMs: int & >=0, ...}, ...}
 // a command made no progress for the time the adapter waited: the run is over and the adapter holds no thread of it (`leaked`: one it could not end)
 #Hung: {who: "A" | "B", afterMs: int & >=0, leaked: bool}
-#HungReply: {id: int, hung: #Hung, ...}
+// `run` is the number of the request's run, in every reply to `start` and `resume`
+#HungReply: {id: int, run: int, hung: #Hung, ...}
 // `start` is answered by one of these: the command is held before the call (`observe`: the world the code holds there), or it made fewer calls than park and ended, or #HungReply
 #StartParkedReply: {id: int, run: int, parked: {label: string, call: int & >=1, ...}, observe: #Observed, ...}
 #StartFinishedReply: {id: int, run: int, finished: {reply: #Reply, calls: int & >=0, ...}, ...}
-// `resume` is answered by this or #HungReply
-#ResumeReply: {id: int, run: int, finished: #Result, ...}
-#AbortReply: {id: int, ok: true, leaked?: bool, ...}
+// `resume` is answered by this or #HungReply; `b` is B's result when B was blocked and ended after A; `calls` are A's calls from the one it was held before on
+#ResumeReply: {id: int, run: int, finished: #Result & {b?: {reply: #Reply, ...}}, ...}
+#AbortReply: {id: int, run: int, ok: true, leaked?: bool, ...}
 // the kinds this version names are: bad-request (a request the adapter cannot read or that is out of range or out of order), unsupported (an op or a capability it has not),
 // not-found (a name or a handle it does not know), internal (its own failure); the tool reads any other kind as an error too, and prints it
 #ErrorReply: {id: int, error: {kind: string, message: string, ...}, ...}

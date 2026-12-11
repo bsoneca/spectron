@@ -21,18 +21,24 @@ export type InterOptions = {
   all: boolean;
   /** Events the outside world sends only in answer to an effect, to the instance that emitted it. */
   reactions: { effect: string; event: string }[];
-  /** Env events whose writer may give up on a lost race (check.cue `aborts`). */
+  /** Events whose sender may give up on a lost race (check.cue `aborts`). */
   aborts: Set<string>;
+  /** Outside-call labels a command cannot be held before (check.cue `unpausable`): points the row may leave undecided. */
+  unpausable: Set<string>;
 };
 
-export const interOptions = (check: FlowCheck | null, all: boolean): InterOptions => ({ all, reactions: check?.reactions ?? [], aborts: check?.aborts ?? new Set() });
+export const interOptions = (check: FlowCheck | null, all: boolean): InterOptions => ({ all, reactions: check?.reactions ?? [], aborts: check?.aborts ?? new Set(), unpausable: check?.unpausable ?? new Set() });
 
 type Handle = number;
 type Serial = { name: string; replies: [string, string][]; world: World; conforms: boolean };
 /** What the dry run of A (from a state) said: its outside calls, the world just before each, and which of them A can be held before. */
 type Dry = { labels: string[]; worlds: Observed[]; pausable: boolean[] };
 type Ran = {
-  ra: Reply; rb: Reply; observed: Projection; mid: Projection; giveUps: string[];
+  ra: Reply; rb: Reply; observed: Projection; giveUps: string[];
+  /** What the code held while A was parked, after B; null when B was blocked (it ended after A). */
+  mid: Projection | null;
+  /** B made no progress while A was held: A ran first, B ended after it. */
+  blocked: boolean;
   /** The state the pair left, kept, and its fingerprint: where the sequential suffix goes on from. */
   endSnap: Handle; endFp: string;
 };
@@ -40,8 +46,11 @@ type Judged = { all: Serial[]; conforming: Serial | undefined; worldIsSerial: bo
 
 const ran = (r: Reply) => r.kind === "applied" || r.kind === "refused";
 
+/** The error when a command went on after it was cancelled: the world may be written after the run was given up. */
+export const keptText = (a: Act, b: Act): string =>
+  `the code kept running after it was cancelled (A: ${describeCmd(a.cmd)}; B: ${describeCmd(b.cmd)}): it wrote, or could write, after the run was given up, so nothing more is run on it`;
+
 function hangText(where: "start" | "side" | "resume", h: Hung, k: number, label: string): string {
-  if (h.leaked) return "a command ignored the interrupt that ends a hung run: its thread is leaked";
   if (where === "start") return `A made no progress for ${h.afterMs} ms before its call number ${k}`;
   if (where === "side") return `B made no progress for ${h.afterMs} ms`;
   return `A made no progress for ${h.afterMs} ms after it was resumed before ${label}`;
@@ -74,6 +83,13 @@ export class InterReplay extends Replay {
     if (failure === null && this.stats.runs === 0) {
       const pruned = [...this.stats.pruned].reduce((n, [, c]) => n + c, 0);
       throw new ReplayError(`no pair was interleaved: no command within the prefix depth ${this.bounds.prefix} makes an outside call to stop at (${this.stats.noCall} A steps made none${pruned > 0 ? `, and ${pruned} points are not ones the adapter can hold a command at: ${this.prunedText()}` : ""}), so there is no pair and no preemption point, and the row proves nothing`);
+    }
+    // a point no run was made at, and that check.cue does not declare, leaves the row undecided: a difference could be there
+    if (failure === null) {
+      const undeclared = [...this.stats.pruned.keys()].filter((l) => !this.inter.unpausable.has(l)).sort(cmpStr);
+      if (undeclared.length > 0) {
+        throw new ReplayError(`the row is not decided: the adapter cannot hold a command before ${undeclared.map((l) => `${l} x${this.stats.pruned.get(l)}`).join(", ")}, and check.cue does not declare them in \`unpausable\``);
+      }
     }
     return failure;
   }
@@ -164,16 +180,32 @@ export class InterReplay extends Replay {
   /** An abort of an env event is a legal give-up only where check.cue declares it (`aborts`); the report then names it. Any other is a crash. */
   judged(act: Act, reply: Reply): Reply {
     const c = act.cmd;
-    if (reply.kind !== "aborted" || c.k !== "env") return reply;
+    if (reply.kind !== "aborted" || (c.k !== "env" && c.k !== "send")) return reply;
     return this.inter.aborts.has(c.event)
       ? { kind: "aborted", why: `${reply.why}; declared give-up: check.cue aborts ${c.event}` }
-      : { kind: "crashed", why: `the writer of ${c.event} gave up (${reply.why}), which check.cue does not declare in \`aborts\`` };
+      : { kind: "crashed", why: `${c.k === "env" ? "the writer of" : "the command"} ${c.event} gave up (${reply.why}), which check.cue does not declare in \`aborts\`` };
   }
 
-  /** The env event whose writer gave up and check.cue declares it may; null for any other reply. */
+  /** The event whose sender gave up and check.cue declares it may; null for any other reply. */
   private giveUp(act: Act, reply: Reply): string | null {
     const c = act.cmd;
-    return reply.kind === "aborted" && c.k === "env" && this.inter.aborts.has(c.event) ? c.event : null;
+    return reply.kind === "aborted" && (c.k === "env" || c.k === "send") && this.inter.aborts.has(c.event) ? c.event : null;
+  }
+
+  /** A held run is given up where the tool stops with it held (an error): the adapter is told, so that A leaves its port and no thread is left. What the adapter says of it is returned, if it is wrong. */
+  private async dropRun(step: string): Promise<string | null> {
+    if (this.client.held === null) return null;
+    try {
+      return await this.client.abort(step) ? "the code kept running after it was cancelled: the adapter reports a thread left running" : null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** A command made no progress (a finding), or the code kept running after it was cancelled (the world is dirty: nothing more is run on it). */
+  private over(h: Hung, where: "start" | "side" | "resume", k: number, label: string, a: Act, b: Act): never {
+    if (h.leaked) throw new ReplayError(keptText(a, b));
+    throw new HangSignal(hangText(where, h, k, label));
   }
 
   /**
@@ -196,32 +228,53 @@ export class InterReplay extends Replay {
     const label = d.labels[k - 1];
     const wireA = jsonCompact(cmdJson(a.cmd)), wireB = jsonCompact(cmdJson(b.cmd));
     const st = await this.client.start({ from: snap, cmd: wireA, variant: a.variant, now }, k, step);
-    if (st.k === "hung") throw new HangSignal(hangText("start", st.hung, k, label));
+    if (st.k === "hung") this.over(st.hung, "start", k, label, a, b);
     if (st.k === "finished") {
       await this.client.abandon();
       throw new ReplayError(`A made fewer outside calls than in its dry run (it was not parked at its call ${k} of ${describeCmd(a.cmd)}): the code is nondeterministic, so the replay cannot say anything`);
     }
+    let held: Projection;
     try {
       if (st.label !== label) throw new AdapterError(`${step}: the adapter holds A before ${JSON.stringify(st.label)}, and the call ${k} of its dry run is ${JSON.stringify(label)}: it did not stop where it was told to`);
-      const held = projectObserved(st.observe, new Map(), step);
-      if (!held.same(projectObserved(d.worlds[k - 1], new Map(), step))) {
-        throw new AdapterError(`${step}: the world the adapter holds with A stopped before call ${k} (${label}) is not the one its dry run held just before that call (${difference(projectObserved(d.worlds[k - 1], new Map(), step), held, "dry run", "held").join("; ")}): the call has been made, or A did not stop where it was told to`);
+      const dryWorld = projectObserved(d.worlds[k - 1], this.exclude, step);
+      held = projectObserved(st.observe, this.exclude, step);
+      if (!held.same(dryWorld)) {
+        throw new AdapterError(`${step}: the world the adapter holds with A stopped before call ${k} (${label}) is not the one its dry run held just before that call (${difference(dryWorld, held, "dry run", "held").join("; ")}): the call has been made, or A did not stop where it was told to`);
+      }
+      // the world as another client reads it, between start and B: the same one
+      const again = projectObserved(await this.client.observe(step), this.exclude, step);
+      if (!again.same(held)) {
+        throw new AdapterError(`${step}: an observe while A is held shows another world than the one start reported (${difference(held, again, "start", "observe").join("; ")}): the adapter shows the held run's world in one place and not in the other`);
       }
     } catch (e) {
+      const also = await this.dropRun(step);
       await this.client.abandon();
-      throw e;
+      throw also === null || !(e instanceof Error) ? e : new AdapterError(`${e.message}; also, ${also}`);
     }
     const side = await this.client.side({ cmd: wireB, variant: b.variant, now, observe: true }, step);
-    if (side.k === "hung") throw new HangSignal(hangText("side", side.hung, k, label));
-    const mid = projectObserved(side.result.observe!, this.exclude, step);
+    const blocked = side.k === "blocked";
+    const mid = side.k === "done" ? projectObserved(side.result.observe!, this.exclude, step) : null;
     const res = await this.client.resume({ observe: true, fingerprint: this.caps.fingerprint, keep: true }, step);
-    if (res.k === "hung") throw new HangSignal(hangText("resume", res.hung, k, label));
+    if (res.k === "hung") this.over(res.hung, res.hung.who === "B" ? "side" : "resume", k, label, a, b);
     const x = res.result;
+    // the calls A made from the one it was held before: the first is that one, and the world before it is the one B left (A's own, with B not run, when B was blocked)
+    const first = res.calls!;
+    if (first.labels.length < 1 || first.labels[0] !== label) {
+      await this.client.abandon();
+      throw new AdapterError(`${step}: the calls the adapter says A made after it was resumed begin with ${first.labels.length === 0 ? "nothing" : JSON.stringify(first.labels[0])}, and A was held before ${JSON.stringify(label)}: it did not resume A at the call it was held before`);
+    }
+    const before = projectObserved(first.worlds[0], this.exclude, step);
+    const want = mid ?? held;
+    if (!before.same(want)) {
+      await this.client.abandon();
+      throw new AdapterError(`${step}: the world before A's call ${k} (${label}) after it was resumed is not the one B left (${difference(want, before, "B left", "before the call").join("; ")}): A did not go on from where it was held, or B's effect is not in the code's state`);
+    }
     const ra = this.judged(a, x.reply);
-    // A's own reply is the one `resume` carries; B's is the one its step carried
-    const rb = this.judged(b, side.result.reply);
+    // A's own reply is the one `resume` carries; B's is the one its step carried, or, when B was blocked, the one `resume` carries after A's
+    const rbRaw = side.k === "done" ? side.result.reply : res.b!.reply;
+    const rb = this.judged(b, rbRaw);
     return {
-      ra, rb, observed: projectObserved(x.observe!, this.exclude, step), mid, giveUps: [this.giveUp(a, x.reply), this.giveUp(b, side.result.reply)].filter((g): g is string => g !== null),
+      ra, rb, observed: projectObserved(x.observe!, this.exclude, step), mid, blocked, giveUps: [this.giveUp(a, x.reply), this.giveUp(b, rbRaw)].filter((g): g is string => g !== null),
       endSnap: x.snap!, endFp: this.fingerprintOf(x, step),
     };
   }
@@ -260,16 +313,16 @@ export class InterReplay extends Replay {
 
   /** How a run's outcome compares with the serial orders. */
   judge(world: World, a: Act, b: Act, r: Ran, reaction: string | null): Judged {
-    const all = this.serials(world, a, b, r.ra, r.rb, r.observed, reaction !== null);
+    const all = this.serials(world, a, b, r.ra, r.rb, r.observed, reaction !== null || r.blocked);
     const conforming = all.find((s) => s.conforms);
     const worldIsSerial = r.ra.kind !== "crashed" && r.rb.kind !== "crashed" && all.some((s) => project(s.world, this.exclude).same(r.observed));
-    const stays = conforming !== undefined || worldIsSerial ? this.stayBroken(r.mid, r.observed) : null;
+    const stays = (conforming !== undefined || worldIsSerial) && r.mid !== null ? this.stayBroken(r.mid, r.observed) : null;
     const kind = stays !== null ? "STAYS" : conforming !== undefined ? "CONFORMS" : worldIsSerial ? "REPLIES_ONLY" : "NO_SERIAL_ORDER";
     return { all, conforming, worldIsSerial, stays, kind };
   }
 
-  private failure(kind: PairKind, prefix: Act[], a: Act, b: Act, k: number, label: string, reaction: string | null, detail = "", suffix: Act[] = []): InterFailure {
-    return { k: "inter", kind, prefix, a, b, callNo: k, parkedAt: label, detail, suffix, reaction };
+  private failure(kind: PairKind, prefix: Act[], a: Act, b: Act, k: number, label: string, reaction: string | null, detail = "", suffix: Act[] = [], blocked = false): InterFailure {
+    return { k: "inter", kind, prefix, a, b, callNo: k, parkedAt: label, detail, suffix, reaction, blocked };
   }
 
   private async runPair(world: World, snap: Handle, prefix: Act[], a: Act, b: Act, k: number, dry: Dry, reaction: string | null): Promise<Failure | null> {
@@ -285,7 +338,7 @@ export class InterReplay extends Replay {
     const j = this.judge(world, a, b, r, reaction);
     if (j.kind !== "CONFORMS") this.free(r.endSnap);
     if (j.stays !== null) {
-      const f = this.failure("STAYS", prefix, a, b, k, label, reaction, j.stays);
+      const f = this.failure("STAYS", prefix, a, b, k, label, reaction, j.stays, [], r.blocked);
       if (!this.inter.all) return f;
       this.firstWorldFailure ??= f;
       this.distinct.set(j.stays, (this.distinct.get(j.stays) ?? 0) + 1);
@@ -295,7 +348,7 @@ export class InterReplay extends Replay {
       // A world that is some serial order's with a reply that is not (two commands both claim the write) is the weaker difference: the first one is kept and the
       // search goes on for a world no serial order explains.
       if (j.worldIsSerial) {
-        this.repliesOnly ??= this.failure("REPLIES_ONLY", prefix, a, b, k, label, reaction);
+        this.repliesOnly ??= this.failure("REPLIES_ONLY", prefix, a, b, k, label, reaction, "", [], r.blocked);
         if (this.inter.all) {
           const first = j.all[0].replies.find(([who, kind]) => (who === "A" ? r.ra : r.rb).kind !== kind)!;
           const text = `reply to ${describeCmd((first[0] === "A" ? a : b).cmd)}: specification ${first[1]}, code ${(first[0] === "A" ? r.ra : r.rb).kind}`;
@@ -303,7 +356,7 @@ export class InterReplay extends Replay {
         }
         return null;
       }
-      const f = this.failure("NO_SERIAL_ORDER", prefix, a, b, k, label, reaction);
+      const f = this.failure("NO_SERIAL_ORDER", prefix, a, b, k, label, reaction, "", [], r.blocked);
       if (!this.inter.all) return f;
       this.firstWorldFailure ??= f;
       const crashes = [r.ra.kind === "crashed" ? `A crashed: ${showReply(r.ra)}` : null, r.rb.kind === "crashed" ? `B crashed: ${showReply(r.rb)}` : null].filter((x): x is string => x !== null);
@@ -314,7 +367,7 @@ export class InterReplay extends Replay {
     const failure = await this.bfs(j.conforming.world, r.endSnap, r.endFp, this.bounds.suffix, this.suffixSeen, null, "interleaved replay, the sequential suffix", true);
     if (failure === null) return null;
     if (failure.k !== "seq") throw new Error("a suffix search ends in a sequential difference");
-    return this.failure("SUFFIX", prefix, a, b, k, label, reaction, j.conforming.name, failure.path);
+    return this.failure("SUFFIX", prefix, a, b, k, label, reaction, j.conforming.name, failure.path, r.blocked);
   }
 }
 
@@ -333,7 +386,8 @@ const predicts = (s: Serial) => (s.replies.map(([who, k]) => `${who} ${k}`).join
 export function prunedLine(r: InterReplay): string {
   if (r.stats.pruned.size === 0) return "none pruned";
   const n = [...r.stats.pruned].reduce((t, [, c]) => t + c, 0);
-  return `${n} pruned, the adapter cannot hold a command before them: ${r.prunedText()}`;
+  const undeclared = [...r.stats.pruned.keys()].filter((l) => !r.inter.unpausable.has(l)).sort(cmpStr);
+  return `${n} pruned, the adapter cannot hold a command before them: ${r.prunedText()}; ` + (undeclared.length === 0 ? "declared in check.cue unpausable" : `not declared in check.cue unpausable: ${undeclared.join(", ")}`);
 }
 
 /** The text report of an interleaved replay: the same words as the in-process replay of the JVM library. */
@@ -389,7 +443,7 @@ async function body(out: string[], r: InterReplay, f: InterFailure) {
   out.push("");
   out.push(`A: ${describeCmd(f.a.cmd)}${variantText(f.a)}`);
   out.push(`B: ${describeCmd(f.b.cmd)}${variantText(f.b)}`);
-  out.push(`A was parked before its ${ordinal(f.callNo)} outside call (${f.parkedAt}); B ran to completion; then A resumed.`);
+  out.push(`A was parked before its ${ordinal(f.callNo)} outside call (${f.parkedAt})` + (f.kind === "HANG" ? "." : f.blocked ? "; B made no progress while A was held, so A resumed first and B ended after it (only the order A;B is serial)." : "; B ran to completion; then A resumed."));
   if (f.reaction !== null) out.push(`B answers A's effect ${f.reaction}, so only the order A;B is serial.`);
   if (f.kind === "HANG") { out.push(`HANG: ${f.detail}`); return; }
   const ranAgain = await r.runPairOnce(pre.snap!, pre.world.now, f.a, f.b, f.callNo);
@@ -403,7 +457,7 @@ async function body(out: string[], r: InterReplay, f: InterFailure) {
   out.push("");
   const serials = j.all;
   if (f.kind === "STAYS") {
-    out.push("While A was parked, after B: " + worldLineOf(ranAgain.mid));
+    out.push("While A was parked, after B: " + worldLineOf(ranAgain.mid!));
     out.push("When A resumed and finished: " + worldLineOf(ranAgain.observed));
     out.push("");
     for (const s of serials) {

@@ -38,7 +38,8 @@ class Host(
         /** The most items the host takes in one `steps`. */
         const val MAX_ITEMS = 1024
         private const val INT_MAX = Int.MAX_VALUE.toLong()
-        val CAPABILITIES = listOf("snapshot", "points", "fault", "pause", "fingerprint", "batch", "variants")
+        /** `-Dspectron.changes=false` leaves out the capability `changes`: the tool is then sent the whole world each time (the fallback, and what the measurements compare with). */
+        val CAPABILITIES = listOf("snapshot", "points", "fault", "pause", "fingerprint", "batch", "variants") + if (System.getProperty("spectron.changes") == "false") emptyList() else listOf("changes")
         /** How long a command may make no progress while the host waits for it (SPECTRON_HANG_MS, for the tests that make one hang). */
         val HANG_MS: Long = System.getenv("SPECTRON_HANG_MS")?.toLongOrNull()?.takeIf { it > 0 } ?: 2000L
         private val mapper = ObjectMapper()
@@ -61,6 +62,12 @@ class Host(
     /** The run that is held at an outside call (`start` replied `parked`), and the id the tool gave it. At most one. */
     private var held: HeldRun? = null
     private var heldId = -1L
+    private var heldWait = HANG_MS
+    /** The handle the held run was started from: it is not released while the run is held. */
+    private var heldFrom: Long? = null
+    /** The world the code showed after the last item (null when it is not known), and the world each kept handle showed: what an observation of changes is relative to. */
+    private var lastObs: World? = null
+    private var handleObs = HashMap<Long, World>()
     private var handles = HashMap<Long, Any>()
     private var nextHandle = 1L
 
@@ -90,7 +97,7 @@ class Host(
                     "reset" -> { noRun("reset"); reset(gen) }
                     "steps" -> steps(req, gen)
                     "release" -> { release(req["snaps"]); gen.writeBooleanField("ok", true) }
-                    "observe" -> { gen.writeFieldName("observe"); observe(gen, current().observe()) }
+                    "observe" -> { val w = current().observe(); if (held == null) lastObs = w; gen.writeFieldName("observe"); observe(gen, w) }
                     "start" -> start(req, gen)
                     "resume" -> resume(req, gen)
                     "abort" -> abort(req, gen)
@@ -152,7 +159,7 @@ class Host(
         val known = adapters[name] ?: throw BadRequest("no adapter $name", "not-found")
         if (mutant != null && mutant !in known) throw BadRequest("adapter $name has no mutant $mutant", "not-found")
         adapter = make(name, mutant) ?: throw BadRequest("no adapter $name", "not-found")
-        handles = HashMap()
+        handles = HashMap(); handleObs = HashMap(); lastObs = null
         g.writeBooleanField("ok", true)
     }
 
@@ -171,13 +178,21 @@ class Host(
         val h = keep(a)
         g.writeNumberField("snap", h)
         g.writeStringField("fingerprint", a.fingerprint())
-        g.writeFieldName("observe"); observe(g, a.observe())
+        val w = a.observe()
+        handleObs[h] = w; lastObs = w
+        g.writeFieldName("observe"); observe(g, w)
     }
 
     private fun keep(a: Adapter): Long { val h = nextHandle++; handles[h] = a.snapshot(); return h }
 
-    /** A handle the host does not hold is ignored: a release is of what the tool no longer needs. */
-    private fun release(snaps: JsonNode?) { snaps?.forEach { handles.remove(it.asLong()) } }
+    /** A handle the host does not hold is ignored: a release is of a handle the tool does not need; the handle a held run was started from is not released. */
+    private fun release(snaps: JsonNode?) {
+        snaps?.forEach {
+            val h = it.asLong()
+            if (held != null && h == heldFrom) throw BadRequest("the handle $h is the one the held run was started from: it is not released while the run is held")
+            handles.remove(h); handleObs.remove(h)
+        }
+    }
 
     private fun steps(req: JsonNode, g: JsonGenerator) {
         val a = current()
@@ -197,12 +212,18 @@ class Host(
 
     private fun stepItem(a: Adapter, item: JsonNode, g: JsonGenerator) {
         val from = item["from"] ?: throw BadRequest("an item has from")
-        if (from.isIntegralNumber) a.restore(handles[from.asLong()] ?: throw BadRequest("no snapshot ${from.asLong()}", "not-found"))
+        val base: World?
+        if (from.isIntegralNumber) { a.restore(handles[from.asLong()] ?: throw BadRequest("no snapshot ${from.asLong()}", "not-found")); base = handleObs[from.asLong()] }
         else if (!from.isTextual || from.asText() != "current") throw BadRequest("from is a snapshot handle or \"current\"")
+        else base = lastObs
         val command = cmd(item["cmd"] ?: throw BadRequest("an item has cmd"))
         val now = nowOf(item)
         val variant = item["variant"]?.asText() ?: ""
         val points = item["points"]
+        val obsMode = item["observe"]
+        val wantChanges = obsMode != null && obsMode.isTextual && obsMode.asText() == "changes"
+        if (obsMode != null && !wantChanges && !obsMode.isBoolean) throw BadRequest("observe is false, absent or \"changes\"")
+        if (wantChanges && base == null) throw BadRequest("observe \"changes\" is relative to the state the item starts from, and the host does not know the world it showed")
         val calls = Calls()
         val wantWorlds = item["observeCalls"]?.asBoolean() == true
         var failAt = 0
@@ -221,10 +242,39 @@ class Host(
         g.writeFieldName("reply"); reply(g, reply)
         if (!(points == null || (points.isTextual && points.asText() == "none"))) calls(g, calls)
         injected?.let { g.writeStringField("injected", it) }
-        if (item["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, a.observe()) }
+        var seen: World? = null
+        if (wantChanges) { val w = a.observe(); seen = w; changes(g, base!!, w); g.writeStringField("digest", Canon.digest(w)) }
+        else if (!(obsMode != null && obsMode.isBoolean && !obsMode.asBoolean())) { val w = a.observe(); seen = w; g.writeFieldName("observe"); observe(g, w) }
         if (item["fingerprint"]?.asBoolean() == true) g.writeStringField("fingerprint", a.fingerprint())
-        if (item["keep"]?.asBoolean() == true) g.writeNumberField("snap", keep(a))
+        if (item["keep"]?.asBoolean() == true) { val h = keep(a); g.writeNumberField("snap", h); if (seen != null) handleObs[h] = seen }
+        lastObs = seen
         g.writeEndObject()
+    }
+
+    /** `changes`: what differs from `base` in `w`: the rows added or changed (in full), the refs removed, the outbox entries added and removed (a multiset). */
+    private fun changes(g: JsonGenerator, base: World, w: World) {
+        g.writeObjectFieldStart("changes")
+        g.writeObjectFieldStart("rows")
+        for ((ref, row) in w.rows) if (base.rows[ref].let { it != row && (it == null || Canon.rowText(ref, it) != Canon.rowText(ref, row)) }) {
+            g.writeObjectFieldStart(ref.toString()); g.writeStringField("state", row.state)
+            g.writeObjectFieldStart("fields"); for ((k, v) in row.fields) if (v != null) { g.writeFieldName(k); scalar(g, v) }; g.writeEndObject(); g.writeEndObject()
+        }
+        g.writeEndObject()
+        g.writeArrayFieldStart("removed"); for (ref in base.rows.keys) if (ref !in w.rows) g.writeString(ref.toString()); g.writeEndArray()
+        if (base.outbox == w.outbox) { g.writeArrayFieldStart("outboxAdded"); g.writeEndArray(); g.writeArrayFieldStart("outboxRemoved"); g.writeEndArray(); g.writeEndObject(); return }
+        val before = base.outbox.groupBy { Canon.outText(it) }.mapValues { it.value.size }.toMutableMap()
+        val added = ArrayList<spectron.kernel.Out>()
+        for (o in w.outbox) { val t = Canon.outText(o); val n = before[t] ?: 0; if (n > 0) before[t] = n - 1 else added += o }
+        g.writeArrayFieldStart("outboxAdded"); for (o in added) outEntry(g, o); g.writeEndArray()
+        g.writeArrayFieldStart("outboxRemoved")
+        for (o in base.outbox) { val t = Canon.outText(o); val n = before[t] ?: 0; if (n > 0) { before[t] = n - 1; outEntry(g, o) } }
+        g.writeEndArray()
+        g.writeEndObject()
+    }
+
+    private fun outEntry(g: JsonGenerator, o: spectron.kernel.Out) {
+        g.writeStartObject(); g.writeStringField("ref", o.ref.toString()); g.writeStringField("effect", o.effect)
+        g.writeObjectFieldStart("payload"); for ((k, v) in o.payload) if (v != null) { g.writeFieldName(k); scalar(g, v) }; g.writeEndObject(); g.writeEndObject()
     }
 
     private fun calls(g: JsonGenerator, c: Calls) {
@@ -261,28 +311,32 @@ class Host(
     }
 
     private fun hung(g: JsonGenerator, who: String, leaked: Boolean) {
-        g.writeObjectFieldStart("hung"); g.writeStringField("who", who); g.writeNumberField("afterMs", HANG_MS); g.writeBooleanField("leaked", leaked); g.writeEndObject()
+        g.writeObjectFieldStart("hung"); g.writeStringField("who", who); g.writeNumberField("afterMs", heldWait); g.writeBooleanField("leaked", leaked); g.writeEndObject()
     }
 
-    /** `start`: from a handle (or the current state), A runs until just before its `park`-th outside call and is held there; the world it leaves is observed. */
+    /** `start`: from a handle (or the current state), A runs until just before its `park`-th outside call and is held there; the world it holds there is observed on A's own thread. */
     private fun start(req: JsonNode, g: JsonGenerator) {
         val a = current()
         noRun("start")
         val id = req["run"]?.takeIf { it.isIntegralNumber }?.asLong() ?: throw BadRequest("start has run, an integer")
         val park = req["park"]?.takeIf { it.isIntegralNumber }?.asLong()?.takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("park is a whole number of 1 or more")
+        val wait = req["hangMs"]?.let { n -> n.takeIf { it.isIntegralNumber }?.asLong()?.takeIf { it >= 1 } ?: throw BadRequest("hangMs is a whole number of milliseconds, 1 or more") } ?: HANG_MS
         val from = req["from"] ?: throw BadRequest("start has from")
-        if (from.isIntegralNumber) a.restore(handles[from.asLong()] ?: throw BadRequest("no snapshot ${from.asLong()}", "not-found"))
+        var fromHandle: Long? = null
+        if (from.isIntegralNumber) { fromHandle = from.asLong(); a.restore(handles[fromHandle] ?: throw BadRequest("no snapshot $fromHandle", "not-found")) }
         else if (!from.isTextual || from.asText() != "current") throw BadRequest("from is a snapshot handle or \"current\"")
         val command = cmd(req["cmd"] ?: throw BadRequest("start has cmd"))
         val now = nowOf(req)
         val variant = req["variant"]?.asText() ?: ""
-        val run = HeldRun(HANG_MS)
+        val run = HeldRun(wait) { a.observe() }
+        heldWait = wait
+        lastObs = null
         g.writeNumberField("run", id)
         when (val s = run.start(park) { p -> a.apply(command, now, variant, p) }) {
             is HeldRun.Started.Parked -> {
-                held = run; heldId = id
+                held = run; heldId = id; heldFrom = fromHandle
                 g.writeObjectFieldStart("parked"); g.writeStringField("label", s.label); g.writeNumberField("call", park.toLong()); g.writeEndObject()
-                g.writeFieldName("observe"); observe(g, a.observe())
+                g.writeFieldName("observe"); observe(g, s.world)
             }
             is HeldRun.Started.Finished -> {
                 g.writeObjectFieldStart("finished"); reaction(g, replyOf(s.result)); g.writeNumberField("calls", s.calls.toLong()); g.writeEndObject()
@@ -299,18 +353,22 @@ class Host(
         val points = item["points"]
         if (!(points == null || (points.isTextual && points.asText() == "none"))) throw BadRequest("item 0: B runs with points \"none\" while a run is held")
         if (item["keep"]?.asBoolean() == true) throw BadRequest("item 0: the state of a held run is not kept")
+        if (item["observe"]?.takeIf { it.isTextual } != null) throw BadRequest("item 0: B's world is observed in full while a run is held")
         val command = cmd(item["cmd"] ?: throw BadRequest("an item has cmd"))
         val now = nowOf(item)
         val variant = item["variant"]?.asText() ?: ""
-        val r = run.side { a.apply(command, now, variant, Points.NONE) }
-        if (r == null) { held = null; hung(g, "B", run.lastLeaked); return }
-        g.writeArrayFieldStart("results")
-        g.writeStartObject()
-        reaction(g, replyOf(r))
-        if (item["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, a.observe()) }
-        if (item["fingerprint"]?.asBoolean() == true) g.writeStringField("fingerprint", a.fingerprint())
-        g.writeEndObject()
-        g.writeEndArray()
+        when (val r = run.side { a.apply(command, now, variant, Points.NONE) }) {
+            is HeldRun.Side.Blocked -> { g.writeObjectFieldStart("blocked"); g.writeNumberField("afterMs", heldWait); g.writeEndObject(); return }
+            is HeldRun.Side.Done -> {
+                g.writeArrayFieldStart("results")
+                g.writeStartObject()
+                reaction(g, replyOf(r.result))
+                if (item["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, a.observe()) }
+                if (item["fingerprint"]?.asBoolean() == true) g.writeStringField("fingerprint", a.fingerprint())
+                g.writeEndObject()
+                g.writeEndArray()
+            }
+        }
     }
 
     private fun theRun(req: JsonNode): HeldRun {
@@ -320,20 +378,27 @@ class Host(
         return run
     }
 
-    /** `resume`: A continues from the call it was held before, to its end. */
+    /** `resume`: A continues from the call it was held before, to its end (and B, when it was blocked, ends after it). */
     private fun resume(req: JsonNode, g: JsonGenerator) {
         val a = current()
         val run = theRun(req)
         g.writeNumberField("run", heldId)
-        held = null
+        held = null; heldFrom = null
         when (val e = run.resume()) {
-            is HeldRun.Ended.Hung -> hung(g, "A", e.leaked)
+            is HeldRun.Ended.Hung -> hung(g, e.who, e.leaked)
             is HeldRun.Ended.Finished -> {
                 g.writeObjectFieldStart("finished")
                 reaction(g, replyOf(e.result))
-                if (req["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, a.observe()) }
+                val w = a.observe()
+                if (req["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, w) }
                 if (req["fingerprint"]?.asBoolean() == true) g.writeStringField("fingerprint", a.fingerprint())
-                if (req["keep"]?.asBoolean() == true) g.writeNumberField("snap", keep(a))
+                if (req["keep"]?.asBoolean() == true) { val h = keep(a); g.writeNumberField("snap", h); handleObs[h] = w }
+                if (req["observeCalls"]?.asBoolean() == true) {
+                    g.writeArrayFieldStart("calls")
+                    for ((label, world) in e.calls) { g.writeStartObject(); g.writeStringField("label", label); g.writeFieldName("observe"); observe(g, world); g.writeEndObject() }
+                    g.writeEndArray()
+                }
+                if (e.b != null) { g.writeObjectFieldStart("b"); reaction(g, replyOf(e.b)); if (req["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, w) }; g.writeEndObject() }
                 g.writeEndObject()
             }
         }
@@ -342,7 +407,8 @@ class Host(
     /** `abort`: the held A leaves its port with Cancelled: the call it was held before is never made. The code is left as the run left it: the next request is a `reset` or a `from`. */
     private fun abort(req: JsonNode, g: JsonGenerator) {
         val run = theRun(req)
-        held = null
+        g.writeNumberField("run", heldId)
+        held = null; heldFrom = null
         val clean = run.abort()
         g.writeBooleanField("ok", true)
         if (!clean) g.writeBooleanField("leaked", true)

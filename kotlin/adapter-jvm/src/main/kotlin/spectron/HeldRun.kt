@@ -1,42 +1,56 @@
 package spectron
 
+import spectron.kernel.World
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * One command A, held at an outside call across several requests of the protocol (`start`, a `steps` for B, `resume` or `abort`): the same hand-over as [Scheduler],
  * with the caller's side split in time. A runs on a thread of its own and is parked before its k-th outside call; B runs on a second thread while A is parked; exactly one
- * thread runs at a time, and every hand-over is a SynchronousQueue. A command that makes no progress for [waitMs] is reported, never waited for for ever, and its threads are
+ * thread runs at a time, and every hand-over is a SynchronousQueue. A command that makes no progress for [waitMs] is reported, never waited for for ever. B that makes no progress
+ * while A is held is `blocked` (it waits for what A holds), not hung: A is resumed first, and B ends after it. Only when nothing goes on then is the run hung, and its threads are
  * unwound: a parked A is cancelled (it leaves its port with [Cancelled], so what it holds is released), then both threads are interrupted and joined.
  */
-class HeldRun(private val waitMs: Long) {
+class HeldRun(private val waitMs: Long, private val observe: () -> World) {
     sealed interface Started {
-        /** A is held before the outside call it was told to stop at: the call has not been made. */
-        data class Parked(val label: String) : Started
+        /** A is held before the outside call it was told to stop at: the call has not been made. `world` is what the code holds there, observed on A's own thread. */
+        data class Parked(val label: String, val world: World) : Started
 
         /** A ended with fewer outside calls than k: `calls` of them. */
         data class Finished(val result: Ran<Reply>, val calls: Int) : Started
 
-        /** A made no progress for the wait, before its k-th call. `leaked`: a thread did not end when the run was unwound. */
+        /** A made no progress for the wait, before its k-th call. */
         data class Hung(val leaked: Boolean) : Started
     }
 
-    /** `result` null: the thread made no progress for the wait (the run is unwound and over). */
+    sealed interface Side {
+        data class Done(val result: Ran<Reply>) : Side
+        /** B made no progress for the wait while A was held. */
+        data object Blocked : Side
+    }
+
     sealed interface Ended {
-        data class Finished(val result: Ran<Reply>) : Ended
-        data class Hung(val leaked: Boolean) : Ended
+        /** A ended; `b` is B's result when B was blocked (it ended after A); `calls` are the calls A made from the one it was held before, each with the world just before it. */
+        data class Finished(val result: Ran<Reply>, val b: Ran<Reply>?, val calls: List<Pair<String, World>>) : Ended
+        data class Hung(val who: String, val leaked: Boolean) : Ended
     }
 
     private sealed interface Msg
-    private data class Parked(val label: String) : Msg
+    private data class Parked(val label: String, val world: World) : Msg
     private data class Finished(val result: Ran<Reply>) : Msg
 
     private val toCaller = SynchronousQueue<Msg>()
     private val toA = SynchronousQueue<Boolean>()
     private val calls = AtomicInteger()
+    private val after = java.util.Collections.synchronizedList(ArrayList<Pair<String, World>>())
+    private val bQueue = SynchronousQueue<Ran<Reply>>()
     private var thread: Thread? = null
     private var bThread: Thread? = null
+    private var blocked = false
+    private val cancelled = AtomicBoolean()
+    private val kept = AtomicBoolean()
 
     @Volatile private var parked = false
 
@@ -48,67 +62,74 @@ class HeldRun(private val waitMs: Long) {
         val t = Thread({
             try {
                 val value = a(Points { label ->
-                    if (calls.incrementAndGet() == k) {
+                    if (cancelled.get()) { kept.set(true); throw Cancelled() }
+                    val n = calls.incrementAndGet()
+                    if (n == k) {
+                        val w = observe()
                         parked = true
-                        toCaller.put(Parked(label))
+                        toCaller.put(Parked(label, w))
                         val go = toA.take()
                         parked = false
                         if (!go) throw Cancelled()
-                    }
+                        after += label to observe()
+                    } else if (n > k) after += label to observe()
                 })
+                if (cancelled.get()) kept.set(true)
                 toCaller.put(Finished(Ran.Ok(value)))
             } catch (e: InterruptedException) {
                 // the run was given up
             } catch (e: Cancelled) {
                 // likewise
             } catch (t: Throwable) {
+                if (cancelled.get()) kept.set(true)
                 try { toCaller.put(Finished(Ran.Failed(t))) } catch (_: InterruptedException) { }
             }
         }, "spectron-A")
         t.isDaemon = true
         thread = t
         t.start()
-        val first = toCaller.poll(waitMs, TimeUnit.MILLISECONDS)
-        return when (first) {
+        return when (val first = toCaller.poll(waitMs, TimeUnit.MILLISECONDS)) {
             null -> Started.Hung(!unwind())
-            is Parked -> Started.Parked(first.label)
+            is Parked -> Started.Parked(first.label, first.world)
             is Finished -> Started.Finished(first.result, calls.get())
         }
     }
 
-    /** B, to its end, while A is held; null when B made no progress for the wait (the run is then unwound: see [lastLeaked]). */
-    fun side(b: () -> Reply): Ran<Reply>? {
-        val queue = SynchronousQueue<Ran<Reply>>()
+    /** B, to its end, while A is held; `Blocked` when B made no progress for the wait (it is left running: A is resumed next, and B ends after it). */
+    fun side(b: () -> Reply): Side {
         val t = Thread({
             try {
                 val r = try { Ran.Ok(b()) } catch (e: InterruptedException) { return@Thread } catch (e: Throwable) { Ran.Failed(e) }
-                queue.put(r)
+                bQueue.put(r)
             } catch (_: InterruptedException) { }
         }, "spectron-B")
         t.isDaemon = true
         bThread = t
         t.start()
-        val r = queue.poll(waitMs, TimeUnit.MILLISECONDS)
-        if (r == null) { lastLeaked = !unwind(); return null }
+        val r = bQueue.poll(waitMs, TimeUnit.MILLISECONDS)
+        if (r == null) { blocked = true; return Side.Blocked }
         bThread = null
-        return r
+        return Side.Done(r)
     }
 
-    /** Whether the last unwind left a thread running. */
+    /** Whether the last unwind left a thread running, or a command that went on after it was cancelled. */
     var lastLeaked = false
         private set
 
-    /** A continues after B, to its end. */
+    /** A continues after B, to its end; when B was blocked, B ends after A. */
     fun resume(): Ended {
-        if (!toA.offer(true, waitMs, TimeUnit.MILLISECONDS)) return Ended.Hung(!unwind())
-        return when (val second = toCaller.poll(waitMs, TimeUnit.MILLISECONDS)) {
-            null -> Ended.Hung(!unwind())
-            is Finished -> Ended.Finished(second.result)
-            is Parked -> throw IllegalStateException("A parked twice")
+        if (!toA.offer(true, waitMs, TimeUnit.MILLISECONDS)) return Ended.Hung("A", !unwind())
+        val second = toCaller.poll(waitMs, TimeUnit.MILLISECONDS) ?: return Ended.Hung("A", !unwind())
+        check(second is Finished) { "A parked twice" }
+        var b: Ran<Reply>? = null
+        if (blocked) {
+            b = bQueue.poll(waitMs, TimeUnit.MILLISECONDS) ?: return Ended.Hung("B", !unwind())
+            bThread = null
         }
+        return Ended.Finished(second.result, b, synchronized(after) { ArrayList(after) })
     }
 
-    /** Ends a run: a held A leaves its port with [Cancelled], so the call it was stopped before is never made. True when no thread is left. */
+    /** Ends a run: a held A leaves its port with [Cancelled], so the call it was stopped before is never made. True when no thread is left and no command went on. */
     fun abort(): Boolean = unwind()
 
     private fun unwind(): Boolean {
@@ -116,14 +137,10 @@ class HeldRun(private val waitMs: Long) {
         val b = bThread
         // a held A is cancelled first: it unwinds at its port and lets go of what it holds, so that a B waiting for it can go on and end
         val held = parked
-        if (held) toA.offer(false, waitMs, TimeUnit.MILLISECONDS)
-        if (a != null && a.isAlive) {
-            if (!held) a.interrupt()
-            a.join(waitMs)
-            if (a.isAlive) { a.interrupt(); a.join(waitMs) }
-        }
-        if (b != null && b.isAlive) { b.interrupt(); b.join(waitMs) }
-        val left = listOfNotNull(a, b).any { it.isAlive }
+        if (held) { cancelled.set(true); toA.offer(false, waitMs, TimeUnit.MILLISECONDS) }
+        if (a != null) endThread(a, waitMs)
+        if (b != null) endThread(b, waitMs)
+        val left = listOfNotNull(a, b).any { it.isAlive } || kept.get()
         lastLeaked = left
         parked = false
         thread = null; bThread = null

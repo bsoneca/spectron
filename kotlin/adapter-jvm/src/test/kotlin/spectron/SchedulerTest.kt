@@ -95,4 +95,20 @@ class SchedulerTest {
         assertNull(r.parkedAt)
         assertEquals(listOf("A0", "B"), log)
     }
+
+    @Test fun aSecondCommandThatWaitsForTheHeldOneIsBlockedAResumesFirstAndBEndsAfterIt() {
+        val log = Collections.synchronizedList(mutableListOf<String>())
+        val lock = java.util.concurrent.locks.ReentrantLock()
+        val r = Scheduler(300).interleave(1,
+            { p -> lock.lockInterruptibly(); try { log += "A0"; p.point("Port.one"); log += "A1"; "a" } finally { lock.unlock() } },
+            { lock.lockInterruptibly(); try { log += "B"; "b" } finally { lock.unlock() } }, { log += "between" })
+        assertEquals(true, r.blocked)
+        assertEquals(listOf("A0", "A1", "B"), log)
+        assertEquals(0, liveSchedulerThreads())
+    }
+
+    @Test fun aCommandThatSwallowsTheCancellationAndGoesOnIsKeptRunningNotACleanRun() {
+        val e = assertFailsWith<KeptRunning> { Scheduler(200).interleave<Unit, Unit>(1, { p -> try { p.point("Port.one") } catch (t: Throwable) { }; p.point("Port.two") }, { }, { throw IllegalStateException("the hook failed") }) }
+        assertTrue(e.message!!.contains("went on running"))
+    }
 }

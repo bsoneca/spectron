@@ -41,6 +41,8 @@ data class InterFailure(
     val detail: String = "", val suffix: List<Act> = emptyList(),
     /** The effect of A that B answers (B is a reaction): only the order A;B is serial. */
     val reaction: String? = null,
+    /** B made no progress while A was held (it waits for what A holds): A ran first, then B, and only the order A;B is serial. */
+    val blocked: Boolean = false,
 ) : Failure
 
 /** The first command that, with its k-th outside call failing before it reached the outside, left what `rule` forbids. */
@@ -248,11 +250,15 @@ class Replay(
 
     /** An abort of an env event is a legal give-up only where check.cue declares it (`aborts`); the report then names it. Any other is a crash. */
     fun judged(act: Act, reply: Reply): Reply {
-        val c = act.cmd
-        if (reply !is Reply.Aborted || c !is Cmd.Env) return reply
-        return if (c.event in aborts) Reply.Aborted("${reply.why}; declared give-up: check.cue aborts ${c.event}")
-        else Reply.Crashed("the writer of ${c.event} gave up (${reply.why}), which check.cue does not declare in `aborts`")
+        val event = eventOf(act) ?: return reply
+        if (reply !is Reply.Aborted) return reply
+        val who = if (act.cmd is Cmd.Env) "the writer of $event" else "the command $event"
+        return if (event in aborts) Reply.Aborted("${reply.why}; declared give-up: check.cue aborts $event")
+        else Reply.Crashed("$who gave up (${reply.why}), which check.cue does not declare in `aborts`")
     }
+
+    /** The event a command sends or an env writer makes: the name `aborts` declares. */
+    private fun eventOf(act: Act): String? = when (val c = act.cmd) { is Cmd.Env -> c.event; is Cmd.Send -> c.event; else -> null }
 
     private fun pairs(world: World, snap: Any, prefix: List<Act>): Failure? {
         val now = world.now.toInt()
@@ -325,7 +331,7 @@ class Replay(
             .let { (who, kind) -> "${(if (who == "A") a else b).cmd.describe()}: specification $kind, code ${(if (who == "A") ran.ra else ran.rb).kind()}" }
 
     /** Runs the pair once, parked at the k-th call of A; the result as the report needs it. */
-    class Ran2(val ra: Reply, val rb: Reply, val observed: Projection, val mid: Projection, val giveUps: List<String> = emptyList())
+    class Ran2(val ra: Reply, val rb: Reply, val observed: Projection, val mid: Projection?, val giveUps: List<String> = emptyList(), val blocked: Boolean = false)
 
     fun runPairOnce(snap: Any, now: Int, a: Act, b: Act, k: Int): Ran2 {
         adapter.restore(snap)
@@ -333,13 +339,13 @@ class Replay(
         val r = scheduler.interleave(k, { p -> adapter.apply(a.cmd, now, a.variant, p) }, { adapter.apply(b.cmd, now, b.variant, Points.NONE) }, { mid = adapter.observe().project(exclude) })
         if (r.parkedAt == null) throw ReplayError("A made fewer outside calls than in its dry run (it was not parked at its call $k of ${a.cmd.describe()}): the code is nondeterministic, so the replay cannot say anything")
         val ra = reply(r.a); val rb = reply(r.b)
-        return Ran2(judged(a, ra), judged(b, rb), adapter.observe().project(exclude), mid!!, listOfNotNull(giveUp(a, ra), giveUp(b, rb)))
+        return Ran2(judged(a, ra), judged(b, rb), adapter.observe().project(exclude), if (r.blocked) null else mid, listOfNotNull(giveUp(a, ra), giveUp(b, rb)), r.blocked)
     }
 
     /** The env event whose writer gave up and check.cue declares it may (`aborts`); null for any other reply. */
     private fun giveUp(act: Act, reply: Reply): String? {
-        val c = act.cmd
-        return if (reply is Reply.Aborted && c is Cmd.Env && c.event in aborts) c.event else null
+        val event = eventOf(act) ?: return null
+        return if (reply is Reply.Aborted && event in aborts) event else null
     }
 
     /** A row that sat in a `stays` state while A was parked (after B) and is in another at the end: "<property>: <ref> left <state> for <state>". */
@@ -355,14 +361,16 @@ class Replay(
     private fun runPair(world: World, snap: Any, prefix: List<Act>, a: Act, b: Act, k: Int, label: String, reaction: String? = null): Failure? {
         val ran = try { runPairOnce(snap, world.now.toInt(), a, b, k) } catch (h: SchedulerHang) {
             return InterFailure(PairKind.HANG, prefix, a, b, k, label, h.message ?: "hang", reaction = reaction)
+        } catch (e: KeptRunning) {
+            throw ReplayError("the code kept running after it was cancelled (A: ${a.cmd.describe()}; B: ${b.cmd.describe()}): it wrote, or could write, after the run was given up, so nothing more is run on it")
         }
         for (e in ran.giveUps) stats.giveUps.merge(e, 1L, Long::plus)
-        val all = serials(world, a, b, ran.ra, ran.rb, ran.observed, causal = reaction != null)
+        val all = serials(world, a, b, ran.ra, ran.rb, ran.observed, causal = reaction != null || ran.blocked)
         val conforming = all.firstOrNull { it.conforms }
         val worldIsSerial = ran.ra !is Reply.Crashed && ran.rb !is Reply.Crashed && all.any { it.world.project(exclude) == ran.observed }
-        if (conforming != null || worldIsSerial) {
+        if ((conforming != null || worldIsSerial) && ran.mid != null) {
             stayBroken(ran.mid, ran.observed)?.let { text ->
-                val f = InterFailure(PairKind.STAYS, prefix, a, b, k, label, text, reaction = reaction)
+                val f = InterFailure(PairKind.STAYS, prefix, a, b, k, label, text, reaction = reaction, blocked = ran.blocked)
                 if (!this.all) return f
                 if (firstWorldFailure == null) firstWorldFailure = f
                 distinct.merge(text, 1, Int::plus)
@@ -373,11 +381,11 @@ class Replay(
             // A world that is some serial order's with a reply that is not (two commands both claim the write) is the weaker
             // difference: the first one is kept and the search goes on for a world no serial order explains.
             if (worldIsSerial) {
-                if (repliesOnly == null) repliesOnly = InterFailure(PairKind.REPLIES_ONLY, prefix, a, b, k, label, reaction = reaction)
+                if (repliesOnly == null) repliesOnly = InterFailure(PairKind.REPLIES_ONLY, prefix, a, b, k, label, reaction = reaction, blocked = ran.blocked)
                 if (this.all) distinct.merge("reply to ${firstReplyMismatch(all, ran, a, b)}", 1, Int::plus)
                 return null
             }
-            val f = InterFailure(PairKind.NO_SERIAL_ORDER, prefix, a, b, k, label, reaction = reaction)
+            val f = InterFailure(PairKind.NO_SERIAL_ORDER, prefix, a, b, k, label, reaction = reaction, blocked = ran.blocked)
             if (!this.all) return f
             if (firstWorldFailure == null) firstWorldFailure = f
             distinct.merge(all.map { ReplayReport.difference(it.world.project(exclude), ran.observed).firstOrNull() }.first()
@@ -385,7 +393,7 @@ class Replay(
             return null
         }
         val failure = bfs(conforming.world, adapter.snapshot(), adapter.fingerprint(), bounds.suffix, emptyList(), suffixSeen, true) as SeqFailure? ?: return null
-        return InterFailure(PairKind.SUFFIX, prefix, a, b, k, label, conforming.name, failure.path, reaction)
+        return InterFailure(PairKind.SUFFIX, prefix, a, b, k, label, conforming.name, failure.path, reaction, ran.blocked)
     }
 
     /** The replies of the code and the specification along a path, for reports: the code is reset and run again. */

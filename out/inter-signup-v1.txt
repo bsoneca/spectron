@@ -1,6 +1,7 @@
 Replay of signup-v1 against signup, rules v1 (flows/signup/v1.json), interleaved (one preemption)
 bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 3 prefix + 2 suffix
 product states visited: 2 in the prefix search + 190 in suffixes; commands replayed: 391; pairs run: 5, as 23 pair x point runs (none pruned); A steps with no outside call: 8; reaction pairs: 0, as 0 runs
+declared give-ups (check.cue aborts): check_contact x1
 
 Verdict: DIFFERS (interleaved)
 
@@ -12,7 +13,7 @@ world after the prefix: t=0  signup/1 opened {contact=7, trusted=false}
 A: send signup/1 check_contact
 B: send signup/1 check_contact
 A was parked before its 3rd outside call (ContactCheckRepository.findLatestByContactAndStatusSince); B ran to completion; then A resumed.
-code replies: A aborted (DuplicateKeyException: signup_id 00000000-0000-0000-0000-000000000001); B applied
+code replies: A aborted (DuplicateKeyException: signup_id 00000000-0000-0000-0000-000000000001; declared give-up: check.cue aborts check_contact); B applied
 
 serial order B alone (A did not run) predicts: B applied
     predicted                                                                      | observed

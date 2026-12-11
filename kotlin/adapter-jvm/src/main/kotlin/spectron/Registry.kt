@@ -43,7 +43,8 @@ private val builds: Map<String, Build> = mapOf(
     "cancel-fixed" to cancel(guardTransient = true),
     "cancel-fixed-env-rw" to cancel(guardTransient = true, envWriter = EnvWriter.READ_THEN_WRITE), // the other writers read, then write what the row holds
     "cancel-fixed-env-cas" to cancel(guardTransient = true, envWriter = EnvWriter.CONDITIONAL),     // the other writers write only if the row is as they read it
-    "cancel-fixed-locked" to Build(emptyList()) { name, flip -> Locked(cancel(guardTransient = true).make(name, flip)) }, // the same cancel under one lock held across a whole command: a pair at a point is a deadlock
+    "cancel-fixed-locked" to Build(emptyList()) { name, flip -> Locked(cancel(guardTransient = true).make(name, flip)) }, // the same cancel under one lock held across a whole command: the second command waits, the pair runs as A;B
+    "cancel-fixed-cycle" to Build(emptyList()) { name, flip -> LockCycle(cancel(guardTransient = true).make(name, flip)) }, // the same cancel with two locks taken in opposite orders: a pair at a point is a real deadlock
     "cancel-fixed-suspend" to cancel(guardTransient = true, suspend = true), // the same cancel as cancel-fixed, as a suspend use case over a repository that really suspends
 )
 

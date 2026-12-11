@@ -320,14 +320,15 @@ transcript seq-defect "--refuse ack" -- --mode seq --depth 4
 transcript fault-retryable "--calls Port.a" -- --mode fault --check "$work/transcript-fault.check.json"
 pausing="--caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a"
 tprog=ts/tests/programs/race.json transcript inter-park "$pausing" -- --mode inter --depth 9 --prefix 0 --suffix 0
-tprog=ts/tests/programs/race.json tmode=deadlock transcript inter-hang "$pausing" -- --mode inter --depth 9 --prefix 0 --suffix 0
+tprog=ts/tests/programs/race.json tmode=deadlock transcript inter-hang "$pausing --lock" -- --mode inter --depth 9 --prefix 0 --suffix 0 --hang-ms 100
+transcript seq-changes "--caps snapshot,points,fingerprint,batch,variants,changes" -- --mode seq --depth 2
 echo "ok   docs/transcripts/*.txt are current"
-for f in seq-defect fault-retryable inter-park inter-hang; do
+for f in seq-defect fault-retryable inter-park inter-hang seq-changes; do
   jq -Rrn '[inputs] as $l | range(0; $l | length; 2) | ($l[.][2:] | fromjson | .op) as $op | ($l[. + 1][2:]) as $r
-    | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
+    | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("blocked")) then "BlockedReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
   sed -n 's/^> //p' "docs/transcripts/$f.txt" >"$work/$f.requests.jsonl"
   cue vet -c -d '#Request' schema/adapter.cue "$work/$f.requests.jsonl"
-  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply HungReply StartParkedReply StartFinishedReply ResumeReply AbortReply ErrorReply; do
+  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply BlockedReply HungReply StartParkedReply StartFinishedReply ResumeReply AbortReply ErrorReply; do
     awk -F'\t' -v d="$def" '$1 == d { print $2 }' "$work/$f.replies.tsv" >"$work/$f.$def.jsonl"
     [[ -s "$work/$f.$def.jsonl" ]] && cue vet -c -d "#$def" schema/adapter.cue "$work/$f.$def.jsonl"
   done
@@ -528,29 +529,49 @@ printf '{"spec":"%s","covers":{"order":"all"}}\n' "$work/quote-spec.txt" >"$work
 { ! grep -q 'QUOTEDWORD' "$work/quote.err" && grep -q 'not JSON' "$work/quote.err"; } || { echo "FAIL: an error quotes the program a header points to"; cat "$work/quote.err"; exit 1; }
 echo "ok   an error does not quote the file a trace header points to"
 echo
-echo "== interleavings: a command that blocks on what a held one holds is a finding, and the adapters that lie about holding a command"
-# the code under one lock held across a whole command (cancel-fixed-locked): a pair at a point is a deadlock. In process and through the adapter protocol the row ends with exit 1, HANG, the pair and the point,
-# within the limit, with the same report; no process of the host is left, and the host has no thread of the run left (its own unit tests say that thread by thread)
+echo "== interleavings: a lock is not a hang, a real cycle is, and the adapters that lie about holding a command"
+# a smaller cancel (one value each of the two instants) keeps the pairs few: every pair of the locked code waits for the time a command may make no progress
+jq '.bounds.values.canceled_at=[0] | .bounds.values.shipped_at=[1]' flows/cancel/cancel.json >"$work/cancel-small.json"
+hold="--prefix 1 --suffix 0 --hang-ms 40"
+# the code under one lock held across a whole command (cancel-fixed-locked): the second command waits for the first and ends after it, so the pair is judged as the order A;B and conforms.
+# In process and through the adapter protocol the report is the same, and no process of the host is left
 lock_tag="spectron-host-locked-$$"
 lock_cmd="$java -Xmx2g -Dspectron.tag=$lock_tag -jar $host_jar"
-jc=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed-locked --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --out "$work/locked.jvm.txt" >/dev/null 2>"$work/locked.jvm.err" || jc=$?
-bc=0; "$spectron" replay --adapter cancel-fixed-locked --adapter-cmd "$lock_cmd" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --out "$work/locked.bin.txt" >/dev/null 2>"$work/locked.bin.err" || bc=$?
-[[ "$jc" == 1 && "$bc" == 1 ]] || { echo "FAIL: a pair that deadlocks: exit $jc in process and $bc through the adapter protocol, wanted 1"; tail -3 "$work/locked.jvm.err" "$work/locked.bin.err"; exit 1; }
-grep -qE '^HANG: B made no progress for [0-9]+ ms$' "$work/locked.bin.txt" || { echo "FAIL: the deadlock is not reported as a HANG naming B"; head -30 "$work/locked.bin.txt"; exit 1; }
-sed '/^Adapter: /d' "$work/locked.bin.txt" | cmp -s - "$work/locked.jvm.txt" || { echo "FAIL: the deadlock report differs between the two paths"; diff <(sed '/^Adapter: /d' "$work/locked.bin.txt") "$work/locked.jvm.txt" | head -6; exit 1; }
-! pgrep -f -- "spectron.tag=$lock_tag" >/dev/null || { echo "FAIL: the host of a deadlocked pair is still running"; pgrep -fl -- "spectron.tag=$lock_tag"; exit 1; }
-echo "ok   a pair that deadlocks (B blocks on the lock A holds): exit 1, $(grep -m1 '^HANG: ' "$work/locked.bin.txt"), the same report on both paths, no host process left"
+jc=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed-locked --spec "$work/cancel-small.json" --mode inter --check flows/cancel/check.json $hold --out "$work/locked.jvm.txt" >/dev/null 2>"$work/locked.jvm.err" || jc=$?
+bc=0; "$spectron" replay --adapter cancel-fixed-locked --adapter-cmd "$lock_cmd" --spec "$work/cancel-small.json" --mode inter --check flows/cancel/check.json $hold --out "$work/locked.bin.txt" >/dev/null 2>"$work/locked.bin.err" || bc=$?
+[[ "$jc" == 0 && "$bc" == 0 ]] || { echo "FAIL: a lock that serialises the pair: exit $jc in process and $bc through the adapter protocol, wanted 0"; tail -3 "$work/locked.jvm.err" "$work/locked.bin.err"; exit 1; }
+grep -q '^Verdict: CONFORMS' "$work/locked.bin.txt" && ! grep -q '^HANG' "$work/locked.bin.txt" || { echo "FAIL: a lock that serialises the pair is not CONFORMS"; head -30 "$work/locked.bin.txt"; exit 1; }
+sed '/^Adapter: /d' "$work/locked.bin.txt" | cmp -s - "$work/locked.jvm.txt" || { echo "FAIL: the report of the locked code differs between the two paths"; diff <(sed '/^Adapter: /d' "$work/locked.bin.txt") "$work/locked.jvm.txt" | head -6; exit 1; }
+! pgrep -f -- "spectron.tag=$lock_tag" >/dev/null || { echo "FAIL: the host of a locked pair is still running"; pgrep -fl -- "spectron.tag=$lock_tag"; exit 1; }
+echo "ok   a lock held across a whole command (B waits for A and ends after it): exit 0, $(grep -m1 '^Verdict: ' "$work/locked.bin.txt"), the same report on both paths, no host process left"
+# two locks taken in opposite orders (cancel-fixed-cycle): B waits for what A holds and A, once resumed, for what B holds: nothing goes on. Exit 1, HANG on A, the pair and the point, the same report on both paths
+cyc_tag="spectron-host-cycle-$$"
+cyc_cmd="$java -Xmx2g -Dspectron.tag=$cyc_tag -jar $host_jar"
+jc=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed-cycle --spec "$work/cancel-small.json" --mode inter --check flows/cancel/check.json $hold --out "$work/cycle.jvm.txt" >/dev/null 2>"$work/cycle.jvm.err" || jc=$?
+bc=0; "$spectron" replay --adapter cancel-fixed-cycle --adapter-cmd "$cyc_cmd" --spec "$work/cancel-small.json" --mode inter --check flows/cancel/check.json $hold --out "$work/cycle.bin.txt" >/dev/null 2>"$work/cycle.bin.err" || bc=$?
+[[ "$jc" == 1 && "$bc" == 1 ]] || { echo "FAIL: a pair that is a real deadlock: exit $jc in process and $bc through the adapter protocol, wanted 1"; tail -3 "$work/cycle.jvm.err" "$work/cycle.bin.err"; exit 1; }
+grep -qE '^HANG: A made no progress for 40 ms after it was resumed before ' "$work/cycle.bin.txt" || { echo "FAIL: the cycle is not reported as a HANG naming A"; head -30 "$work/cycle.bin.txt"; exit 1; }
+sed '/^Adapter: /d' "$work/cycle.bin.txt" | cmp -s - "$work/cycle.jvm.txt" || { echo "FAIL: the cycle report differs between the two paths"; diff <(sed '/^Adapter: /d' "$work/cycle.bin.txt") "$work/cycle.jvm.txt" | head -6; exit 1; }
+! pgrep -f -- "spectron.tag=$cyc_tag" >/dev/null || { echo "FAIL: the host of a deadlocked pair is still running"; pgrep -fl -- "spectron.tag=$cyc_tag"; exit 1; }
+echo "ok   a pair that deadlocks (B holds what A needs and A what B needs): exit 1, $(grep -m1 '^HANG: ' "$work/cycle.bin.txt"), the same report on both paths, no host process left"
 # the scripted adapter's lies about holding a command (docs/adapter-protocol.md, Trust): each is exit 2 or a difference where the tool can tell, and two cannot be told
 printf '%s\n' '{"replay":{"depth":9,"interleave":{"prefix":2,"suffix":2}},"reactions":[{"effect":"charge","event":"receipt"}],"aborts":["expire"]}' >"$work/race.check.json"
 for lie in "park-ran-call||2|is not the one its dry run held just before that call" "wrong-point||2|it did not stop where it was told to" "never-park||2|made fewer outside calls than in its dry run" \
-           "deadlock||1|HANG: B made no progress" "deadlock-silent||2|did not answer steps" "same-observation||1|matches no serial order" "b-before-park|--early-effects|1|matches no serial order" \
+           "deadlock|--lock|1|HANG: A made no progress for 40 ms after it was resumed" "b-never-ends|--lock|1|HANG: B made no progress for 40 ms" "kept-running|--lock|2|the code kept running after it was cancelled" \
+           "start-hung-no-run||2|names the run undefined" "resume-wrong-label||2|it did not resume A at the call it was held before" "resume-stale-world||2|A did not go on from where it was held" "noise-held||2|is not the one its dry run held just before that call" \
+           "deadlock-silent||2|did not answer steps" "same-observation||1|matches no serial order" "b-before-park|--early-effects|1|matches no serial order" \
            "resume-unasked|--early-effects|0|Verdict: CONFORMS"; do
   IFS='|' read -r mode extra want text <<<"$lie"; tag="spectron-fake-$$-lie-$mode"; code=0
-  "$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake "$mode" "$tag" --caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a,Port.b $extra)" --spec ts/tests/programs/race.json --mode inter --depth 9 --prefix 2 --adapter-timeout 4000 --check "$work/race.check.json" --out "$work/lie-$mode.txt" >/dev/null 2>"$work/lie-$mode.err" || code=$?
+  "$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake "$mode" "$tag" --caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a,Port.b $extra)" --spec ts/tests/programs/race.json --mode inter --depth 9 --prefix 2 --adapter-timeout 4000 --hang-ms 40 --check "$work/race.check.json" --out "$work/lie-$mode.txt" >/dev/null 2>"$work/lie-$mode.err" || code=$?
   { [[ "$code" == "$want" ]] && grep -qF -- "$text" "$work/lie-$mode.txt" "$work/lie-$mode.err"; } || { echo "FAIL: the lie $mode: exit $code, wanted $want with: $text"; head -5 "$work/lie-$mode.err"; exit 1; }
   ! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: the lie $mode: the adapter is still running"; exit 1; }
   echo "ok   lie $mode: exit $code ($text), no process left"
 done
+# the tool tells the adapter to give a run up where it stops with one held (an error of the row): the scripted adapter writes each abort it is sent
+rm -f "$work/abort.log"; code=0
+"$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake park-ran-call "spectron-fake-$$-abort" --caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a,Port.b --abort-log "$work/abort.log")" --spec ts/tests/programs/race.json --mode inter --depth 9 --prefix 2 --adapter-timeout 4000 --hang-ms 40 --check "$work/race.check.json" --out "$work/abort.txt" >/dev/null 2>"$work/abort.err" || code=$?
+{ [[ "$code" == 2 ]] && grep -qx 'abort 1' "$work/abort.log"; } || { echo "FAIL: a run held when the row stopped was not given up over the wire (exit $code, abort log: $(cat "$work/abort.log" 2>/dev/null))"; exit 1; }
+echo "ok   a row that stops with a run held sends abort (the adapter received: $(head -1 "$work/abort.log"))"
 echo
 echo "== 3. every row of the verdict table"
 table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0; sum_rjvm=0; sum_rbin=0; heavy_rjvm=0; heavy_rbin=0; heavy_name=""; sum_ijvm=0; sum_ibin=0; heavy_ijvm=0; heavy_ibin=0; heavy_iname=""; inter_rows=0

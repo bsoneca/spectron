@@ -2,6 +2,9 @@
 // stdout. Every failure of the adapter, or of what it says, is an AdapterError that names the step it happened in: never a verdict, and never a wait for ever.
 import { createHash } from "node:crypto";
 import type { V } from "./fmt.ts";
+import { applyChanges, digestOf } from "./canon.ts";
+import type { Changes, Observed } from "./canon.ts";
+export type { Observed } from "./canon.ts";
 
 export const PROTOCOL = "spectron-adapter/1";
 /** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
@@ -34,8 +37,6 @@ export type Hello = { protocol: string; implementation: string; adapters: Map<st
 export type Reply = { kind: "applied" } | { kind: "refused" | "aborted" | "crashed"; why: string };
 export const REPLY_KINDS = ["applied", "refused", "aborted", "crashed"];
 
-/** The observed state as the adapter wrote it: `{rows:{"order/1":{state, fields}}, outbox:[{ref, effect, payload}]}` (checked to be that shape, not yet projected). */
-export type Observed = { rows: Record<string, { state: string; fields: Record<string, V> }>; outbox: { ref: string; effect: string; payload: Record<string, V> }[] };
 
 export type StepResult = {
   reply: Reply; calls?: string[];
@@ -60,17 +61,21 @@ export type StepItem = {
   keep: boolean;
   /** The world before each outside call is wanted, with the calls (`points` is `record` or `fail`). */
   observeCalls?: boolean;
+  /** Set by the client: the item's observation is of changes against this world (the one the item starts from). */
+  base?: Observed;
 };
 
 /** A command that made no progress while the adapter waited for it: the adapter unwound the run and says so. */
 export type Hung = { who: "A" | "B"; afterMs: number; leaked: boolean };
+/** B made no progress for `afterMs` while A was held: it waits for what A holds. */
+export type Blocked = { afterMs: number };
 /** What `start` answers: A is held before its call, or A ended first (fewer calls than asked), or A made no progress. */
 export type Started =
   | { k: "parked"; label: string; call: number; observe: Observed }
   | { k: "finished"; reply: Reply; calls: number }
   | { k: "hung"; hung: Hung };
 /** What `resume` answers. */
-export type Resumed = { k: "finished"; result: StepResult } | { k: "hung"; hung: Hung };
+export type Resumed = { k: "finished"; result: StepResult; /** B's result, when B was blocked and ended after A. */ b?: StepResult } | { k: "hung"; hung: Hung };
 
 /** What the tool reads of, and writes to, an adapter: lines. */
 export interface Transport {
@@ -582,13 +587,26 @@ export class AdapterClient {
     const r = await this.callRaw("reset", "", step);
     if (!Number.isSafeInteger(r.snap) || typeof r.fingerprint !== "string") { await this.abandon(); this.bad(step, "the reply to reset has no snap and fingerprint"); }
     try { this.keep(r.snap as number, step, "the handle reset returned"); } catch (e) { await this.abandon(); throw e; }
-    return { snap: r.snap as number, fingerprint: r.fingerprint as string, observe: await this.observed(r.observe, step) };
+    const observe = await this.observed(r.observe, step);
+    this.worlds.set(r.snap as number, observe);
+    this.cur = observe;
+    return { snap: r.snap as number, fingerprint: r.fingerprint as string, observe };
   }
 
   async observe(step: string): Promise<Observed> {
     const r = await this.callRaw("observe", "", step);
-    return await this.observed(r.observe, step);
+    const o = await this.observed(r.observe, step);
+    if (this.held === null) this.cur = o;
+    return o;
   }
+
+  /** The adapter takes observations of changes (capability `changes`): set by the session. */
+  changes = false;
+  /** What a command may make no progress for, in milliseconds: sent with `start`, so that the adapter and the tool wait the same. */
+  hangMs = 2000;
+  /** The world each live handle showed when it was kept, and the world the code showed after the last item: what an observation of changes is relative to. */
+  private worlds = new Map<number, Observed>();
+  private cur: Observed | null = null;
 
   private async observed(v: unknown, step: string): Promise<Observed> {
     if (!isObj(v) || !isObj(v.rows) || !Array.isArray(v.outbox)) { await this.abandon(); this.bad(step, "observe is not {rows, outbox}"); }
@@ -598,22 +616,39 @@ export class AdapterClient {
   /** Runs the items in order, and the `release` of snapshots after them. */
   async steps(items: StepItem[], release: number[], step: string): Promise<StepResult[]> {
     if (this.held !== null) { await this.abandon(); this.bad(step, "a steps of items while a run is held: B is the one item the tool sends then (side)"); }
-    const parts = items.map((i) =>
+    // an item is asked for changes where the world it starts from is known: the one a handle showed, or the one the previous item (or request) left
+    let curKnown = this.cur !== null;
+    const asked = items.map((i) => {
+      const yes = this.changes && i.observe && (i.from === "current" ? curKnown : this.worlds.has(i.from));
+      curKnown = i.observe;
+      return yes;
+    });
+    const parts = items.map((i, n) =>
       `{"from":${i.from === "current" ? '"current"' : i.from},"cmd":${i.cmd},"variant":${JSON.stringify(i.variant)},"now":${i.now},"points":${
         i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : `{"fail":${i.points.fail}}`
-      }${i.observe ? "" : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}${i.observeCalls ? ',"observeCalls":true' : ""}}`
+      }${i.observe ? (asked[n] ? ',"observe":"changes"' : "") : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}${i.observeCalls ? ',"observeCalls":true' : ""}}`
     );
     const r = await this.callRaw("steps", `"items":[${parts.join(",")}]` + (release.length ? `,"release":[${release.join(",")}]` : ""), step, items.length);
-    for (const h of release) this.live.delete(h);
+    for (const h of release) { this.live.delete(h); this.worlds.delete(h); }
     const res = r.results;
     if (!Array.isArray(res) || res.length !== items.length) { await this.abandon(); this.bad(step, `the reply to steps has ${Array.isArray(res) ? res.length : "no"} results for ${items.length} items`); }
     const out: StepResult[] = [];
-    for (let i = 0; i < items.length; i++) out.push(await this.result(res[i], items[i], `${step}, item ${i}`));
+    let known = this.cur;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const base = asked[i] ? (it.from === "current" ? known : this.worlds.get(it.from)) ?? undefined : undefined;
+      if (asked[i] && base === undefined) { await this.abandon(); this.bad(`${step}, item ${i}`, "the tool has no world to apply changes to: it asked for changes without one"); }
+      const r1 = await this.result(res[i], { ...it, changesOf: asked[i] ? base : undefined }, `${step}, item ${i}`);
+      out.push(r1);
+      known = r1.observe ?? null;
+      if (r1.snap !== undefined && r1.observe !== undefined) this.worlds.set(r1.snap, r1.observe);
+    }
+    this.cur = known;
     return out;
   }
 
   /** One result of the reply to a step (or of a held run's end), checked against what its item asked for. */
-  private async result(x: unknown, want: Pick<StepItem, "points" | "observe" | "fingerprint" | "keep"> & { observeCalls?: boolean }, at: string): Promise<StepResult> {
+  private async result(x: unknown, want: Pick<StepItem, "points" | "observe" | "fingerprint" | "keep"> & { observeCalls?: boolean; changesOf?: Observed }, at: string): Promise<StepResult> {
     const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(at, what); };
     if (!isObj(x) || !isObj(x.reply)) return await fail("the result has no reply");
     const kind = x.reply.kind;
@@ -632,7 +667,20 @@ export class AdapterClient {
       result.callPausable = calls.map((c) => c.pausable !== false);
       if (x.injected !== undefined) { if (typeof x.injected !== "string") return await fail("injected is a label"); result.injected = x.injected; }
     }
-    if (want.observe) {
+    if (want.observe && want.changesOf !== undefined) {
+      if (x.observe !== undefined) return await fail("an item that asked for changes gets changes and a digest, not observe");
+      const c = x.changes;
+      const entries = (v: unknown) => Array.isArray(v) && v.every((o) => isObj(o) && typeof o.ref === "string" && typeof o.effect === "string" && isObj(o.payload));
+      if (!isObj(c) || !isObj(c.rows) || !Array.isArray(c.removed) || !c.removed.every((r) => typeof r === "string") || !entries(c.outboxAdded) || !entries(c.outboxRemoved)) {
+        return await fail("the result has no changes {rows, removed, outboxAdded, outboxRemoved}");
+      }
+      if (typeof x.digest !== "string" || !/^[0-9a-f]{64}$/.test(x.digest)) return await fail("the result has no digest (SHA-256 of the world, in lower-case hex)");
+      const world = applyChanges(want.changesOf, c as unknown as Changes);
+      if (typeof world === "string") return await fail(`the changes do not fit the world the item started from: ${world}`);
+      const mine = digestOf(world);
+      if (mine !== x.digest) return await fail(`the world the changes make (digest ${mine}) is not the world the adapter holds (digest ${x.digest}): its changes are not what its code's state differs by`);
+      result.observe = world;
+    } else if (want.observe) {
       if (!isObj(x.observe) || !isObj(x.observe.rows) || !Array.isArray(x.observe.outbox)) return await fail("the result has no observe {rows, outbox}");
       result.observe = x.observe as unknown as Observed;
     }
@@ -653,15 +701,18 @@ export class AdapterClient {
   /** The run that is held (by the id the tool gave it), if any: at most one. */
   held: number | null = null;
   private runs = 0;
+  /** B made no progress while the held run was held: the resume then carries B's result too. */
+  private blockedB = false;
 
-  private hung(r: Record<string, unknown>, op: string, step: string): Hung | null {
+  /** The `hung` of a reply, checked; the run is over whatever else the reply says. */
+  private async hung(r: Record<string, unknown>, op: string, step: string): Promise<Hung | null> {
     if (r.hung === undefined) return null;
     const h = r.hung;
+    this.held = null; this.blockedB = false; this.cur = null;
     if (!isObj(h) || (h.who !== "A" && h.who !== "B") || !Number.isSafeInteger(h.afterMs) || typeof h.leaked !== "boolean") {
-      this.held = null;
+      await this.abandon();
       return this.bad(step, `the reply to ${op} has a hung that is not {who: "A" or "B", afterMs, leaked}`);
     }
-    this.held = null;
     return { who: h.who, afterMs: h.afterMs as number, leaked: h.leaked };
   }
 
@@ -669,13 +720,14 @@ export class AdapterClient {
   async start(item: Pick<StepItem, "from" | "cmd" | "variant" | "now">, park: number, step: string): Promise<Started> {
     if (this.held !== null) { await this.abandon(); this.bad(step, "start while a run is held: the tool resumes or aborts a run before it starts another"); }
     const run = ++this.runs;
-    const r = await this.callRaw("start", `"run":${run},"from":${item.from === "current" ? '"current"' : item.from},"cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"park":${park}`, step, 1);
+    const r = await this.callRaw("start", `"run":${run},"from":${item.from === "current" ? '"current"' : item.from},"cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"park":${park},"hangMs":${this.hangMs}`, step, 1);
+    this.cur = null;
     const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(step, what); };
+    const h = await this.hung(r, "start", step);
     if (r.run !== run) return await fail(`the reply to start names the run ${JSON.stringify(r.run)}, and the run started is ${run}`);
-    const given = [r.parked, r.finished, r.hung].filter((x) => x !== undefined).length;
-    if (given !== 1) return await fail("the reply to start is exactly one of parked, finished and hung");
-    const h = this.hung(r, "start", step);
     if (h !== null) return { k: "hung", hung: h };
+    const given = [r.parked, r.finished].filter((x) => x !== undefined).length;
+    if (given !== 1) return await fail("the reply to start is exactly one of parked, finished and hung");
     if (r.finished !== undefined) {
       const f = r.finished;
       if (!isObj(f) || !isObj(f.reply) || !Number.isSafeInteger(f.calls) || (f.calls as number) < 0) return await fail("a finished run is {reply, calls}");
@@ -686,31 +738,48 @@ export class AdapterClient {
     if (!isObj(p) || typeof p.label !== "string" || p.call !== park) return await fail(`a parked run is {label, call}, and call is the ${park} that was asked: ${JSON.stringify(p)}`);
     if (!isObj(r.observe) || !isObj(r.observe.rows) || !Array.isArray(r.observe.outbox)) return await fail("a parked run comes with the world it holds: observe {rows, outbox}");
     this.held = run;
+    this.blockedB = false;
     return { k: "parked", label: p.label, call: park, observe: r.observe as unknown as Observed };
   }
 
-  /** B runs to its end while A is held, from the state A's partial run left: one item, with no snapshot to restore, and no calls recorded. */
-  async side(item: Pick<StepItem, "cmd" | "variant" | "now"> & { observe: boolean }, step: string): Promise<{ k: "done"; result: StepResult } | { k: "hung"; hung: Hung }> {
+  /** B runs to its end while A is held, from the state A's partial run left: one item, with no snapshot to restore, and no calls recorded. `blocked`: it made no progress, and ends after A. */
+  async side(item: Pick<StepItem, "cmd" | "variant" | "now"> & { observe: boolean }, step: string): Promise<{ k: "done"; result: StepResult } | { k: "blocked"; blocked: Blocked }> {
     if (this.held === null) { await this.abandon(); this.bad(step, "a step beside a held run, and no run is held"); }
     const r = await this.callRaw("steps", `"items":[{"from":"current","cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"points":"none"${item.observe ? "" : ',"observe":false'}}]`, step, 1);
-    const h = this.hung(r, "steps", step);
-    if (h !== null) return { k: "hung", hung: h };
+    if (r.hung !== undefined) { await this.abandon(); this.bad(step, "the reply to B is {results} or {blocked: {afterMs}}: a run is hung when A or B makes no progress after A was resumed, and resume says so"); }
+    if (r.blocked !== undefined) {
+      const b = r.blocked;
+      if (r.results !== undefined || !isObj(b) || !Number.isSafeInteger(b.afterMs)) { await this.abandon(); this.bad(step, "the reply to B is {results} or {blocked: {afterMs}} or {hung}"); }
+      this.blockedB = true;
+      return { k: "blocked", blocked: { afterMs: (b as { afterMs: number }).afterMs } };
+    }
     if (!Array.isArray(r.results) || r.results.length !== 1) { await this.abandon(); this.bad(step, `the reply to steps has ${Array.isArray(r.results) ? r.results.length : "no"} results for 1 item`); }
     return { k: "done", result: await this.result((r.results as unknown[])[0], { points: "none", observe: item.observe, fingerprint: false, keep: false }, `${step}, item 0`) };
   }
 
-  /** A goes on from the call it was held before, to its end. */
-  async resume(opts: { observe: boolean; fingerprint: boolean; keep: boolean }, step: string): Promise<Resumed> {
+  /** A goes on from the call it was held before, to its end; with `calls`, the calls it makes from that one on, each with the world just before it. */
+  async resume(opts: { observe: boolean; fingerprint: boolean; keep: boolean }, step: string): Promise<Resumed & { calls?: { labels: string[]; worlds: Observed[] } }> {
     const run = this.held;
     if (run === null) { await this.abandon(); this.bad(step, "resume, and no run is held"); }
-    const r = await this.callRaw("resume", `"run":${run}${opts.observe ? "" : ',"observe":false'}${opts.fingerprint ? ',"fingerprint":true' : ""}${opts.keep ? ',"keep":true' : ""}`, step, 1);
+    const blocked = this.blockedB;
+    const r = await this.callRaw("resume", `"run":${run}${opts.observe ? "" : ',"observe":false'}${opts.fingerprint ? ',"fingerprint":true' : ""}${opts.keep ? ',"keep":true' : ""},"observeCalls":true`, step, 1);
     const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(step, what); };
+    const h = await this.hung(r, "resume", step);
     if (r.run !== run) return await fail(`the reply to resume names the run ${JSON.stringify(r.run)}, and the run held is ${run}`);
-    const h = this.hung(r, "resume", step);
     if (h !== null) return { k: "hung", hung: h };
-    this.held = null;
+    this.held = null; this.blockedB = false;
     if (!isObj(r.finished)) return await fail("the reply to resume is {run, finished: {reply, ...}} or {run, hung}");
-    return { k: "finished", result: await this.result(r.finished, { points: "none", ...opts }, step) };
+    const x = await this.result(r.finished, { points: "record", observeCalls: true, ...opts }, step);
+    let b: StepResult | undefined;
+    if (blocked) {
+      if (!isObj(r.finished.b)) return await fail("B was blocked, and the reply to resume carries no b {reply}: B's result comes after A's");
+      b = await this.result(r.finished.b, { points: "none", observe: false, fingerprint: false, keep: false }, `${step}, b`);
+    } else if (r.finished.b !== undefined) return await fail("the reply to resume carries a b, and B was not blocked");
+    this.cur = x.observe ?? null;
+    if (x.snap !== undefined && x.observe !== undefined) this.worlds.set(x.snap, x.observe);
+    const calls = { labels: x.calls!, worlds: x.callWorlds! };
+    delete x.calls; delete x.callWorlds; delete x.callPausable;
+    return { k: "finished", result: x, b, calls };
   }
 
   /** The held run is given up: A leaves its port, and the call it was held before is never made. Returns whether a thread was left running. */
@@ -718,12 +787,13 @@ export class AdapterClient {
     const run = this.held;
     if (run === null) return false;
     const r = await this.callRaw("abort", `"run":${run}`, step, 1);
-    this.held = null;
+    this.held = null; this.blockedB = false; this.cur = null;
+    if (r.run !== run) { await this.abandon(); this.bad(step, `the reply to abort names the run ${JSON.stringify(r.run)}, and the run given up is ${run}`); }
     return r.leaked === true;
   }
 
   async release(snaps: number[], step: string) {
-    if (snaps.length) { await this.callRaw("release", `"snaps":[${snaps.join(",")}]`, step); for (const h of snaps) this.live.delete(h); }
+    if (snaps.length) { await this.callRaw("release", `"snaps":[${snaps.join(",")}]`, step); for (const h of snaps) { this.live.delete(h); this.worlds.delete(h); } }
   }
 
   /** The end of the session: `bye`, then the adapter has `graceMs` to end. A warning (in the return) when it does not. */

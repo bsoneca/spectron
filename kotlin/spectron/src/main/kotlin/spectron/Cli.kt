@@ -68,7 +68,7 @@ fun main(args: Array<String>) {
         val faults = check?.faults ?: emptyMap()
         val reactions = check?.reactions ?: emptyList()
         val program = Program.load(Path.of(specPath))
-        val r = Replay(program, adapter, exclude, bounds, all = "--all" in a, faultRules = faults, reactions = if (mode == "inter") reactions else emptyList(), aborts = check?.aborts ?: emptySet())
+        val r = Replay(program, adapter, exclude, bounds, all = "--all" in a, scheduler = option("--hang-ms")?.let { Scheduler(it.toLong()) } ?: Scheduler(), faultRules = faults, reactions = if (mode == "inter") reactions else emptyList(), aborts = check?.aborts ?: emptySet())
         val t0 = System.nanoTime()
         val failure = when (mode) { "seq" -> r.sequential(); "fault" -> r.faults(); else -> r.interleaved() }
         val text = ReplayReport.text(r, mode, specPath, failure)

@@ -18,8 +18,8 @@ import kotlin.test.assertTrue
 // One end-to-end test per cheap row of the verdict table. The working directory is the repository root.
 class ReplayTest {
     private val bounds = ReplayBounds(depth = 99, prefix = 3, suffix = 2)
-    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList()) =
-        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, faultRules = faults, reactions = reactions)
+    private fun replay(adapter: Adapter, spec: String, exclude: Map<String, Set<String>> = emptyMap(), all: Boolean = false, faults: Map<String, FaultRule> = emptyMap(), reactions: List<Reaction> = emptyList(), aborts: Set<String> = emptySet()) =
+        Replay(Program.load(Path.of(spec)), adapter, exclude, bounds, all, faultRules = faults, reactions = reactions, aborts = aborts)
 
     private val v2 = "flows/signup/v2.json"
     private val startFails = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE))
@@ -52,11 +52,14 @@ class ReplayTest {
     }
 
     @Test fun signupV1InterleavedSendsTwoCodesForOneRequest() {
-        val r = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json")
+        val r = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json", aborts = setOf("check_contact"))
         val f = assertIs<InterFailure>(r.interleaved())
         val t = text(r, "inter", f)
         assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 2" in t, t)
         assertTrue("code replies: A aborted (DuplicateKeyException" in t, t)
+        // the same give-up, not declared, is a difference of its own
+        val undeclared = replay(SignupAdapter("signup-v1", Rules.V1), "flows/signup/v1.json")
+        assertTrue("the command check_contact gave up" in text(undeclared, "inter", undeclared.interleaved()), "undeclared")
     }
 
     @Test fun signupFixedConformsInterleaved() = assertNull(replay(SignupAdapter("signup-fixed", Rules.V2_FIXED), "flows/signup/v2.json").interleaved())

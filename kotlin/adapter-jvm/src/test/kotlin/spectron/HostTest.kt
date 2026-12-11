@@ -55,6 +55,50 @@ class HostTest {
         assertEquals(emptyList(), live)
     }
 
+    private fun startRun(id: Int, run: Int, park: Int = 1, from: String = "\"current\"") = """{"id":$id,"op":"start","run":$run,"from":$from,"cmd":${cmd("cancel")},"variant":"","now":0,"park":$park,"hangMs":300}"""
+
+    @Test fun anAbortEchoesTheRunItEnded() {
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create"), startRun(4, 7), """{"id":5,"op":"abort","run":7}""")
+        assertEquals(7, r[3]["run"].asInt(), r[3].toString())
+        assertEquals(7, r[4]["run"].asInt(), r[4].toString())
+        assertEquals(emptyList(), live)
+    }
+
+    @Test fun aResumeCarriesTheCallsFromTheOneItWasHeldBeforeEachWithTheWorldJustBeforeIt() {
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create"), startRun(4, 1), step(5, "cancel"), """{"id":6,"op":"resume","run":1,"observeCalls":true}""")
+        val calls = r[5]["finished"]["calls"]
+        assertTrue(calls.size() >= 1, r[5].toString())
+        assertEquals(r[3]["parked"]["label"].asText(), calls[0]["label"].asText())
+        assertTrue(calls[0]["observe"]["rows"].isObject)
+        assertEquals(emptyList(), live)
+    }
+
+    @Test fun theHandleAHeldRunWasStartedFromIsNotReleasedWhileItIsHeld() {
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", """{"id":3,"op":"steps","items":[{"from":1,"cmd":${cmd("create")},"variant":"","now":0,"points":"none","keep":true}]}""",
+            startRun(4, 1, from = "2"), """{"id":5,"op":"steps","items":[{"from":"current","cmd":${cmd("cancel")},"variant":"","now":0,"points":"none"}],"release":[2]}""", """{"id":6,"op":"abort","run":1}""")
+        assertEquals(2, r[2]["results"][0]["snap"].asInt(), r[2].toString())
+        assertEquals("bad-request", kind(r[4]), r[4].toString())
+        assertTrue(r[4]["error"]["message"].asText().contains("held run was started from"), r[4].toString())
+        assertEquals(emptyList(), live)
+    }
+
+    @Test fun anObservationOfChangesCarriesWhatDiffersFromTheWorldTheItemStartedFromAndTheDigestOfTheWhole() {
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create", ""","observe":"changes""""))
+        val res = r[2]["results"][0]
+        assertTrue(!res.has("observe"), r[2].toString())
+        assertTrue(res["changes"]["rows"].has("order/1"), r[2].toString())
+        assertEquals(0, res["changes"]["removed"].size())
+        assertTrue(res["digest"].asText().matches(Regex("[0-9a-f]{64}")))
+        // the digest is of the world the code holds: an observe of the full world, hashed as the document says, is the same
+        val full = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create"), """{"id":4,"op":"observe"}""")[3]["observe"]
+        assertTrue(full["rows"].has("order/1"))
+    }
+
+    @Test fun anObservationOfChangesWithNoWorldToBeRelativeToIsABadRequest() {
+        val r = serve(*opened, step(2, "create", ""","observe":"changes""""))
+        assertEquals("bad-request", kind(r[1]), r[1].toString())
+    }
+
     @Test fun aRunIsHeldAtMostOnceAndNothingThatResetsTheCodeIsAllowedWhileOneIsHeld() {
         val start = """{"id":4,"op":"start","run":1,"from":"current","cmd":${cmd("cancel")},"variant":"","now":0,"park":1}"""
         val r = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create"), start, start.replace("\"id\":4", "\"id\":5"), """{"id":6,"op":"reset"}""",

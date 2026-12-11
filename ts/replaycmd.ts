@@ -33,6 +33,8 @@ export type ReplayRequest = {
   connect: Connect;
   /** The time the adapter has for a request, and for each item of one (default: what it declares, else 10 s). */
   timeoutMs?: number;
+  /** What a command may make no progress for, in milliseconds, in an interleaved row (default 2000): sent to the adapter with `start`, so both wait the same. */
+  hangMs?: number;
   /** A row the adapter cannot run is skipped (exit 3, said), not an error. */
   skipUnsupported?: boolean;
   /** Interleaved rows: do not stop at the first world difference; list every distinct one with its count. */
@@ -101,6 +103,12 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
         ? `${req.mode} rows need the capability snapshot, which this adapter does not declare (this version of the tool does not replay a path to restore a state)`
         : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
       return await skipped(what);
+    }
+    client.changes = info.capabilities.has("changes");
+    if (req.hangMs !== undefined) client.hangMs = req.hangMs;
+    if (req.mode === "inter" && client.hangMs * 2 >= client.timeoutMs) {
+      await client.abandon();
+      throw new ReplayError(`the time a command may make no progress (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a resume may wait for A and for B, so twice the first must be less than the second`);
     }
     await client.open(req.adapter, req.mutant, `opening ${req.adapter}${req.mutant === null ? "" : `~${req.mutant}`}`);
     if (!info.capabilities.has("fingerprint")) warnings.push("the adapter declares no fingerprint: what it observes stands for its state, and state it hides is not checked");

@@ -135,16 +135,20 @@ object ReplayReport {
         appendLine()
         appendLine("A: ${f.a.cmd.describe()}" + variant(f.a))
         appendLine("B: ${f.b.cmd.describe()}" + variant(f.b))
-        appendLine("A was parked before its ${ordinal(f.k)} outside call (${f.parkedAt}); B ran to completion; then A resumed.")
+        appendLine("A was parked before its ${ordinal(f.k)} outside call (${f.parkedAt})" + when {
+            f.kind == PairKind.HANG -> "."
+            f.blocked -> "; B made no progress while A was held, so A resumed first and B ended after it (only the order A;B is serial)."
+            else -> "; B ran to completion; then A resumed."
+        })
         if (f.reaction != null) appendLine("B answers A's effect ${f.reaction}, so only the order A;B is serial.")
         if (f.kind == PairKind.HANG) { appendLine("HANG: ${f.detail}"); return }
         val snap = r.adapterSnapshot()
         val ran = r.runPairOnce(snap, pre.world.now.toInt(), f.a, f.b, f.k)
         appendLine("code replies: A ${ran.ra.show()}; B ${ran.rb.show()}")
         appendLine()
-        val serials = r.serials(pre.world, f.a, f.b, ran.ra, ran.rb, ran.observed, causal = f.reaction != null)
+        val serials = r.serials(pre.world, f.a, f.b, ran.ra, ran.rb, ran.observed, causal = f.reaction != null || f.blocked)
         if (f.kind == PairKind.STAYS) {
-            appendLine("While A was parked, after B: " + r.programUsed.let { worldLineOf(it, ran.mid) })
+            appendLine("While A was parked, after B: " + r.programUsed.let { worldLineOf(it, ran.mid!!) })
             appendLine("When A resumed and finished: " + worldLineOf(r.programUsed, ran.observed))
             appendLine()
             for (s in serials) appendLine("serial order ${s.name} predicts: " + (s.replies.joinToString(", ") { (who, k) -> "$who $k" }.ifEmpty { "nothing" }) +

@@ -30,6 +30,8 @@ export type InterFailure = {
   k: "inter"; kind: PairKind; prefix: Act[]; a: Act; b: Act; callNo: number; parkedAt: string; detail: string; suffix: Act[];
   /** The effect of A that B answers (B is a reaction): only the order A;B is serial. */
   reaction: string | null;
+  /** B made no progress while A was held (it waits for what A holds): A ran first and B ended after it, so only the order A;B is serial. */
+  blocked: boolean;
 };
 export type Failure = SeqFailure | FaultFailure | InterFailure;
 

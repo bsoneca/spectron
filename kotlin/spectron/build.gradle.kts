@@ -16,6 +16,15 @@ tasks.test {
     workingDir = file("../..")
     maxHeapSize = "2g"
     testLogging { events("passed", "failed"); showStandardStreams = false }
+    // the suite's rows run on the binary: SPECTRON names it, else it is dist/spectron, else the tests do not start (no row falls back quietly to the other path)
+    doFirst {
+        val named = System.getenv("SPECTRON")
+        val built = file("../../dist/spectron")
+        if (named.isNullOrBlank()) {
+            if (!built.isFile) throw GradleException("the tests run the suite's rows on the spectron binary, and there is none: build it (./run.sh builds dist/spectron) or set SPECTRON to its path")
+            environment("SPECTRON", built.absolutePath)
+        }
+    }
 }
 dependencies {
     api(project(":kernel"))
