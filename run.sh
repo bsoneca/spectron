@@ -143,21 +143,31 @@ negatives=(
   "bad-flow-read-match-own|flowbase.checks.readMatchAreFields.0.1: undefined field: nosuch"
   "bad-flow-read-state|flowbase.checks.readStatesExist.0: undefined field: nosuch"
   "bad-flow-property|flowbase.checks.propertyMachinesExist.0.0: undefined field: nosuch"
-  "bad-rule-both|rbase.guards.isBig.spec: field not allowed"
-  "bad-rule-neither|rbase.guards.isBig: incomplete value"
+  "bad-rule-both|rbase.checks.guardIsASpecOrARule.0.\"guard isBig has a spec and names a rule: a guard is one or the other\": conflicting values false and true"
   "bad-rule-no-file|rbase.checks.ruleGuardsNeedARulesFile.0: cannot reference optional field: rules"
-  "bad-rule-unused-file|rbase.checks.rulesFileHasARuleGuard.0: incompatible list lengths (0 and 1)"
-  "bad-rule-field|rbase.checks.ruleFieldsAreContextFields.0: undefined field: nosuch"
+  "bad-rule-unused-file|rbase.checks.rulesFileHasARule.0: incompatible list lengths (0 and 1)"
   "bad-rule-event|rbase.checks.ruleEventReadsAreCarried.0: undefined field: nosuch"
-  "bad-rule-file-name|rbase.rules: invalid value \"rules.txt\" (out of bound"
-  "bad-rule-name-invariant|rbase.guards.isBig.rule: conflicting values \"isBig\" and \"invariant\""
-  "bad-rule-name-project|rbase.guards.isBig.rule: conflicting values \"isBig\" and \"project\""
+  "bad-rule-file-name|rbase.checks.ruleGuardsNeedARulesFile.0: 2 errors in empty disjunction"
+  "bad-rule-name-invariant|rbase.guards.isBig.rule: 2 errors in empty disjunction"
+  "bad-rule-name-project|rbase.guards.isBig.rule: 2 errors in empty disjunction"
+  "bad-reduce-both|dbase.checks.actionIsDataOrARule.0.\"action bump is in actions and in reducers: an action's writes are steps or a rule, not both\": conflicting values false and true"
+  "bad-reduce-no-file|dbase.checks.ruleActionsNeedARulesFile.0: cannot reference optional field: rules"
+  "bad-reduce-write-field|dbase.checks.ruleActionWritesAreContextFields.0: undefined field: nosuch"
+  "bad-reduce-no-writes|dbase.checks.ruleActionWritesSomething.0.\"rule action bump writes no field: a reducer's contract lists the fields it may change\": conflicting values false and true"
+  "bad-reduce-no-contract|dbase.checks.ruleActionHasAContract.0.\"rule action bump has no contract in the chart's setup.actions: it states what the rule reads and writes\": conflicting values false and true"
+  "bad-reduce-event|dbase.checks.ruleActionEventReadsAreCarried.0: undefined field: nosuch"
+  "bad-reduce-name-invariant|dbase.reducers.bump.rule: 2 errors in empty disjunction"
+  "bad-reduce-name-project|dbase.reducers.bump.rule: 2 errors in empty disjunction"
+  "bad-reduce-also-set|dbase.reducers.bump.also.0.set: field not allowed"
+  "bad-reduce-two-writers|dbase.checks.oneWriteAMove.0.writers: invalid value 2 (out of bound <=1)"
+  "bad-reduce-unused-file|dbase.checks.rulesFileHasARule.0: incompatible list lengths (0 and 1)"
 )
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/base.cue; echo "ok   schema/testdata/base.cue (the valid base of the cases below)"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/flowbase.cue; echo "ok   schema/testdata/flowbase.cue (the valid base of the bad-flow-* cases)"
 cue vet -c schema/program.cue schema/flow.cue schema/testdata/rulesbase.cue; echo "ok   schema/testdata/rulesbase.cue (the valid base of the bad-rule-* cases)"
+cue vet -c schema/program.cue schema/flow.cue schema/testdata/reducebase.cue; echo "ok   schema/testdata/reducebase.cue (the valid base of the bad-reduce-* cases)"
 for n in "${negatives[@]}"; do
-  case="${n%%|*}"; want="${n#*|}"; tbase=base; [[ "$case" == bad-flow-* ]] && tbase=flowbase; [[ "$case" == bad-rule-* ]] && tbase=rulesbase
+  case="${n%%|*}"; want="${n#*|}"; tbase=base; [[ "$case" == bad-flow-* ]] && tbase=flowbase; [[ "$case" == bad-rule-* ]] && tbase=rulesbase; [[ "$case" == bad-reduce-* ]] && tbase=reducebase
   if out="$(cue vet -c schema/program.cue schema/flow.cue "schema/testdata/$tbase.cue" "schema/testdata/$case.cue" 2>&1)"; then echo "FAIL: schema/testdata/$case.cue passed: the schema accepts what it must refuse"; exit 1; fi
   grep -qF -- "$want" <<<"$out" || { echo "FAIL: schema/testdata/$case.cue was refused, but not with: $want"; echo "$out" | head -5; exit 1; }
   echo "ok   schema/testdata/$case.cue is refused ($want)"
@@ -204,7 +214,7 @@ probe="$work/probe"; mkdir -p "$probe/dir"
 "$probe/probe" "$probe/dir" ts/main.ts >"$probe/out" 2>&1 || { cat "$probe/out"; echo "FAIL: a compiled binary does not honour giving up a permission"; exit 1; }
 [[ ! -e "$probe/dir/after.txt" ]] || { echo "FAIL: the probe wrote a file after giving up writing"; exit 1; }
 echo "ok   a compiled binary honours giving up a permission ($(cat "$probe/out"))"
-for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rules/cancel-rules.json" "oracle flows/cancel-rules/cancel-rules.json"; do
+for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rules/cancel-rules.json" "oracle flows/cancel-rules/cancel-rules.json" "spec flows/cancel-app/cancel-app.json" "oracle flows/cancel-app/cancel-app.json"; do
   v="${verb%% *}"; perm_out="$work/permissions-$v"
   # shellcheck disable=SC2086
   "$spectron" $verb --out "$perm_out" --permissions >/dev/null 2>"$work/permissions-$v.err" || { tail "$work/permissions-$v.err"; echo "FAIL: spectron $v --permissions"; exit 1; }
@@ -245,12 +255,12 @@ CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
 # the lines in which the binary's report may differ from the JVM kernel's, and why: every other byte of every report, text and JSON, is the same.
-#   spec-cancel-rules, "Guards:" line: it says where a rule's questions go. The JVM kernel puts them to a sidecar process ("put to its sidecar"); the binary runs
+#   spec-cancel-rules and spec-cancel-app, the "Guards:" line, and the "Actions:" line of the second: they say where a rule's questions go. The JVM kernel puts them to a sidecar process ("put to its sidecar"); the binary runs
 #     pronto's runtime in its own process ("put to the runtime"). Same counts, one phrase.
 # port_normalize <row> <the binary's report>: that report as the JVM kernel would have written it
 port_normalize() {
   case "$1" in
-    spec-cancel-rules) sed 's/ of them put to the runtime, / of them put to its sidecar, /' "$2" ;;
+    spec-cancel-rules | spec-cancel-app) sed 's/ of them put to the runtime, / of them put to its sidecar, /' "$2" ;;
     *) cat "$2" ;;
   esac
 }
@@ -277,7 +287,7 @@ oracle_expect() {
   else echo "FAIL: $name: exit $code, wanted $want with: $text"; cat "$work/$name.txt" 2>/dev/null; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.err" | tail -5; exit 1; fi
 }
 oracle_expect tampered-target 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
-oracle_expect tampered-line 1 "x order/pending {id=1, shipped_at=-} now=0, cancel {permanent=false, canceled_at=-}: kernel error {id=1, shipped_at=-}, pronto canceling {id=1, shipped_at=-}" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
+oracle_expect tampered-line 1 "x order/pending {id=1, shipped_at=-, canceled_late_at=-} now=0, cancel {permanent=false, canceled_at=-}: kernel error {id=1, shipped_at=-, canceled_late_at=-}, pronto canceling {id=1, shipped_at=-, canceled_late_at=-}" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.target = "error") else .value end)'
 oracle_expect refused-to-applied 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | (map(.result == "refused" and .state == "canceling" and .event == "cancel") | index(true)) as $i | to_entries[] | if .key == $i then (.value | .result = {target: .state, fields: .fields} | .reason = "") else .value end)'
 oracle_expect changed-field 1 "Verdict: DIFFER (1 of 360)" '.[0], (.[1:] | to_entries[] | if .key == 0 then (.value | .result.fields.id = 2) else .value end)'
 oracle_expect header-only 2 "questions are missing from the table" '.[0]'
@@ -316,6 +326,32 @@ for pair in "throws|guard isLate of order|the rule threw" "non-boolean|guard isL
     if [[ "$code" == 2 ]] && grep -qF -- "$guard" "$work/$file.bin.err" && grep -qF -- "$why" "$work/$file.bin.err"; then echo "ok   rules $file, in the binary: exit 2, $guard ($why)"
     else echo "FAIL: rules $file, in the binary: exit $code, wanted 2 with: $guard, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$file.bin.err" | tail -5; exit 1; fi
   else echo "FAIL: rules $file: exit $code, wanted 2 with: $guard, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$file.err" | tail -5; exit 1; fi
+done
+echo
+echo "== reducers self-test: a reducer wrong at the boundary fails its row; one that fails is an error naming the action; no sidecar outlives its kernel"
+# the program of the app flow with its rules file swapped for one of schema/testdata/reducers/ (the guards are the same, only the late cancel's reducer differs)
+reducer_variant() { jq --arg f "schema/testdata/reducers/$1.js" '.machines.order.rules = $f' flows/cancel-app/cancel-app.json >"$work/app-$1.json"; }
+reducer_variant wrong-boundary
+# recordLate writes 0 where the cancel's instant is 1, the boundary of the late cancel's own trace row: the row that says the instant recorded is 1 fails, named
+code=0; "$java" -cp "$CP" spectron.kernel.MainKt trace flows/cancel/traces/late-boundary.jsonl --spec "$work/app-wrong-boundary.json" >"$work/app-wrong-boundary.trace.txt" 2>/dev/null || code=$?
+if [[ "$code" == 1 ]] && grep -qF "Verdict: VIOLATION at step 1 " "$work/app-wrong-boundary.trace.txt"; then echo "ok   trace-cancel-app-late-boundary fails on a reducer that writes the wrong value at the boundary (exit 1, VIOLATION at step 1)"
+else echo "FAIL: trace-cancel-app-late-boundary does not fail on a reducer that writes the wrong value at the boundary (exit $code)"; tail -5 "$work/app-wrong-boundary.trace.txt"; exit 1; fi
+# the twin comparison below tells it too: the program explores other worlds than the data flow's
+code=0; "$spectron" spec "$work/app-wrong-boundary.json" --out "$work/app-wrong-boundary.spec.txt" >/dev/null 2>&1 || code=$?
+if [[ "$code" == 0 ]] && ! grep -qF "explored 25 worlds, 174 commits" "$work/app-wrong-boundary.spec.txt"; then echo "ok   the wrong reducer's spec report explores other worlds than the data flow's ($(sed -n 3p "$work/app-wrong-boundary.spec.txt"))"
+else echo "FAIL: the spec report of the wrong reducer is not told from the data flow's (exit $code)"; sed -n 3p "$work/app-wrong-boundary.spec.txt"; exit 1; fi
+# a reducer that throws, returns a number, writes a field its contract does not name, writes out of range or of another type, is missing, or reads a payload field it did not declare: exit 2, the action named, nothing left running
+for pair in "throws|the reducer threw" "non-object|a reducer cannot select the target state" "undeclared-write|recordLate writes id outside its contract" "out-of-range|state.canceled_late_at: invalid integer" "wrong-type|state.canceled_late_at: invalid integer" "undeclared-read|recordLate reads permanent outside its contract" "missing|mecha missing function recordLate"; do
+  IFS='|' read -r file why <<<"$pair"
+  reducer_variant "$file"; tag="spectron-selftest-$$-reducer-$file"; code=0; named="action recordLate of order"
+  SPECTRON_RULES_TAG="$tag" "$java" -cp "$CP" spectron.kernel.MainKt spec "$work/app-$file.json" >"$work/app-$file.out" 2>"$work/app-$file.err" || code=$?
+  if [[ "$code" == 2 ]] && grep -qF -- "$named" "$work/app-$file.err" && grep -qF -- "$why" "$work/app-$file.err"; then
+    if pgrep -f -- "--tag $tag" >/dev/null; then echo "FAIL: reducer $file: a rules sidecar is still running after the kernel failed"; pgrep -fl -- "--tag $tag"; exit 1; fi
+    echo "ok   reducer $file: exit 2, $named ($why), no sidecar left"
+    code=0; "$spectron" spec "$work/app-$file.json" >/dev/null 2>"$work/app-$file.bin.err" || code=$?
+    if [[ "$code" == 2 ]] && grep -qF -- "$named" "$work/app-$file.bin.err" && grep -qF -- "$why" "$work/app-$file.bin.err"; then echo "ok   reducer $file, in the binary: exit 2, $named ($why)"
+    else echo "FAIL: reducer $file, in the binary: exit $code, wanted 2 with: $named, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/app-$file.bin.err" | tail -5; exit 1; fi
+  else echo "FAIL: reducer $file: exit $code, wanted 2 with: $named, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/app-$file.err" | tail -5; exit 1; fi
 done
 # a kernel that sees no rules does not start the sidecar at all: the data flow's spec row, with a binary that cannot run
 code=0; SPECTRON=/nonexistent/spectron SPECTRON_RULES_TAG="spectron-selftest-$$-data" "$java" -cp "$CP" spectron.kernel.MainKt spec flows/cancel/cancel.json >/dev/null 2>&1 || code=$?
@@ -430,39 +466,68 @@ for flow in "${flows[@]}"; do
   done
 done
 echo
-echo "== the cancel flow written with rules is the data flow's twin: the same verdicts, the same counts"
-# every row of flows/cancel-rules has a twin in flows/cancel (the same name without "-rules") and every row of flows/cancel has one here, but its two suspend rows (the same code behind another door).
-# The row's check, adapter, exit status and report lines it must contain are the twin's, and its report is the twin's byte for byte once the flow's name is taken out
-# (the spec row's one line about the guards, and the gaps row's comparison mutants, which a rule has none of, are the differences; the gaps row's counts are compared with those mutants taken out).
-twin_norm() { sed -e 's/cancel-rules/cancel/g' -e 's/cancel_rules/cancel/g' "$1"; }
+echo "== the reducers of flows/guards write what its data steps write"
+# the machine `reduced` does with rules what `written` does with data steps, event for event (and `bump`, arithmetic, which data cannot say): the kernel's table of each event of `reduced`
+# is `written`'s, line for line, once the machine's name is taken out. Both are asked of pronto's runtime by the oracle row, which says the kernel and the runtime agree on each.
+"$spectron" table flows/guards/guards.json --out "$work/guards.table" >/dev/null 2>&1 || { echo "FAIL: spectron table flows/guards/guards.json"; exit 1; }
+reduced_lines="$(jq -c 'select(.kind == "line" and .machine == "reduced" and .event != "bump") | .machine = "written"' "$work/guards.table" | sort)"
+written_lines="$(jq -c 'select(.kind == "line" and .machine == "written")' "$work/guards.table" | sort)"
+if [[ -n "$written_lines" && "$reduced_lines" == "$written_lines" ]]; then echo "ok   the kernel's table of the reducers is the data steps' ($(wc -l <<<"$written_lines" | tr -d ' ') lines)"
+else echo "FAIL: the reducers of flows/guards write other values than the data steps do:"; diff <(echo "$reduced_lines") <(echo "$written_lines") | head -6; exit 1; fi
+bump_lines="$(jq -c 'select(.kind == "line" and .machine == "reduced" and .event == "bump") | .result.fields.b - .fields.b' "$work/guards.table" | sort -u | tr '\n' ' ')"
+[[ "$bump_lines" == "1 " ]] && echo "ok   bump adds one" || { echo "FAIL: bump adds $bump_lines"; exit 1; }
+echo "== pronto compiles the chart of flows/cancel-app as it stands"
+# pronto's own compiler (`#Reducer` of the pinned release, schema/pronto-compile.cue) is handed the chart of the app flow, with none of the overlay: it accepts it, and the machine it makes holds the contract of
+# the late cancel's action and of each guard, and the context field the action writes. The compiler is reached from outside, as a CUE import of the release.
+if ! compiled="$(cue export schema/program.cue schema/flow.cue schema/pronto-compile.cue flows/cancel/shared.cue flows/cancel-app/cancel-app.cue -e compiled --out json 2>"$work/compiled.err")"; then echo "FAIL: pronto does not compile the chart of flows/cancel-app:"; head -8 "$work/compiled.err"; exit 1; fi
+jq -e '.contracts.recordLate == {reads: ["canceled_at"], writes: ["canceled_late_at"]} and (.contracts.isLate.reads == ["canceled_at"]) and (.contracts.isPermanent.reads == ["permanent"]) and (.state.fields | has("canceled_late_at") and has("phase"))' <<<"$compiled" >/dev/null || { echo "FAIL: the machine pronto compiles from flows/cancel-app lacks the contracts of its chart"; exit 1; }
+echo "ok   pronto compiles flows/cancel-app's chart: $(jq -r '[.contracts | keys[]] | join(", ")' <<<"$compiled") hold their contracts, phase has $(jq -r '.state.fields.phase.values | length' <<<"$compiled") states"
+
+echo "== the cancel flow written with rules, and written as a pronto app, are the data flow's twins: the same verdicts, the same counts"
+# every row of flows/cancel-rules and of flows/cancel-app has a twin in flows/cancel (the same name without "-rules" or "-app") and every row of flows/cancel has one in each, but its two suspend rows
+# (the same code behind another door). The row's check, adapter, exit status and report lines it must contain are the twin's, and its report is the twin's byte for byte once the flow's name is taken out
+# (the spec row's lines about the guards and the actions, and the gaps row's comparison mutants, which a rule has none of, are the differences; the gaps row's counts are compared with those mutants taken out).
+# The app flow writes the late cancel's field with a rule: its gaps row says once more that mutants inside a rule that writes fields cannot be made. The gaps row's counts are the data flow's
+# less its comparison mutants.
 twin_fail=0
-for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel-rules/check.json); do
-  twin="${name/cancel-rules/cancel}"
-  mine="$(jq -c --arg n "$name" '.expect[$n] | {check, adapter, all, exit, args, contains: (if .check == "gaps" then null else .contains end), matches: (if .check == "gaps" then null else .matches end)} | tojson | gsub("cancel-rules|cancel_rules"; "cancel")' flows/cancel-rules/check.json)"
-  theirs="$(jq -c --arg n "$twin" '.expect[$n] | {check, adapter, all, exit, args, contains: (if .check == "gaps" then null else .contains end), matches: (if .check == "gaps" then null else .matches end)} | tojson' flows/cancel/check.json)"
-  if [[ "$mine" != "$theirs" ]]; then echo "FAIL: $name is not the twin of $twin: $mine / $theirs"; twin_fail=$((twin_fail + 1)); continue; fi
-  case "$name" in
-    spec-*) a="$(twin_norm "out/$name.txt" | grep -v '^Guards: ')"; b="$(grep -v '^Guards: ' "out/$twin.txt")" ;;
-    gaps-*)
-      a="$(twin_norm "out/$name.txt" | grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply')"; b="$(grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply' "out/$twin.txt")"
-      # the counts: the data side's, less its comparison mutants (killed, killed without the code, surviving), are the rules side's; the report says once why the comparison mutants are missing
-      count_re='s/^specification mutants: \([0-9]*\); killed without the code (checks 1 and 3): \([0-9]*\); killed: \([0-9]*\); surviving: \([0-9]*\)$/\1 \2 \3 \4/p'
-      read -r dn dw dk ds < <(sed -n "$count_re" "out/$twin.txt"); read -r rn rw rk rs < <(sed -n "$count_re" "out/$name.txt")
-      ck="$(grep -c '^  flip-cmp .* | ' "out/$twin.txt" || true)"; cw="$(grep -c '^  flip-cmp .* | \(spec\|trace\)-' "out/$twin.txt" || true)"; cs="$(grep -c '^  flip-cmp [^|]*$' "out/$twin.txt" || true)"
-      if [[ "$((dn - ck - cs)) $((dw - cw)) $((dk - ck)) $((ds - cs))" != "$rn $rw $rk $rs" ]]; then echo "FAIL: the mutant counts of $name ($rn/$rw/$rk/$rs: mutants, killed without the code, killed, surviving) are not $twin's ($dn/$dw/$dk/$ds) less its $((ck + cs)) comparison mutants"; twin_fail=$((twin_fail + 1)); continue; fi
-      grep -qF 'comparison mutants (flip-cmp) cannot be made for rule guards' "out/$name.txt" || { echo "FAIL: $name does not say that comparison mutants cannot be made for rule guards"; twin_fail=$((twin_fail + 1)); continue; } ;;
-    *) a="$(twin_norm "out/$name.txt")"; b="$(cat "out/$twin.txt")" ;;
-  esac
-  if [[ "$a" == "$b" ]]; then echo "ok   $name = $twin"; else echo "FAIL: the report of $name differs from $twin's:"; diff <(echo "$a") <(echo "$b") | head -10; twin_fail=$((twin_fail + 1)); fi
-done
-# and the other way: every row of the data flow has a rules twin, but the two suspend rows (the same code behind another door), named here
-for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel/check.json); do
-  case "$name" in *-suspend) continue ;; esac
-  jq -e --arg n "${name/cancel/cancel-rules}" '.expect | has($n)' flows/cancel-rules/check.json >/dev/null || { echo "FAIL: $name has no twin ${name/cancel/cancel-rules} in flows/cancel-rules"; twin_fail=$((twin_fail + 1)); }
-done
+# twin_rows <flow> <1 when its actions are rules>: the rows of flows/<flow> against their twins
+twin_rows() {
+  local flow="$1" ruled="$2" name twin mine theirs a b more count_re dn dw dk ds rn rw rk rs ck cw cs
+  local under="${flow//-/_}"
+  twin_norm() { sed -e "s/$flow/cancel/g" -e "s/$under/cancel/g" "$1"; }
+  for name in $(jq -r '.expect | keys_unsorted[]' "flows/$flow/check.json"); do
+    twin="${name/$flow/cancel}"
+    mine="$(jq -c --arg n "$name" --arg f "$flow" --arg u "$under" '.expect[$n] | {check, adapter, all, exit, args, contains: (if .check == "gaps" then null else .contains end), matches: (if .check == "gaps" then null else .matches end)} | tojson | gsub($f + "|" + $u; "cancel")' "flows/$flow/check.json")"
+    theirs="$(jq -c --arg n "$twin" '.expect[$n] | {check, adapter, all, exit, args, contains: (if .check == "gaps" then null else .contains end), matches: (if .check == "gaps" then null else .matches end)} | tojson' flows/cancel/check.json)"
+    if [[ "$mine" != "$theirs" ]]; then echo "FAIL: $name is not the twin of $twin: $mine / $theirs"; twin_fail=$((twin_fail + 1)); continue; fi
+    case "$name" in
+      spec-*) a="$(twin_norm "out/$name.txt" | grep -v -e '^Guards: ' -e '^Actions: ')"; b="$(grep -v '^Guards: ' "out/$twin.txt")" ;;
+      gaps-*)
+        more=()
+        a="$(twin_norm "out/$name.txt" | grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply' ${more[@]+"${more[@]}"})"; b="$(grep -v -e 'flip-cmp' -e '^rows, cheapest first' -e '^specification mutants:' -e '^mutations that do not apply' ${more[@]+"${more[@]}"} "out/$twin.txt")"
+        # the counts: the data side's, less its comparison mutants (killed, killed without the code, surviving), are this side's; the report says once why the other mutants are missing
+        count_re='s/^specification mutants: \([0-9]*\); killed without the code (checks 1 and 3): \([0-9]*\); killed: \([0-9]*\); surviving: \([0-9]*\)$/\1 \2 \3 \4/p'
+        read -r dn dw dk ds < <(sed -n "$count_re" "out/$twin.txt"); read -r rn rw rk rs < <(sed -n "$count_re" "out/$name.txt")
+        ck="$(grep -c '^  flip-cmp .* | ' "out/$twin.txt" || true)"; cw="$(grep -c '^  flip-cmp .* | \(spec\|trace\)-' "out/$twin.txt" || true)"; cs="$(grep -c '^  flip-cmp [^|]*$' "out/$twin.txt" || true)"
+        if [[ "$((dn - ck - cs)) $((dw - cw)) $((dk - ck)) $((ds - cs))" != "$rn $rw $rk $rs" ]]; then echo "FAIL: the mutant counts of $name ($rn/$rw/$rk/$rs: mutants, killed without the code, killed, surviving) are not $twin's ($dn/$dw/$dk/$ds) less its $((ck + cs)) comparison mutants"; twin_fail=$((twin_fail + 1)); continue; fi
+        grep -qF 'comparison mutants (flip-cmp) cannot be made for rule guards' "out/$name.txt" || { echo "FAIL: $name does not say that comparison mutants cannot be made for rule guards"; twin_fail=$((twin_fail + 1)); continue; }
+        if ((ruled)); then grep -qF 'mutants inside a rule that writes fields cannot be made for rule actions' "out/$name.txt" || { echo "FAIL: $name does not say that mutants inside a rule that writes fields cannot be made"; twin_fail=$((twin_fail + 1)); continue; }; fi ;;
+      *) a="$(twin_norm "out/$name.txt")"; b="$(cat "out/$twin.txt")" ;;
+    esac
+    if [[ "$a" == "$b" ]]; then echo "ok   $name = $twin"; else echo "FAIL: the report of $name differs from $twin's:"; diff <(echo "$a") <(echo "$b") | head -10; twin_fail=$((twin_fail + 1)); fi
+  done
+  # and the other way: every row of the data flow has a twin here, but the two suspend rows (the same code behind another door), named here
+  for name in $(jq -r '.expect | keys_unsorted[]' flows/cancel/check.json); do
+    case "$name" in *-suspend) continue ;; esac
+    jq -e --arg n "${name/cancel/$flow}" '.expect | has($n)' "flows/$flow/check.json" >/dev/null || { echo "FAIL: $name has no twin ${name/cancel/$flow} in flows/$flow"; twin_fail=$((twin_fail + 1)); }
+  done
+}
+twin_rows cancel-rules 0
+twin_rows cancel-app 1
 failed=$((failed + twin_fail))
 echo
 echo "== 4. the table"
+row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
 printf '%-30s | %-22s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary)"
 printf '%s\n' "${table[@]}"
 echo "spec and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
@@ -478,7 +543,7 @@ measure() { # <label> <command...>: wall seconds and peak resident memory of one
 }
 starts=()
 for i in 1 2 3 4 5; do m0="$(now)"; "$spectron" spec flows/cancel/cancel.json >/dev/null 2>&1; starts+=("$(since "$m0" "$(now)" 2)"); done
-echo "binary: $((bin_bytes / 1048576)) MB; cold start (spec-cancel, 25 worlds), median of 5: $(printf '%s\n' "${starts[@]}" | sort -n | sed -n 3p) s"
+echo "binary: $((bin_bytes / 1048576)) MB; cold start (spec-cancel, 27 worlds), median of 5: $(printf '%s\n' "${starts[@]}" | sort -n | sed -n 3p) s"
 heavy="flows/signup/v2.json"   # the largest exploration of the spec rows: 382275 worlds
 measure "JVM kernel, spec of $heavy" "$java" -cp "$CP" spectron.kernel.MainKt spec "$heavy"
 measure "binary, spec of $heavy" "$spectron" spec "$heavy"
@@ -489,4 +554,4 @@ echo
 if ((failed)); then echo "FAIL: $failed row(s) do not match"; exit 1; fi
 echo "unit tests: $unit_tests of the Kotlin modules, $ts_tests of the binary (TypeScript)"
 echo "wall time (build, tests, rows): $(since "$t_inner" "$(now)" 0) s"
-echo "ok: every row matches"
+echo "ok: every one of the $row_total rows matches"

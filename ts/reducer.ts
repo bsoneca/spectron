@@ -13,8 +13,10 @@
 //
 //  - a guard that is a rule (`rule`, in the machine's rules file) is not translated: the author's rule is called, from a one-line rule of this machine's
 //    contract (the same payload fields and clock it declares). The file's own `project` and `invariant` are about whole states and are replaced by neutral ones.
+//  - an action that is a rule (`reduce`) is the arrow's own reducer: the author's function is called with the whole state, as pronto calls a machine's reducer,
+//    under a contract that reads the declared payload (and `_time`) and writes the declared fields. The kernel hands the same function only what it declares reading.
 //
-// Time: `$now` is the event's `_time`, and a line's `now` is the step's time, in the program's own unit (hours).
+// Time: pronto's `_time` is in milliseconds, as a rule is handed it; `$now` is the step's time in the program's own unit (`bounds.clockMs` milliseconds), so a data spec reads `_time / clockMs`.
 // Not translated: `exists` guards, reads, spawn and send. A (state, event) pair whose alternatives use one is left out of the machine;
 // the kernel names it in its table as skipped, and the oracle compares nothing there.
 
@@ -40,12 +42,12 @@ export type Built = {
 const ident = (s: string) => /^[A-Za-z_$][\w$]*$/.test(s);
 
 /** `authored` is the text of the machine's rules file, when it has one: a function body that returns the rules. */
-export function build(machine: Json, skipped: Set<string>, authored?: string): Built {
+export function build(machine: Json, skipped: Set<string>, authored?: string, clockMs = 3600000): Built {
   const types = machine.setup.types;
   const ctx: Record<string, Ty> = types.context;
   const events: Record<string, { tier: string; payload: Record<string, Ty> }> = types.events;
-  const guards: Record<string, { spec?: Json; rule?: { name: string; fields: string[]; event: string[]; clock: boolean } }> = machine.setup.guards;
-  if (Object.values(guards).some((g) => g.rule) && authored === undefined) throw new Error(`${machine.config.id}: a guard is a rule, and the rules file was not given`);
+  const guards: Record<string, { spec?: Json; rule?: { name: string; event: string[]; clock: boolean } }> = machine.setup.guards;
+  if ((Object.values(guards).some((g) => g.rule) || Object.values(machine.setup.actions as Record<string, Json[]>).some((steps) => steps.some((x) => "reduce" in x))) && authored === undefined) throw new Error(`${machine.config.id}: a guard is a rule, and the rules file was not given`);
   /** The guard's truth as an expression over `context` and `event`: a spec translated, or the author's rule called. */
   const truth = (guard: string, event: string, uses: Set<string>): string => {
     const g = guards[guard];
@@ -79,7 +81,7 @@ export function build(machine: Json, skipped: Set<string>, authored?: string): B
   const operand = (e: string | number | boolean, event: string, own: Map<string, Operand>, uses: Set<string>): Operand => {
     if (typeof e === "number") return { js: String(e), ty: "int" };
     if (typeof e === "boolean") return { js: String(e), ty: "bool" };
-    if (e === "$now") { uses.add("_time"); return { js: "event._time", ty: "int" }; }
+    if (e === "$now") { uses.add("_time"); return { js: clockMs === 1 ? "event._time" : `(event._time / ${clockMs})`, ty: "int" }; }
     if (e.startsWith("$event.")) {
       const f = e.slice("$event.".length);
       const t = events[event]?.payload[f];
@@ -130,6 +132,19 @@ export function build(machine: Json, skipped: Set<string>, authored?: string): B
     const steps = acts.flatMap((a) => actions[a] ?? []);
     const sets = steps.filter((s) => "set" in s);
     for (const s of steps) if ("spawn" in s || "send" in s) throw new Error(`${machine.config.id}: ${JSON.stringify(s)} is an action the oracle does not translate`);
+    const reduces = steps.filter((s) => "reduce" in s);
+    if (reduces.length) {
+      // an action's writes written as a rule: the author's rule is the arrow's reducer, called as it is with the whole state and the event
+      if (reduces.length > 1 || sets.length) throw new Error(`${machine.config.id}: ${JSON.stringify(acts)} writes fields more than once in one move`);
+      if (authored === undefined) throw new Error(`${machine.config.id}: an action is a rule, and the rules file was not given`);
+      const r = reduces[0].reduce as { name: string; event: string[]; clock: boolean; writes: string[] };
+      const [name, known] = nameOf(["do", event, acts]);
+      if (!known) {
+        rules.set(name, `({context, event}) => authored.${r.name}({context, event})`);
+        contracts[name] = { reads: [...new Set([...r.event, ...(r.clock ? ["_time"] : [])])].sort(), writes: [...r.writes] };
+      }
+      return name;
+    }
     if (!sets.length) return undefined;
     const [name, known] = nameOf(["do", event, acts]);
     if (!known) {

@@ -17,7 +17,8 @@ enum class OrderStatus {
     SHIPPED, CANCELING, CANCELED, CANCELED_AFTER_SHIPMENT, ERROR, FAILED,
 }
 
-data class Order(val id: UUID, val status: OrderStatus, val shippedAt: OffsetDateTime?)
+/** [canceledLateAt]: the instant of the cancel that moved a shipped order to CANCELED_AFTER_SHIPMENT. */
+data class Order(val id: UUID, val status: OrderStatus, val shippedAt: OffsetDateTime?, val canceledLateAt: OffsetDateTime? = null)
 
 data class SellerCancel(val isPermanent: Boolean, val canceledAt: OffsetDateTime?)
 
@@ -33,8 +34,8 @@ interface OrderRepository {
     /** Writes whatever the row holds: no expected status. */
     fun update(id: UUID, status: OrderStatus): Order
 
-    /** Writes only where the row's status is [expectedStatus]; otherwise returns the row as it is, not written. */
-    fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus): CancelResult
+    /** Writes only where the row's status is [expectedStatus]; otherwise returns the row as it is, not written. A given [canceledLateAt] is written with the status. */
+    fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus, canceledLateAt: OffsetDateTime? = null): CancelResult
 
     /** Writes only where the row's status is still [expected] (a compare-and-set, as `cancel` is for the flow's own writes). */
     fun compareAndSet(id: UUID, expected: OrderStatus, status: OrderStatus): CancelResult
@@ -87,18 +88,18 @@ class CancelRecorder(
         var current = order
         repeat(OrderCancelTransitions.MAX_ATTEMPTS) {
             val target = OrderCancelTransitions.targetStatus(current, cancel) ?: return Outcome.NOTHING_TO_WRITE
-            val result = persist(current, target)
+            val result = persist(current, target, cancel)
             if (result.written) return Outcome.WRITTEN
             current = result.order
         }
         return Outcome.LOST_RACE
     }
 
-    private fun persist(order: Order, target: OrderStatus): CancelResult =
+    private fun persist(order: Order, target: OrderStatus, cancel: SellerCancel): CancelResult =
         if (target == OrderStatus.CANCELING && !guardTransient) {
             CancelResult(order = repository.update(order.id, OrderStatus.CANCELING), written = true)
         } else {
-            repository.cancel(order.id, expectedStatus = order.status, status = target)
+            repository.cancel(order.id, expectedStatus = order.status, status = target, canceledLateAt = if (target == OrderStatus.CANCELED_AFTER_SHIPMENT) cancel.canceledAt else null)
         }
 }
 
@@ -125,10 +126,10 @@ class InMemoryOrderRepository : OrderRepository {
         return row.copy(status = status).also { rows[id] = it }
     }
 
-    override fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus): CancelResult {
+    override fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus, canceledLateAt: OffsetDateTime?): CancelResult {
         val row = rows[id] ?: throw OrderNotFoundException()
         if (row.status != expectedStatus) return CancelResult(row, written = false)
-        return CancelResult(row.copy(status = status).also { rows[id] = it }, written = true)
+        return CancelResult(row.copy(status = status, canceledLateAt = canceledLateAt ?: row.canceledLateAt).also { rows[id] = it }, written = true)
     }
 
     override fun compareAndSet(id: UUID, expected: OrderStatus, status: OrderStatus): CancelResult = cancel(id, expected, status)

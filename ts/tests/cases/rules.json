@@ -7,9 +7,6 @@
   "guards": {
    "isLate": {
     "rule": "isLate",
-    "fields": [
-     "shipped_at"
-    ],
     "event": [
      "canceled_at"
     ],
@@ -17,7 +14,6 @@
    },
    "isPermanent": {
     "rule": "isPermanent",
-    "fields": [],
     "event": [
      "permanent"
     ],
@@ -28,9 +24,11 @@
   "describe": {
    "order": {
     "file": "flows/cancel-rules/rules.js",
+    "clockMs": 3600000,
     "context": {
      "id": "int",
-     "shipped_at": "int?"
+     "shipped_at": "int?",
+     "canceled_late_at": "int?"
     },
     "events": {
      "cancel": {
@@ -72,7 +70,6 @@
     "rules": {
      "isPermanent": {
       "name": "isPermanent",
-      "fields": [],
       "event": [
        "permanent"
       ],
@@ -83,9 +80,6 @@
      },
      "isLate": {
       "name": "isLate",
-      "fields": [
-       "shipped_at"
-      ],
       "event": [
        "canceled_at"
       ],
@@ -153,7 +147,7 @@
    }
   ],
   "asked": [
-   "order.isLate on cancel [1] [1]"
+   "order.isLate on cancel [1, 1, null] [1]"
   ]
  },
  {
@@ -197,7 +191,7 @@
    }
   ],
   "asked": [
-   "order.isLate on cancel [1] [1]"
+   "order.isLate on cancel [1, 1, null] [1]"
   ]
  },
  {
@@ -304,9 +298,9 @@
    }
   ],
   "asked": [
-   "order.isLate on cancel [1] [1]",
-   "order.isLate on cancel [1] [0]",
-   "order.isLate on cancel [null] [null]"
+   "order.isLate on cancel [1, 1, null] [1]",
+   "order.isLate on cancel [1, 1, null] [0]",
+   "order.isLate on cancel [1, null, null] [null]"
   ]
  },
  {
@@ -345,11 +339,10 @@
   "kind": "explore",
   "program": "flows/cancel-rules/cancel-rules.json",
   "expect": {
-   "worlds": 25,
+   "worlds": 27,
    "commits": 174,
    "guardEvaluations": 160,
    "rulesAsked": 160,
-   "rulesQuestions": 10,
    "holds": {
     "cancel_final": true
    },
@@ -550,25 +543,6 @@
   ]
  },
  {
-  "name": "the chart checks refuse a rule that reads a field the machine lacks",
-  "kind": "chart",
-  "program": {
-   "file": "flows/cancel-rules/cancel-rules.json",
-   "edit": [
-    {
-     "set": "machines.order.setup.guards.isLate.rule.fields",
-     "value": [
-      "shipped_at",
-      "nosuch"
-     ]
-    }
-   ]
-  },
-  "problems": [
-   "rule isLate reads nosuch, not a field of order"
-  ]
- },
- {
   "name": "the chart checks refuse a rule that reads a payload the event lacks",
   "kind": "chart",
   "program": {
@@ -600,7 +574,7 @@
    ]
   },
   "problems": [
-   "names the rules file flows/cancel-rules/rules.js and no guard is a rule"
+   "names the rules file flows/cancel-rules/rules.js and no guard or action is a rule"
   ]
  },
  {
@@ -615,7 +589,8 @@
       "file": "flows/cancel-rules/rules.js",
       "context": {
        "id": "int",
-       "shipped_at": "int?"
+       "shipped_at": "int?",
+       "canceled_late_at": "int?"
       },
       "events": {
        "cancel": {
@@ -657,7 +632,6 @@
       "rules": {
        "isPermanent": {
         "name": "isPermanent",
-        "fields": [],
         "event": [
          "permanent"
         ],
@@ -668,9 +642,6 @@
        },
        "isLate": {
         "name": "isLate",
-        "fields": [
-         "shipped_at"
-        ],
         "event": [
          "canceled_at"
         ],
@@ -688,7 +659,10 @@
     "op": "ask",
     "machine": "order",
     "rule": "isPermanent",
-    "fields": {},
+    "fields": {
+     "id": 1,
+     "canceled_late_at": null
+    },
     "event": {
      "permanent": true
     },
@@ -700,7 +674,10 @@
     "op": "ask",
     "machine": "order",
     "rule": "isPermanent",
-    "fields": {},
+    "fields": {
+     "id": 1,
+     "canceled_late_at": null
+    },
     "event": {
      "permanent": false
     },
@@ -713,7 +690,9 @@
     "machine": "order",
     "rule": "isLate",
     "fields": {
-     "shipped_at": 1
+     "id": 1,
+     "shipped_at": 1,
+     "canceled_late_at": null
     },
     "event": {
      "canceled_at": 1
@@ -727,7 +706,9 @@
     "machine": "order",
     "rule": "isLate",
     "fields": {
-     "shipped_at": null
+     "id": 1,
+     "shipped_at": null,
+     "canceled_late_at": null
     },
     "event": {
      "canceled_at": 1
@@ -740,7 +721,10 @@
     "op": "ask",
     "machine": "order",
     "rule": "nosuch",
-    "fields": {},
+    "fields": {
+     "id": 1,
+     "canceled_late_at": null
+    },
     "event": {},
     "on": "cancel",
     "now": 0
@@ -802,7 +786,8 @@
       "file": "schema/testdata/rules/absent.js",
       "context": {
        "id": "int",
-       "shipped_at": "int?"
+       "shipped_at": "int?",
+       "canceled_late_at": "int?"
       },
       "events": {
        "cancel": {
@@ -844,7 +829,6 @@
       "rules": {
        "isPermanent": {
         "name": "isPermanent",
-        "fields": [],
         "event": [
          "permanent"
         ],
@@ -855,9 +839,6 @@
        },
        "isLate": {
         "name": "isLate",
-        "fields": [
-         "shipped_at"
-        ],
         "event": [
          "canceled_at"
         ],

@@ -15,7 +15,7 @@ check: #Check & {
 		}
 		"seq-cancel-rules-v1": {
 			check: "seq", adapter: "cancel-v1", program: "flows/cancel-rules/cancel-rules.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25; commands replayed: 384"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27; commands replayed: 414"]
 		}
 		"inter-cancel-rules-v1": {
 			check: "inter", adapter: "cancel-v1", program: "flows/cancel-rules/cancel-rules.json", all: true, exit: 1
@@ -25,11 +25,11 @@ check: #Check & {
 		}
 		"seq-cancel-rules-fixed": {
 			check: "seq", adapter: "cancel-fixed", program: "flows/cancel-rules/cancel-rules.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25; commands replayed: 384"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27; commands replayed: 414"]
 		}
 		"inter-cancel-rules-fixed": {
 			check: "inter", adapter: "cancel-fixed", program: "flows/cancel-rules/cancel-rules.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206"]
 		}
 		"trace-cancel-rules-good": {
 			check: "trace", trace: "flows/cancel/traces/good.jsonl", program: "flows/cancel-rules/cancel-rules.json", exit: 0

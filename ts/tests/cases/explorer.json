@@ -1,12 +1,12 @@
 [
  {
-  "name": "cancel: 25 worlds, every property holds",
+  "name": "cancel: 27 worlds, every property holds",
   "kind": "explore",
   "program": "flows/cancel/cancel.json",
   "expect": {
    "chartOk": true,
    "explored": true,
-   "worlds": 25,
+   "worlds": 27,
    "commits": 174,
    "guardEvaluations": 160,
    "holds": {

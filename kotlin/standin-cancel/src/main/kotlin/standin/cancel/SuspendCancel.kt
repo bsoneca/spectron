@@ -2,6 +2,7 @@
 // Only the standard library: no coroutines dependency. The logic is the corrected one's twin: the same calls in the same order.
 package standin.cancel
 
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
@@ -9,7 +10,7 @@ import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 interface SuspendOrderRepository {
     suspend fun findById(id: UUID): Order?
     suspend fun update(id: UUID, status: OrderStatus): Order
-    suspend fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus): CancelResult
+    suspend fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus, canceledLateAt: OffsetDateTime? = null): CancelResult
 }
 
 class SuspendCancelRecorder(private val repository: SuspendOrderRepository, private val guardTransient: Boolean) {
@@ -17,18 +18,18 @@ class SuspendCancelRecorder(private val repository: SuspendOrderRepository, priv
         var current = order
         repeat(OrderCancelTransitions.MAX_ATTEMPTS) {
             val target = OrderCancelTransitions.targetStatus(current, cancel) ?: return Outcome.NOTHING_TO_WRITE
-            val result = persist(current, target)
+            val result = persist(current, target, cancel)
             if (result.written) return Outcome.WRITTEN
             current = result.order
         }
         return Outcome.LOST_RACE
     }
 
-    private suspend fun persist(order: Order, target: OrderStatus): CancelResult =
+    private suspend fun persist(order: Order, target: OrderStatus, cancel: SellerCancel): CancelResult =
         if (target == OrderStatus.CANCELING && !guardTransient) {
             CancelResult(order = repository.update(order.id, OrderStatus.CANCELING), written = true)
         } else {
-            repository.cancel(order.id, expectedStatus = order.status, status = target)
+            repository.cancel(order.id, expectedStatus = order.status, status = target, canceledLateAt = if (target == OrderStatus.CANCELED_AFTER_SHIPMENT) cancel.canceledAt else null)
         }
 }
 
@@ -54,5 +55,5 @@ class HoppingOrderRepository(private val inner: InMemoryOrderRepository, private
 
     override suspend fun findById(id: UUID): Order? = call { inner.findById(id) }
     override suspend fun update(id: UUID, status: OrderStatus): Order = call { inner.update(id, status) }
-    override suspend fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus): CancelResult = call { inner.cancel(id, expectedStatus, status) }
+    override suspend fun cancel(id: UUID, expectedStatus: OrderStatus, status: OrderStatus, canceledLateAt: OffsetDateTime?): CancelResult = call { inner.cancel(id, expectedStatus, status, canceledLateAt) }
 }

@@ -40,6 +40,10 @@ object SpecReport {
         val stats = p.answers.stats
         if (stats == null) appendLine("Guards: ${r.guardEvaluations} evaluations (each guard is its spec: one source)")
         else appendLine("Guards: ${r.guardEvaluations} evaluations (a guard that is a rule is pronto's runtime's answer: ${stats.asked} asked of it, ${stats.questions} of them put to its sidecar, ${stats.asked - stats.questions} answered from the cache)")
+        if (p.machines.values.any { m -> m.actions.values.any { steps -> steps.any { it is Step.Reduce } } }) {
+            val red = stats ?: RulesStats(0, 0)
+            appendLine("Actions: the writes of an action that is a rule are pronto's runtime's answer: ${red.reducedAsked} asked of it, ${red.reducedQuestions} of them put to its sidecar, ${red.reducedAsked - red.reducedQuestions} answered from the cache")
+        }
         appendLine("Unreached states: ${if (r.unreached.isEmpty()) "none" else r.unreached.joinToString()}")
         appendLine()
         appendLine("Properties")

@@ -1,0 +1,20 @@
+{
+  "trace" : "flows/cancel/traces/late-boundary.jsonl",
+  "program" : "cancel_app",
+  "verdict" : "no violation",
+  "exit" : 0,
+  "capped" : false,
+  "problemAtStep" : null,
+  "property" : null,
+  "reason" : null,
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 shipped -> canceled_after_shipment" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send order/7 cancel {permanent=false, canceled_at=1}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 1,
+    "worldsAfter" : 1
+  } ]
+}

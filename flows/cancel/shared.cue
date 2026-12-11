@@ -1,4 +1,4 @@
-// What the two spellings of the order cancellation flow have in common: everything but the two guards (data in cancel.cue, rules in the rules flow).
+// What the two spellings of the order cancellation flow have in common: everything but the guards and the late cancel's action (data in cancel.cue, rules in the rules flows).
 // Each source names this file in its `// with:` line, and `flow` here is unified with the source's own.
 package spectron
 
@@ -25,8 +25,8 @@ flow: {
 						(s): on: cancel: [{target: "canceled", guard: "isPermanent"}]
 					}
 
-					// cancel: late -> canceled_after_shipment, else refused
-					shipped: on: cancel:                   [{target: "canceled_after_shipment", guard: "isLate"}]
+					// cancel: late -> canceled_after_shipment, recording the cancel's instant, else refused
+					shipped: on: cancel:                   [{target: "canceled_after_shipment", guard: "isLate", actions: ["recordLate"]}]
 					canceled: meta: ignore:                ["cancel"]
 					canceled_after_shipment: meta: ignore: ["cancel"]
 
@@ -47,7 +47,8 @@ flow: {
 				version: 1
 				types: {
 					// shipped_at: the hour the order was shipped, when it was (an order reaches the flow with or without one); the code reads it from the order.
-					context: {type: "object", fields: {id: #Int, shipped_at: #Int}}
+					// canceled_late_at: the cancel's instant, written by the cancel that moves a shipped order to canceled_after_shipment (the order has none before).
+					context: {type: "object", fields: {id: #Int, shipped_at: #Int, canceled_late_at: #Int}}
 					input:   {type: "object", fields: {shipped_at: #Int}}
 					view:    context
 					events: {
@@ -58,7 +59,7 @@ flow: {
 					}
 				}
 				guards: {
-					isPermanent: {reason: "not_permanent"}
+					isPermanent: {reads: ["permanent"], reason: "not_permanent"}
 					isLate:      {reads: ["canceled_at"], reason: "not_late"}
 				}
 			}
@@ -68,8 +69,8 @@ flow: {
 		spawnedBy: "outside"
 		// An order reaches the flow in any of its 12 statuses.
 		startIn: ["pending", "awaiting_payment", "payment_started", "payment_received", "payment_settled", "confirmed", "shipped", "canceling", "canceled", "canceled_after_shipment", "error", "failed"]
-		// shipped_at and canceled_at may be absent.
-		optional: {context: ["shipped_at"], payload: cancel: ["canceled_at"]}
+		// shipped_at, canceled_late_at and canceled_at may be absent.
+		optional: {context: ["shipped_at", "canceled_late_at"], payload: cancel: ["canceled_at"]}
 		env:      ["to_awaiting_payment", "to_payment_started", "to_payment_received", "to_payment_settled", "to_confirmed", "to_shipped", "to_error"]
 	}
 

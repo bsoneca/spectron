@@ -168,7 +168,6 @@ class ChartChecks(private val program: Program) {
                 }
                 is Spec.RuleS -> {
                     if (m.rules == null) problems += "${m.name}.${g.name}: is a rule, and ${m.name} names no rules file"
-                    for (f in s.fields) if (f !in m.context) problems += "${m.name}.${g.name}: rule ${s.rule} reads ${f}, not a field of ${m.name}"
                     if (g.reads.isNotEmpty()) problems += "${m.name}.${g.name}: a rule reads nothing of other instances"
                 }
                 else -> {}
@@ -178,7 +177,17 @@ class ChartChecks(private val program: Program) {
             val other = m.guards.values.firstOrNull { it.name < g.name && it.spec.ruleOf()?.let { o -> o.rule == r.rule && o != r } == true }
             if (other != null) problems += "${m.name}.${g.name}: names rule ${r.rule} with other reads than ${other.name} does"
         }
-        if (m.rules != null && m.guards.values.none { it.spec.ruleOf() != null }) problems += "${m.name}: names the rules file ${m.rules} and no guard is a rule"
+        if (m.rules != null && m.guards.values.none { it.spec.ruleOf() != null } && m.actions.values.none { steps -> steps.any { it is Step.Reduce } }) problems += "${m.name}: names the rules file ${m.rules} and no guard or action is a rule"
+        for ((a, steps) in m.actions) {
+            val reduces = steps.filterIsInstance<Step.Reduce>()
+            if (reduces.size > 1) problems += "${m.name}.$a: is more than one rule: an action's writes are one rule"
+            if (reduces.isNotEmpty() && steps.any { it is Step.SetF }) problems += "${m.name}.$a: writes both as a rule and as set steps: an action's writes are one or the other"
+            for (x in reduces) {
+                if (m.rules == null) problems += "${m.name}.$a: is a rule, and ${m.name} names no rules file"
+                if (x.writes.isEmpty()) problems += "${m.name}.$a: rule ${x.rule} writes no field"
+                for (f in x.writes) if (f !in m.context) problems += "${m.name}.$a: rule ${x.rule} writes $f, not a field of ${m.name}"
+            }
+        }
         for (st in m.states.values) {
             for (e in st.ignore) if (e !in m.events) problems += "${m.name}: ${st.name} ignores $e, not an event of ${m.name}"
             for ((ev, ts) in st.on) {
@@ -192,10 +201,13 @@ class ChartChecks(private val program: Program) {
                             problems += "${m.name}.${g.name}: cmp names payload ${e.name}, not carried by $ev"
                         if (s is Spec.RuleS) for (f in s.event) if (f !in event.payload) problems += "${m.name}.${g.name}: rule ${s.rule} reads payload $f, not carried by $ev"
                     }
+                    if (t.actions.any { a -> m.actions[a]?.any { it is Step.Reduce } == true } && t.actions.count { a -> m.actions[a]?.any { it is Step.Reduce || it is Step.SetF } == true } > 1)
+                        problems += "${m.name}: ${st.name}.$ev runs an action that is a rule and another that writes fields: an event updates the context once"
                     for (a in t.actions) {
                         val steps = m.actions[a]
                         if (steps == null) { problems += "${m.name}: ${st.name}.$ev names action $a, not an action of ${m.name}"; continue }
                         for (step in steps) {
+                            if (step is Step.Reduce) for (f in step.event) if (f !in event.payload) problems += "${m.name}.$a: rule ${step.rule} reads payload $f, not carried by $ev"
                             for (e in exprs(step)) when (e) {
                                 is Expr.OwnField -> if (e.name !in m.context) problems += "${m.name}.$a: ${e.name} is not a field of ${m.name}"
                                 is Expr.ReadField -> if (g?.reads?.contains(e.read) != true) problems += "${m.name}.$a: reads ${e.read}, which the guard of ${st.name}.$ev does not declare"
@@ -213,6 +225,7 @@ class ChartChecks(private val program: Program) {
 
     private fun exprs(s: Step): List<Expr> = when (s) {
         is Step.SetF -> listOf(s.value)
+        is Step.Reduce -> emptyList()
         is Step.Effect -> s.payload.map { it.second }
         is Step.Spawn -> listOf(s.key) + s.input.map { it.second }
         is Step.Send -> listOf(s.key)

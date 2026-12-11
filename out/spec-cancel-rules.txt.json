@@ -3,7 +3,7 @@
   "rules" : "v1",
   "explored" : true,
   "depthLimited" : false,
-  "worlds" : 25,
+  "worlds" : 27,
   "commits" : 174,
   "guardEvaluations" : 160,
   "chart" : [ {

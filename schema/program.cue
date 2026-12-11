@@ -39,10 +39,23 @@ package spectron
 
 #Spec: {field: #Name} | {event: #Name} | {exists: #Name} | {not: #Spec} | {all: [...#Spec]} | {anyOf: [...#Spec]} | {cmp: [#CmpOp, #Expr, #Expr]}
 
+// An action is a list of steps. A step writes fields (`set`, or `reduce`: the writes of a rule, below), emits an effect, spawns an instance or sends an event.
 #Action: {set: [#Name]: #Expr} |
+	{reduce: #Reduce} |
 	{effect: #Name, payload: [#Name]: #Expr} |
 	{spawn: {machine: #Name, key: #Expr, input: [#Name]: #Expr}} |
 	{send: {machine: #Name, key: #Expr, event: #Name}}
+
+// An action's field writes written as a rule: a function of the rules file the machine names (`rules`), run by pronto's runtime like a pronto machine's reducer. It is handed the
+// whole context, the payload fields `event` it declares and the clock when `clock` (in milliseconds), and returns the whole new context (`({context, event}) => ({...context, x: ...})`);
+// the runtime accepts only the fields in `writes` changed, each of the type of its field and within the integer range. An absent optional integer is read and written as
+// -9007199254740991 (`Number.MIN_SAFE_INTEGER`); a field that is not an optional integer refuses that value.
+#Reduce: close({
+	name:   #Ident & !="project" & !="invariant"
+	event:  [...#Name]
+	clock:  bool
+	writes: [#Name, ...#Name]
+})
 
 #Transition: close({
 	target:  #Name
@@ -68,12 +81,11 @@ package spectron
 	newest: bool | *true         // newest by key first
 })
 
-// A guard written as a rule: a function of the rules file the machine names (`rules`), run by pronto's runtime. `fields` are the context fields it reads,
-// `event` the payload fields it reads, `clock` whether it reads the step's time (`_time`, the program's hours). It reads nothing else: a rule is handed
-// exactly these, so what it cannot see is `undefined`, and the kernel asks it once per distinct (declared fields, declared payload, time).
+// A guard written as a rule: a function of the rules file the machine names (`rules`), run by pronto's runtime. It is handed the whole context, the payload fields `event`
+// it declares and, when `clock`, the step's time (`_time`, in milliseconds), as pronto hands a guard; what it does not declare of the payload refuses a read. The kernel asks it once
+// per distinct (context, declared payload, time).
 #Rule: close({
 	name:   #Ident & !="project" & !="invariant"
-	fields: [...#Name]
 	event:  [...#Name]
 	clock:  bool
 })
@@ -92,11 +104,12 @@ package spectron
 })
 
 #Machine: {
-	// added: rules: the Jessie rules file (a pronto app's `rules`: a function body that returns the rules) holding the guards that are rules. Present exactly when some guard is a rule.
+	// added: rules: the Jessie rules file (a pronto app's `rules`: a function body that returns the rules) holding the guards and the actions that are rules. Present exactly when some guard or action is a rule.
 	rules?: string & =~"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*\\.js$"
 	let ruled = [for _, g in setup.guards if g.rule != _|_ {g}]
-	if len(ruled) > 0 {rules: string}
-	if len(ruled) == 0 {rules?: _|_}
+	let reduced = [for _, steps in setup.actions for s in steps if s.reduce != _|_ {s}]
+	if len(ruled)+len(reduced) > 0 {rules: string}
+	if len(ruled)+len(reduced) == 0 {rules?: _|_}
 	config: {
 		id:      #Name
 		initial: #Name
@@ -171,6 +184,8 @@ package spectron
 		instances: #Integer & >0
 		contacts: [...#Integer]
 		clock: [...#Integer]
+		// added: the clock's unit in milliseconds: a rule is handed the step's time (`_time`) in milliseconds, as pronto hands it, and the clock above is in this unit (an hour by default)
+		clockMs: #Integer & >0 | *3600000
 		// added: values: domains for int inputs and payload fields by name (`contacts` is the
 		// domain of the `contact` field and the default for an int without an entry).
 		values?: [#Name]: [...#Integer]

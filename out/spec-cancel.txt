@@ -1,6 +1,6 @@
 Whole-app evaluation of cancel, rules v1
 bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, to a fixpoint
-explored 25 worlds, 174 commits
+explored 27 worlds, 174 commits
 
 Chart checks
   ok   1 reachable states, targets exist

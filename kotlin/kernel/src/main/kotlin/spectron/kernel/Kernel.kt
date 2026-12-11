@@ -215,6 +215,10 @@ class Kernel(val program: Program, private val rules: Rules = program.answers) {
             fun value(e: Expr): Any? = operand(e, fields, d.payload, gRows)
             for (a in taken.actions) for (step in d.machine.actions.getValue(a)) when (step) {
                 is Step.SetF -> fields[step.field] = value(step.value)
+                is Step.Reduce -> {
+                    val written = try { rules.reduce(step, d.event.name, fields, d.payload, now) } catch (e: RulesError) { throw RulesError("action $a of ${d.machine.name}: ${e.message}") }
+                    for ((f, v) in written) fields[f] = v
+                }
                 is Step.Effect -> outboxNew += Out(ref, step.name, step.payload.associate { (n, e) -> n to value(e) })
                 is Step.Spawn -> queue += SpawnD(machine(step.machine), key(value(step.key)), step.input.associate { (n, e) -> n to value(e) }, ref, null)
                 is Step.Send -> {

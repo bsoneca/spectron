@@ -1,0 +1,29 @@
+{
+  "trace" : "flows/cancel/traces/own-overwrite.jsonl",
+  "program" : "cancel_app",
+  "verdict" : "violation",
+  "exit" : 1,
+  "capped" : false,
+  "problemAtStep" : 2,
+  "property" : null,
+  "reason" : "an unrecorded write moved order/7 from canceling, which the flow owns, to error: no declared env arrow leads from canceling to error",
+  "steps" : [ {
+    "step" : 1,
+    "line" : 2,
+    "rows" : [ "order/7 confirmed -> canceling" ],
+    "verdict" : "allowed",
+    "explainedBy" : [ "send order/7 cancel {permanent=false, canceled_at=0}" ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 2
+  }, {
+    "step" : 2,
+    "line" : 3,
+    "rows" : [ "order/7 error -> canceled" ],
+    "verdict" : "VIOLATION",
+    "explainedBy" : [ ],
+    "assumed" : [ ],
+    "worldsBefore" : 2,
+    "worldsAfter" : 0
+  } ]
+}

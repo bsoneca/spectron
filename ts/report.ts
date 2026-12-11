@@ -20,6 +20,10 @@ export function specText(r: SpecResult): string {
   const stats = p.answers.stats;
   if (stats === null) line(`Guards: ${r.guardEvaluations} evaluations (each guard is its spec: one source)`);
   else line(`Guards: ${r.guardEvaluations} evaluations (a guard that is a rule is pronto's runtime's answer: ${stats.asked} asked of it, ${stats.questions} of them put to the runtime, ${stats.asked - stats.questions} answered from the cache)`);
+  if ([...p.machines.values()].some((m) => [...m.actions.values()].some((steps) => steps.some((x) => x.k === "reduce")))) {
+    const red = stats?.reduced ?? { asked: 0, questions: 0 };
+    line(`Actions: the writes of an action that is a rule are pronto's runtime's answer: ${red.asked} asked of it, ${red.questions} of them put to the runtime, ${red.asked - red.questions} answered from the cache`);
+  }
   line(`Unreached states: ${r.unreached.length === 0 ? "none" : r.unreached.join(", ")}`);
   line();
   line("Properties");

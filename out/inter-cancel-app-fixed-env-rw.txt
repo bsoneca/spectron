@@ -1,0 +1,83 @@
+Replay of cancel-fixed-env-rw against cancel_app, rules v1 (flows/cancel-app/cancel-app.json), interleaved (one preemption)
+bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, replay depth 3 prefix + 2 suffix
+product states visited: 27 in the prefix search + 26 in suffixes; commands replayed: 1014; pairs run: 5850, as 8100 pair x point runs (none pruned); A steps with no outside call: 24
+
+Verdict: DIFFERS (interleaved)
+
+prefix: 1 commands, each conforming
+  1. create order/1 {} in pending
+       code: applied; specification: applied
+world after the prefix: t=0  order/1 pending
+
+A: env order/1 to_awaiting_payment
+B: send order/1 cancel {permanent=false}
+A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
+code replies: A applied; B applied
+
+serial order A;B predicts: A applied, B applied
+    predicted                 | observed
+  ! order/1 canceling {id=1}  | order/1 awaiting_payment {id=1}
+
+serial order B;A predicts: B applied, A refused
+    predicted                 | observed
+  ! order/1 canceling {id=1}  | order/1 awaiting_payment {id=1}
+
+The observed outcome matches no serial order.
+Difference: order/1.state: specification canceling, code awaiting_payment
+
+Also, found earlier in the search, a difference in replies alone (the world is some serial order's):
+
+prefix: 1 commands, each conforming
+  1. create order/1 {} in pending
+       code: applied; specification: applied
+world after the prefix: t=0  order/1 pending
+
+A: env order/1 to_awaiting_payment
+B: env order/1 to_awaiting_payment
+A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
+code replies: A applied; B applied
+
+serial order A;B predicts: A applied, B refused
+    predicted                        | observed
+    order/1 awaiting_payment {id=1}  | order/1 awaiting_payment {id=1}
+
+serial order B;A predicts: B applied, A refused
+    predicted                        | observed
+    order/1 awaiting_payment {id=1}  | order/1 awaiting_payment {id=1}
+
+The observed world is a serial order's, but its replies are not.
+Difference: B: specification refused, code applied
+
+All differing pair x point runs, by their first difference (234 runs):
+  8 x order/1.state: specification canceling, code awaiting_payment
+  8 x order/1.state: specification canceled, code awaiting_payment
+  2 x reply to env order/1 to_awaiting_payment: specification refused, code applied
+  2 x order/1.state: specification error, code awaiting_payment
+  14 x reply to send order/1 cancel {permanent=false}: specification refused, code applied
+  14 x reply to send order/1 cancel {permanent=false, canceled_at=0}: specification refused, code applied
+  13 x reply to send order/1 cancel {permanent=false, canceled_at=1}: specification refused, code applied
+  13 x reply to send order/1 cancel {permanent=false, canceled_at=2}: specification refused, code applied
+  50 x order/1.state: specification canceled, code error
+  14 x reply to env order/1 to_error: specification refused, code applied
+  8 x order/1.state: specification canceling, code payment_started
+  8 x order/1.state: specification canceled, code payment_started
+  2 x reply to env order/1 to_payment_started: specification refused, code applied
+  2 x order/1.state: specification error, code payment_started
+  8 x order/1.state: specification canceling, code payment_received
+  8 x order/1.state: specification canceled, code payment_received
+  2 x reply to env order/1 to_payment_received: specification refused, code applied
+  2 x order/1.state: specification error, code payment_received
+  8 x order/1.state: specification canceling, code payment_settled
+  8 x order/1.state: specification canceled, code payment_settled
+  2 x reply to env order/1 to_payment_settled: specification refused, code applied
+  2 x order/1.state: specification error, code payment_settled
+  8 x order/1.state: specification canceling, code confirmed
+  8 x order/1.state: specification canceled, code confirmed
+  2 x reply to env order/1 to_confirmed: specification refused, code applied
+  2 x order/1.state: specification error, code confirmed
+  6 x cancel_final: order/1 left canceled for shipped
+  2 x reply to env order/1 to_shipped: specification refused, code applied
+  2 x order/1.state: specification error, code shipped
+  4 x order/1.state: specification canceled_after_shipment, code shipped
+  1 x order/1.canceled_late_at: specification absent, code 1
+  1 x order/1.canceled_late_at: specification absent, code 2

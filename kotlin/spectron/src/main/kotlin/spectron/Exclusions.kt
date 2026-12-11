@@ -25,8 +25,8 @@ object Exclusions {
                 is Spec.AllS -> s.specs.forEach { spec(machine, it, why) }
                 is Spec.AnyS -> s.specs.forEach { spec(machine, it, why) }
                 is Spec.CmpS -> { expr(machine, s.a, why); expr(machine, s.b, why) }
-                // a rule reads the fields it declares, and only those
-                is Spec.RuleS -> s.fields.forEach { name(machine, it, why) }
+                // a rule is handed the whole context
+                is Spec.RuleS -> program.machines.getValue(machine).context.keys.forEach { name(machine, it, why) }
                 else -> {}
             }
         }
@@ -42,6 +42,8 @@ object Exclusions {
                 val why = "action $an"
                 when (s) {
                     is spectron.kernel.Step.SetF -> { name(m.name, s.field, why); expr(m.name, s.value, why) }
+                    // a rule that writes fields is handed the whole context
+                    is spectron.kernel.Step.Reduce -> m.context.keys.forEach { name(m.name, it, why) }
                     is spectron.kernel.Step.Effect -> s.payload.forEach { expr(m.name, it.second, why) }
                     is spectron.kernel.Step.Spawn -> { expr(m.name, s.key, why); s.input.forEach { (n, e) -> name(s.machine, n, why); expr(m.name, e, why) } }
                     is spectron.kernel.Step.Send -> expr(m.name, s.key, why)
