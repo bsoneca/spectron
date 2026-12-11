@@ -19,7 +19,7 @@ export type Expr =
   | { k: "lit"; value: V };
 export const NOW: Expr = { k: "now" };
 
-export type RuleS = { k: "rule"; machine: string; rule: string; fields: string[]; event: string[]; clock: boolean };
+export type RuleS = { k: "rule"; machine: string; rule: string; event: string[]; clock: boolean };
 export type Spec =
   | { k: "field"; field: string }
   | { k: "event"; event: string }
@@ -35,10 +35,10 @@ export type Spec =
 export const CMP_OPS = ["<", "<=", "==", "!=", ">=", ">"];
 export const ruleId = (r: RuleS) => `${r.machine}.${r.rule}`;
 export const sameRule = (a: RuleS, b: RuleS) =>
-  a.machine === b.machine && a.rule === b.rule && a.clock === b.clock && showList(a.fields) === showList(b.fields) && showList(a.event) === showList(b.event);
+  a.machine === b.machine && a.rule === b.rule && a.clock === b.clock && showList(a.event) === showList(b.event);
 
-/** An action's field writes written as a rule: the function `rule` of the machine's rules file, which gets the declared `fields`, `event` payload and `clock` and returns the new values of `writes`. */
-export type ReduceS = { k: "reduce"; machine: string; action: string; rule: string; fields: string[]; event: string[]; clock: boolean; writes: string[] };
+/** An action's field writes written as a rule: the function `rule` of the machine's rules file, which gets the whole context, the declared `event` payload and `clock` and returns the new values of `writes`. */
+export type ReduceS = { k: "reduce"; machine: string; action: string; rule: string; event: string[]; clock: boolean; writes: string[] };
 
 export type Step =
   | { k: "set"; field: string; value: Expr }
@@ -81,7 +81,7 @@ export type PropDef =
   | { k: "atMost"; name: string; note: string; effect: string; machine: string; max: number }
   | { k: "stays"; name: string; note: string; machine: string; states: string[] };
 
-export type Bounds = { instances: number; contacts: number[]; clock: number[]; values: Map<string, number[]>; depth: number | null };
+export type Bounds = { instances: number; contacts: number[]; clock: number[]; clockMs: number; values: Map<string, number[]>; depth: number | null };
 
 export type Ref = { readonly machine: string; readonly key: number; readonly name: string; readonly ord: number };
 
@@ -231,10 +231,12 @@ class Loader {
     if (b.values !== undefined) for (const [k, v] of this.entries(b.values, "bounds.values")) values.set(k, this.ints(v, `bounds.values.${k}`));
     const instances = this.int(this.req(b, "instances", "bounds"), "bounds.instances");
     if (instances < 0 || instances >= 1_000_000) this.fail("bounds.instances", `is ${instances}: it must be between 0 and 999999`);
+    if (b.clockMs !== undefined && this.int(b.clockMs, "bounds.clockMs") < 1) this.fail("bounds.clockMs", `is ${b.clockMs}: a clock unit is at least a millisecond`);
     const bounds: Bounds = {
       instances,
       contacts: b.contacts === undefined ? [] : this.ints(b.contacts, "bounds.contacts"),
       clock: b.clock === undefined ? [] : this.ints(b.clock, "bounds.clock"),
+      clockMs: b.clockMs === undefined ? 3600000 : this.int(b.clockMs, "bounds.clockMs"),
       values,
       depth: b.depth === undefined || b.depth === null ? null : this.int(b.depth, "bounds.depth"),
     };
@@ -285,7 +287,7 @@ class Loader {
       const gp = `${p}.setup.guards.${gn}`;
       this.obj(g, gp);
       const spec: Spec = g.rule !== undefined && g.rule !== null
-        ? { k: "rule", machine: name, rule: this.str(this.req(g.rule, "name", `${gp}.rule`), `${gp}.rule.name`), fields: this.strings(this.req(g.rule, "fields", `${gp}.rule`), `${gp}.rule.fields`), event: this.strings(this.req(g.rule, "event", `${gp}.rule`), `${gp}.rule.event`), clock: this.bool(this.req(g.rule, "clock", `${gp}.rule`), `${gp}.rule.clock`) }
+        ? { k: "rule", machine: name, rule: this.str(this.req(g.rule, "name", `${gp}.rule`), `${gp}.rule.name`), event: this.strings(this.req(g.rule, "event", `${gp}.rule`), `${gp}.rule.event`), clock: this.bool(this.req(g.rule, "clock", `${gp}.rule`), `${gp}.rule.clock`) }
         : this.spec(this.req(g, "spec", gp), readNames, `${gp}.spec`);
       guards.set(gn, { name: gn, reads: g.reads === undefined ? [] : this.strings(g.reads, `${gp}.reads`), spec, note: g.note === undefined ? "" : this.str(g.note, `${gp}.note`) });
     }
@@ -355,7 +357,7 @@ class Loader {
     this.obj(n, p);
     if ("reduce" in n) {
       const r = this.obj(n.reduce, `${p}.reduce`);
-      return [{ k: "reduce", machine, action, rule: this.str(this.req(r, "name", `${p}.reduce`), `${p}.reduce.name`), fields: this.strings(this.req(r, "fields", `${p}.reduce`), `${p}.reduce.fields`), event: this.strings(this.req(r, "event", `${p}.reduce`), `${p}.reduce.event`), clock: this.bool(this.req(r, "clock", `${p}.reduce`), `${p}.reduce.clock`), writes: this.strings(this.req(r, "writes", `${p}.reduce`), `${p}.reduce.writes`) }];
+      return [{ k: "reduce", machine, action, rule: this.str(this.req(r, "name", `${p}.reduce`), `${p}.reduce.name`), event: this.strings(this.req(r, "event", `${p}.reduce`), `${p}.reduce.event`), clock: this.bool(this.req(r, "clock", `${p}.reduce`), `${p}.reduce.clock`), writes: this.strings(this.req(r, "writes", `${p}.reduce`), `${p}.reduce.writes`) }];
     }
     if ("set" in n) return this.entries(n.set, `${p}.set`).map(([f, e]) => ({ k: "set", field: f, value: this.expr(e, reads, `${p}.set.${f}`) }));
     if ("effect" in n) return [{ k: "effect", name: this.str(n.effect, `${p}.effect`), payload: n.payload === undefined || n.payload === null ? [] : this.exprs(n.payload, reads, `${p}.payload`) }];

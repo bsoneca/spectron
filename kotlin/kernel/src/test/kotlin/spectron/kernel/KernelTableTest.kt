@@ -48,7 +48,7 @@ class KernelTableTest {
         val lines = cancel.toJsonLines().trim().lines()
         assertEquals(361, lines.size)
         assertEquals("""{"kind":"table","program":"cancel","rules":"v1"}""", lines[0])
-        assertEquals("""{"kind":"line","machine":"order","state":"pending","fields":{"id":1,"shipped_at":null},"now":0,"event":"cancel","tier":"outside","payload":{"permanent":false,"canceled_at":null},"result":{"target":"canceling","fields":{"id":1,"shipped_at":null}},"reason":""}""", lines[1])
+        assertEquals("""{"kind":"line","machine":"order","state":"pending","fields":{"id":1,"shipped_at":null,"canceled_late_at":null},"now":0,"event":"cancel","tier":"outside","payload":{"permanent":false,"canceled_at":null},"result":{"target":"canceling","fields":{"id":1,"shipped_at":null,"canceled_late_at":null}},"reason":""}""", lines[1])
         assertTrue(lines.drop(1).any { it.endsWith(""""result":"refused","reason":"canceled ignores cancel"}""") })
         // every refusal is an arrow's: the kernel names no bad command and no cycle
         assertTrue(cancel.lines.filter { it.target == null }.all { it.reason == "${it.state} ignores ${it.event}" })

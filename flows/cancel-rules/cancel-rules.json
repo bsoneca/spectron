@@ -229,7 +229,9 @@
                                 {
                                     "target": "canceled_after_shipment",
                                     "guard": "isLate",
-                                    "actions": []
+                                    "actions": [
+                                        "recordLate"
+                                    ]
                                 }
                             ],
                             "to_error": [
@@ -261,7 +263,8 @@
                     "key": "id",
                     "context": {
                         "id": "int",
-                        "shipped_at": "int?"
+                        "shipped_at": "int?",
+                        "canceled_late_at": "int?"
                     },
                     "spawnedBy": "outside",
                     "input": [
@@ -311,7 +314,6 @@
                         "reads": [],
                         "rule": {
                             "name": "isPermanent",
-                            "fields": [],
                             "event": [
                                 "permanent"
                             ],
@@ -323,9 +325,6 @@
                         "reads": [],
                         "rule": {
                             "name": "isLate",
-                            "fields": [
-                                "shipped_at"
-                            ],
                             "event": [
                                 "canceled_at"
                             ],
@@ -334,7 +333,15 @@
                         "note": "the cancel's instant is known and not before the shipment's (an absent instant or shipment: no)"
                     }
                 },
-                "actions": {}
+                "actions": {
+                    "recordLate": [
+                        {
+                            "set": {
+                                "canceled_late_at": "$event.canceled_at"
+                            }
+                        }
+                    ]
+                }
             }
         }
     },
@@ -356,6 +363,7 @@
         "clock": [
             0
         ],
+        "clockMs": 3600000,
         "values": {
             "shipped_at": [
                 1

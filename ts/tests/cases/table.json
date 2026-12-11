@@ -174,7 +174,7 @@
    "jsonl": {
     "count": 361,
     "header": "{\"kind\":\"table\",\"program\":\"cancel\",\"rules\":\"v1\"}",
-    "first": "{\"kind\":\"line\",\"machine\":\"order\",\"state\":\"pending\",\"fields\":{\"id\":1,\"shipped_at\":null},\"now\":0,\"event\":\"cancel\",\"tier\":\"outside\",\"payload\":{\"permanent\":false,\"canceled_at\":null},\"result\":{\"target\":\"canceling\",\"fields\":{\"id\":1,\"shipped_at\":null}},\"reason\":\"\"}",
+    "first": "{\"kind\":\"line\",\"machine\":\"order\",\"state\":\"pending\",\"fields\":{\"id\":1,\"shipped_at\":null,\"canceled_late_at\":null},\"now\":0,\"event\":\"cancel\",\"tier\":\"outside\",\"payload\":{\"permanent\":false,\"canceled_at\":null},\"result\":{\"target\":\"canceling\",\"fields\":{\"id\":1,\"shipped_at\":null,\"canceled_late_at\":null}},\"reason\":\"\"}",
     "refusedEnding": "\"result\":\"refused\",\"reason\":\"canceled ignores cancel\"}"
    }
   }

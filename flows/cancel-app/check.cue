@@ -15,7 +15,7 @@ check: #Check & {
 		}
 		"seq-cancel-app-v1": {
 			check: "seq", adapter: "cancel-v1", program: "flows/cancel-app/cancel-app.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25; commands replayed: 384"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27; commands replayed: 414"]
 		}
 		"inter-cancel-app-v1": {
 			check: "inter", adapter: "cancel-v1", program: "flows/cancel-app/cancel-app.json", all: true, exit: 1
@@ -25,11 +25,11 @@ check: #Check & {
 		}
 		"seq-cancel-app-fixed": {
 			check: "seq", adapter: "cancel-fixed", program: "flows/cancel-app/cancel-app.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25; commands replayed: 384"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27; commands replayed: 414"]
 		}
 		"inter-cancel-app-fixed": {
 			check: "inter", adapter: "cancel-fixed", program: "flows/cancel-app/cancel-app.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206"]
 		}
 		"trace-cancel-app-good": {
 			check: "trace", trace: "flows/cancel/traces/good.jsonl", program: "flows/cancel-app/cancel-app.json", exit: 0
@@ -68,7 +68,7 @@ check: #Check & {
 				"  not comparable: 0 (state, event) pairs",
 				"Verdict: AGREE (360 of 360)",
 			]
-			note: "The same questions as oracle-cancel, with the guards and the late cancel's write written as rules: pronto's runtime is asked every cancel arrow, and every other event of the order, from each of the 12 states with the shipment known and not, on a translation of the program in which the two guards and the writing action are the author's rules (rules.js) called as they are, not generated code, the reducer under a contract that lets it change shipped_at and nothing else. The kernel's answers come from the same rules run in pronto's runtime on a one-arrow machine per rule with only the context fields and payload the rule declares; the translation hands the rule the whole state. Both are pronto evaluating the author's rule, so the row does not test the rule: it checks that the kernel takes the verdict and the written value into the same move (the order of the alternatives, the refusals, the absent instant, the absent shipment written back absent) and that what a rule declares it reads is all it reads. The same counts as the data flow's row."
+			note: "The same questions as oracle-cancel, with the guards and the late cancel's write written as rules: pronto's runtime is asked every cancel arrow, and every other event of the order, from each of the 12 states with the shipment known and not, on a translation of the program in which the two guards and the writing action are the author's rules (rules.js) called as they are, not generated code, the reducer under a contract that lets it change canceled_late_at and nothing else. The kernel's answers come from the same rules run in pronto's runtime on a one-arrow machine per rule, handed the whole context and the payload the rule declares; the translation hands the rule the whole state and the whole payload. Both are pronto evaluating the author's rule, so the row does not test the rule: it checks that the kernel takes the verdict and the written value into the same move (the order of the alternatives, the refusals, the absent instant, and the value the reducer computes: the cancel's instant, written to canceled_late_at on the late cancel and nowhere else) and that what a rule declares it reads is all it reads. The same counts as the data flow's row."
 		}
 	}
 }

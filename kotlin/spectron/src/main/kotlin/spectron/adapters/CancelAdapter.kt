@@ -114,8 +114,8 @@ class CancelAdapter(
 
     override fun observe(): World = World(0, keys.associate { k ->
         val d = repo.findById(uuid(k))!!
-        Ref("order", k) to Row(d.status.name.lowercase(), mapOf("id" to k.toLong(), "shipped_at" to hours(d.shippedAt)))
+        Ref("order", k) to Row(d.status.name.lowercase(), mapOf("id" to k.toLong(), "shipped_at" to hours(d.shippedAt), "canceled_late_at" to hours(d.canceledLateAt)))
     })
 
-    override fun fingerprint(): String = keys.joinToString(";") { k -> val d = repo.findById(uuid(k))!!; "$k:${d.status}:${d.shippedAt}" }
+    override fun fingerprint(): String = keys.joinToString(";") { k -> val d = repo.findById(uuid(k))!!; "$k:${d.status}:${d.shippedAt}:${d.canceledLateAt}" }
 }

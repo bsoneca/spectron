@@ -230,7 +230,7 @@
                                     "target": "canceled_after_shipment",
                                     "guard": "isLate",
                                     "actions": [
-                                        "keepShipment"
+                                        "recordLate"
                                     ]
                                 }
                             ],
@@ -263,7 +263,8 @@
                     "key": "id",
                     "context": {
                         "id": "int",
-                        "shipped_at": "int?"
+                        "shipped_at": "int?",
+                        "canceled_late_at": "int?"
                     },
                     "spawnedBy": "outside",
                     "input": [
@@ -313,7 +314,6 @@
                         "reads": [],
                         "rule": {
                             "name": "isPermanent",
-                            "fields": [],
                             "event": [
                                 "permanent"
                             ],
@@ -325,9 +325,6 @@
                         "reads": [],
                         "rule": {
                             "name": "isLate",
-                            "fields": [
-                                "shipped_at"
-                            ],
                             "event": [
                                 "canceled_at"
                             ],
@@ -337,17 +334,16 @@
                     }
                 },
                 "actions": {
-                    "keepShipment": [
+                    "recordLate": [
                         {
                             "reduce": {
-                                "name": "keepShipment",
-                                "fields": [
-                                    "shipped_at"
+                                "name": "recordLate",
+                                "event": [
+                                    "canceled_at"
                                 ],
-                                "event": [],
                                 "clock": false,
                                 "writes": [
-                                    "shipped_at"
+                                    "canceled_late_at"
                                 ]
                             }
                         }
@@ -374,6 +370,7 @@
         "clock": [
             0
         ],
+        "clockMs": 3600000,
         "values": {
             "shipped_at": [
                 1

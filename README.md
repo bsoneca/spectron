@@ -51,7 +51,7 @@ deno compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-wri
 
 **The two kernels are held to each other.** `run.sh` runs every `spec` and `oracle` row on both, and also the programs of `schema/testdata/programs/` (integers beyond 32 bits, an order by an absent value, a read's `within` window and `match` on an absent value, a trigger cycle, a dropped trigger, an effect counted over earlier commits, the boundary of `fresh`, a chart that fails), and 200 random programs from a seed (`ts/tests/generate.ts`, seed 1, half of them with integers up to the limit of the range): the exit status, the text report and the JSON report must be the same, byte for byte. `run.sh` prints the seed and the count.
 
-**Measured** (one run, a busy machine): the binary is 73 MB and starts in 0.05 s (`spec` of the 25-world cancel flow, median of 5). The heaviest spec row, `flows/signup/v2.json` (382,275 worlds): the JVM kernel 7.1 s and 4.9 GB peak memory, the binary 6.6 s and 0.7 GB. Over all spec and oracle rows, the JVM kernel 15.2 s, the binary 11.9 s. `run.sh` prints these each run.
+**Measured** (one run, a busy machine): the binary is 73 MB and starts in 0.04 s (`spec` of the 27-world cancel flow, median of 5). The heaviest spec row, `flows/signup/v2.json` (382,275 worlds): the JVM kernel 5.2 s and 5.4 GB peak memory, the binary 5 s and 0.7 GB. Over all spec and oracle rows, the JVM kernel 13.2 s, the binary 10.6 s. `run.sh` prints these each run.
 
 ## Quick start
 
@@ -60,7 +60,7 @@ deno compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-wri
 ```
 
 Needs `cue` v0.18.0 exactly (`run.sh` checks: the committed JSON is compared byte for byte with an export, and the key order of an export belongs to the CUE evaluator), `deno` 2.9.7 exactly (the version pronto pins; it builds and tests the binary, which needs no Deno itself; `run.sh` checks it, and `DENO=<binary>` names a copy that is not first on `PATH`), `jq`, and a JDK 21 (`JAVA_HOME`, or `java` on `PATH`). The first run fetches the pinned [pronto](https://github.com/bonisoft3/pronto) release (v1.37.1) and the modules it needs from the CUE registry, no login (about 20 MB of archives, about 65 MB extracted in the CUE cache, which keeps them for the next run; a cold `cue vet` takes about 9 s, a warm one 0.1 s). The first build has Deno fetch pronto's and omnishell's released sources by tag from raw.githubusercontent.com (a few hundred KB, checked against the committed `ts/deno.lock`) and five npm packages (acorn, acorn-walk, @bufbuild/cel and its two dependencies; about 17 MB in all once unpacked in Deno's cache, `~/Library/Caches/deno` on macOS, `~/.cache/deno` on Linux, or `DENO_DIR`); later runs need no network. Gradle
-comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 69 rows
+comes from the wrapper in `kotlin/`; it runs with no daemon and `run.sh` never stops any. `run.sh` exits 0 only when all 90 rows
 hold with their key content (exit status, lines, regular expressions), all 171 Kotlin unit tests and all 126 of the binary pass, and the random differential finds no difference. Reports land in `out/`.
 Last run: exit 0, 343 s from the build to the last row (on a busy machine), all 297 tests included.
 
@@ -112,13 +112,13 @@ return {
 machines: order: {
 	rules: "flows/cancel-rules/rules.js"                     // the machine names its rules file
 	guards: {
-		isPermanent: {rule: "isPermanent", uses: event: ["permanent"], note: "..."}
-		isLate:      {rule: "isLate", uses: {fields: ["shipped_at"], event: ["canceled_at"]}, note: "..."}   // `clock: true` for the step's time
+		isPermanent: {note: "..."}      // no `spec`: the rule named like the guard (`rule: "<name>"` names another)
+		isLate:      {note: "..."}
 	}
 }
 ```
 
-A guard has a `spec` or a `rule`, never both, never neither (`schema/testdata/bad-rule-*.cue`, asserted by `run.sh`), and `uses` is everything the rule reads: the lowering derives the chart's contract from it (the payload fields, and `_time` for the clock) and the checks refuse a name that does not exist. A rule is handed those fields and nothing else.
+A guard with a `spec` is data; one without is the function of the rules file named like the guard. What the rule reads is the chart's own contract for the guard (`chart.setup.guards.isLate.reads`: payload fields, and `_time` for the clock, as in `flows/cancel/shared.cue`); the checks refuse a read that is not a payload field of the events the guard is taken on, a guard with neither a spec nor a rules file, and a rules file nothing uses (`schema/testdata/bad-rule-*.cue`, asserted by `run.sh`). A rule is handed the whole context and the payload fields its contract names, as pronto hands them.
 
 **What decides a guard's truth.**
 
@@ -132,31 +132,33 @@ An error is never a verdict: the sidecar ending, a rule that throws, a rule that
 
 **The sidecar** (the JVM kernel's) is one `spectron _rules-sidecar` process per kernel run, started on the first question, never for a program with no rule (the data flows start none in a kernel row). It is the same binary, with the pins the oracle uses; it reads the rules files of the program and writes nothing. The binary's own kernel has no sidecar: it compiles each machine's rules once, in its process, and asks them there (a failure to compile is kept and raised at the first question, so a program whose rules are never asked is not an error of its rules). The sidecar speaks JSON lines on stdin and stdout and ends when its stdin closes, which is when the kernel's JVM ends however it ends, a kill included (`RulesTest` kills a kernel and watches the sidecar go; `run.sh` checks that no sidecar is left after each failed run). The JVM kernel finds the binary through `SPECTRON`, and the rules files from the working directory.
 
-**What a rule is handed.** The context fields and the payload fields it declares, and `_time` when it declares the clock; any other payload field refuses the read (pronto's contract: an error), and any other context field is `undefined`. Pronto's compiler asks every rules file for `project` and `invariant`; both are about a whole state and a rule is asked of a fragment, so the sidecar and the oracle supply neutral ones (a file written for an app, with its own, works unchanged: its rules are the ones that run). An absent optional integer is `Number.MIN_SAFE_INTEGER`. A data spec's comparison is false on an absent operand; a rule has no such thing: pronto's state has no absent integer, so a rule that compares without looking is true on one (`event.canceled_at >= context.shipped_at` is true when the shipment is absent). Test for `Number.MIN_SAFE_INTEGER` explicitly, as `flows/cancel-rules/rules.js` does; run.sh plants the natural form and the code-side rows must fail on it. A rule may not be named `project` or `invariant`: the schema and the sidecar refuse it.
+**What a rule is handed.** The whole context (every field of the machine, as pronto's state holds them), the payload fields its contract names, and `_time` when the contract names it, in milliseconds as pronto hands it (the program's own clock unit is `clockUnit`, hours by default, and is multiplied out). A payload field the contract does not name refuses the read (pronto's contract: an error). Pronto's compiler asks every rules file for `project` and `invariant`; both are about a whole state and a rule is asked of a fragment, so the sidecar and the oracle supply neutral ones (a file written for an app, with its own, works unchanged: its rules are the ones that run). An absent optional integer is `Number.MIN_SAFE_INTEGER`. A data spec's comparison is false on an absent operand; a rule has no such thing: pronto's state has no absent integer, so a rule that compares without looking is true on one (`event.canceled_at >= context.shipped_at` is true when the shipment is absent). Test for `Number.MIN_SAFE_INTEGER` explicitly, as `flows/cancel-rules/rules.js` does; run.sh plants the natural form and the code-side rows must fail on it. A rule may not be named `project` or `invariant`: the schema and the sidecar refuse it.
 
-**Cost.** The explorer asks guards many times, so every answer is cached by (rule, event, the declared fields, the declared payload, the time when declared); a repeated question never reaches the sidecar. The spec row of `cancel-rules` asks 160 times and puts 10 questions to the sidecar (isLate: 2 shipments x 4 instants; isPermanent: 2 values; 93.75% of the answers come from the cache) and takes about the same wall time as the data row (both are a JVM start). A cancel flow whose domains are widened to 60 shipment hours by 60 instants explores 733 worlds and 61,000 commits, asks 74,420 times and puts 3,723 questions (95%) to the sidecar: 2.2 s against 0.6 s for the data flow, about 0.4 ms per distinct question and nothing measurable per cached one. A flow whose rule reads many wide fields has as many distinct questions as combinations of what it declares, and pays 0.4 ms for each; declare only what the rule reads.
+**Cost.** The explorer asks guards many times, so every answer is cached by (rule, event, the whole context, the declared payload, the time when declared); a repeated question never reaches the sidecar. The spec row of `cancel-rules` asks 160 times and puts 12 questions to the sidecar (isLate: the shipment and the late instant recorded, by the 4 instants; isPermanent: 2 values; 92.5% of the answers come from the cache) and takes about the same wall time as the data row (both are a JVM start). A cancel flow whose domains are widened to 60 shipment hours by 60 instants explores 733 worlds and 61,000 commits, asks 74,420 times and puts 3,723 questions (95%) to the sidecar: 2.2 s against 0.6 s for the data flow, about 0.4 ms per distinct question and nothing measurable per cached one. A flow whose context has many wide fields has as many distinct questions as combinations of the context the rule is handed, and pays 0.4 ms for each.
 
 ### Actions written as pronto reducers: a flow is a pronto machine plus an overlay
 
-An action is data (`set` steps, which the kernel applies itself) or a reducer: a function of the machine's rules file that returns the whole new context, as a pronto app's machine writes its `reduce`. `flows/cancel-app/` is the cancel flow written as a pronto app writes it: the chart is the data flow's (`flows/cancel/shared.cue`, named in a `// with:` line), and `rules.js` holds both guards and the late cancel's reducer.
+An action is data (`set` steps, which the kernel applies itself) or a reducer: a function of the machine's rules file that returns the whole new context, as a pronto app's machine writes its `reduce`. `flows/cancel-app/` is the cancel flow written as a pronto app writes it: the chart is the data flow's (`flows/cancel/shared.cue`, named in a `// with:` line), and `rules.js` holds both guards and the late cancel's reducer, which records the instant of a cancel that arrives after the shipment (`canceled_late_at`). The data flows write the same field with `set: {canceled_late_at: "$event.canceled_at"}`, so the three cancel flows write the same values and the dropped action is a mutant every one of them kills.
 
 ```js
 // flows/cancel-app/rules.js (the reducer; the guards are as above)
-keepShipment: ({context}) => ({...context, shipped_at: context.shipped_at}),
+recordLate: ({context, event}) => ({...context, canceled_late_at: event.canceled_at}),
 ```
 
 ```cue
 machines: order: {
-	chart: config: states: shipped: on: cancel: [{actions: ["keepShipment"]}]          // the arrow names the action, as a pronto chart does
+	chart: setup: actions: recordLate: {reads: ["canceled_at"], writes: ["canceled_late_at"]}   // the chart's own contract: what it reads and the only fields it may write
 	rules: "flows/cancel-app/rules.js"
-	guards:   {isLate: {rule: "isLate", uses: {fields: ["shipped_at"], event: ["canceled_at"]}, note: "..."}}
-	reducers: keepShipment: {rule: "keepShipment", uses: fields: ["shipped_at"], writes: ["shipped_at"]}   // what it reads, and the only fields it may write
+	guards:   {isLate: {note: "..."}}        // the rule named isLate; its contract is chart.setup.guards.isLate
+	reducers: recordLate: {}                  // the rule named recordLate; `rule: "<name>"` names another
 }
 ```
 
-An action is `actions` (data) or `reducers` (a rule), never both under one name; a reducer has a rule name in the rules file (never `project` or `invariant`), the `uses` it reads (`fields`, `event`, `clock`), and a non-empty `writes`. A transition runs at most one reducer and no other action that writes fields (pronto updates the context once per event); the action's `also` carries effects, spawns and sends only. The lowering derives the chart's contract (`reads`, `writes`) from `uses` and `writes`, and the checks refuse a name that is not a field of the machine, a payload the event does not carry, a rules file the flow does not name, and a rules file no guard or action uses (`schema/testdata/bad-reduce-*.cue`, asserted by `run.sh`).
+The arrow of the chart names the action (`actions: ["recordLate"]`) as a pronto chart does. An action is `actions` (data) or `reducers` (a rule), never both under one name (the check names the action), and a reducer's contract lists at least one write. A reducer is handed the whole context and the payload fields its contract reads, and `_time` when it reads the clock. A transition runs at most one reducer and no other action that writes fields (pronto updates the context once per event); the action's `also` carries effects, spawns and sends only. The checks refuse a contract that is missing, a name that is not a field of the machine, a payload field the event does not carry, a rules file the flow does not name, and a rules file no guard or action uses (`schema/testdata/bad-reduce-*.cue`, asserted by `run.sh`).
 
-**What stays in the overlay, and why pronto cannot hold it.** Pronto's chart says how a machine moves and what a rule may read and write; it has no place for what spectron needs to explore the machine from outside. The overlay holds: the properties (what must hold of every world, which a pronto machine does not state); the bounds (the finite domains each value and instant is explored over); `startIn` (the states an instance may arrive in: pronto starts every machine in `initial`); the optional fields (pronto's state has no absent value, so absence is declared here, and a rule reads it as `Number.MIN_SAFE_INTEGER`); the env events (the other writers of the order, whose arrows are assumptions); `reads` of other instances; each rule's `uses`/`writes` (which pronto holds only as a contract in its own spec, the overlay derives it, so it is written once); the guards' data specs; and `coverage`. `flows/cancel-app` is 53 lines of chart and 13 of rules against about 45 lines of overlay (`shared.cue`'s remainder and `cancel-app.cue`'s `uses`, `writes`, names and notes).
+**The values.** The context a reducer is handed holds an absent `int?` as `Number.MIN_SAFE_INTEGER`; a reducer that writes that value to an `int?` field leaves it absent, and writing it to a plain integer field is an error that names the action (`state.<field>: invalid integer`), in both kernels. The clock: a rule reads `_time` in milliseconds, as in pronto; the flow declares its own unit (`clockUnit: "hour"` by default, or `"millisecond"`, `"second"`, `"minute"`, `"day"`) and the program's clock values are in it, so a reducer that adds a day writes `event._time + 86400000` and divides back to the unit of the field it writes.
+
+**What the chart holds, and what the overlay still holds.** Pronto's chart holds the states and the arrows, the guards and the actions each arrow names, the context, the events and the contract of every guard and action (what it reads and writes); `run.sh` has pronto's own compiler (`#Reducer` of the pinned release) compile `flows/cancel-app`'s chart as it stands. It has no place for what spectron needs to explore the machine from outside, and the overlay still holds it: the properties (what must hold of every world); the bounds (the finite domains each value and instant is explored over); `startIn` (the states an instance may arrive in: pronto starts every machine in `initial`); the optional fields (pronto's state has no absent value, so absence is declared here); the env events (the other writers of the order, whose arrows are assumptions); `reads` of other instances; the guards' data specs; the key; `coverage`; and the names of the guards and actions that are rules (`rule`, when it is not the guard's own name). `flows/cancel-app` is 54 lines of chart (53 in `shared.cue`, 1 in `cancel-app.cue`) and 13 of rules against 27 of overlay (19 in `shared.cue`, 8 in `cancel-app.cue`), by `sed -n ... | wc -l` over those ranges.
 
 **What decides a guard's truth and an action's writes.**
 
@@ -164,20 +166,20 @@ An action is `actions` (data) or `reducers` (a rule), never both under one name;
 | --- | --- |
 | spec, seq, fault, inter, trace, gaps | The kernel asks pronto's runtime for the verdict of a guard and the writes of a reducer: the binary's own kernel in its process, the JVM kernel through the sidecar (`op: "reduce"`, the same identity check, ids and dead-stays-dead as for guards). The rule is compiled by `compileMechaReducer` and stepped by omnishell's `mechaExecutor`, as for guards; a reducer's one-arrow machine is `ask --event--> yes` with `reduce`, and the written fields are read from the machine's new state. Spectron applies the fields the reducer wrote and no other. |
 | table | The same, for every arrow of one instance. |
-| oracle | Pronto runs the author's reducer directly, on the whole state, as the translation's machine, and the kernel's new row is compared with it. This proves that the kernel takes the value the reducer wrote into the same move, and that the reducer reads only what it declares (a read of an undeclared field gives the kernel `undefined` and the oracle the value, and the row differs). It does not prove the reducer is right: both are pronto running the same rule. |
+| oracle | Pronto runs the author's reducer directly, on the whole state, as the translation's machine, and the kernel's new row is compared with it. This proves that the kernel takes the value the reducer wrote into the same move. `flows/guards` gives it a reducer for each way a value is written (a literal, a payload field, the clock, arithmetic, a read-back between fields, an absent value in and out), each with a data twin, and compares the values they write. It does not prove the reducer is right: both are pronto running the same rule. |
 | replay rows | Compare only the fields the row configures; the reducer's writes decide the specification's side. |
 
-A reducer is asked once per transition and cached by (rule, event, the declared fields, the declared payload, the time when declared). It is handed the fields it declares and the payload fields it declares, and `_time` when it declares the clock; a field it writes and does not read is handed absent. An absent optional integer is read as `Number.MIN_SAFE_INTEGER` and written back as it was read, which leaves the field absent (the same sentinel as a rule guard, both ways).
+A reducer is asked once per transition and cached by (rule, event, the whole context, the declared payload, the time when declared).
 
-An error is never a no-op: a reducer that throws, returns a non-object, writes a field its contract does not name, writes a value outside the field's type, domain or the program's integer range, or is missing from the file stops the run with exit 2 and a message that starts `action <name> of <machine>`. `run.sh` plants each (`schema/testdata/reducers/`), and a reducer wrong at the boundary (it writes 0 where the shipment's hour is 1): `trace-cancel-app-late-boundary` then fails.
+An error is never a no-op: a reducer that throws, returns a non-object, writes a field its contract does not name, reads a payload field it does not name, writes a value outside the field's type, domain or the program's integer range, or is missing from the file stops the run with exit 2 and a message that starts `action <name> of <machine>`. `run.sh` plants each (`schema/testdata/reducers/`), and a reducer wrong at the boundary (it writes 0 where the cancel's instant is 1): `trace-cancel-app-late-boundary` then fails.
 
-`gaps` drops a rule action like any other (`drop-action`); mutants inside a rule that writes fields cannot be made, and the report says so once, as it does for guards. `flows/cancel-app` explores the data flow's 25 worlds and 174 commits with the same verdicts; `flows/cancel` has no action that writes a field, so the reducer is the identity (it writes the shipment's hour back as it was), and dropping it is an equivalent mutant: the one surviving mutant its `gaps` row pins.
+`gaps` drops a rule action like any other (`drop-action`), and it is killed in every cancel flow by the late-boundary trace; mutants inside a rule that writes fields cannot be made, and the report says so once, as it does for guards. `flows/cancel-app` explores the data flow's 27 worlds and 174 commits with the same verdicts.
 
-**Limits.** One reducer per transition; a reducer reads only what it declares; `also` never writes; no mutants inside a reducer; the replay rows compare the configured fields only; the random differential (`ts/tests/generate.ts`) does not generate rule actions (a rules file would have to be written per program).
+**Limits.** One reducer per transition; `also` never writes; no mutants inside a reducer; the replay rows compare the configured fields only; the random differential (`ts/tests/generate.ts`) does not generate rule actions (a rules file would have to be written per program).
 
 ## Results
 
-All 69 rows of the final run. Seconds are per row, one run; replay, gaps and oracle rows run three times and must print the same report.
+All 90 rows of the final run (`run.sh` prints the count). Seconds are per row, one run; replay, gaps and oracle rows run three times and must print the same report.
 
 | Flow | Row | Verdict | Seconds |
 | --- | --- | --- | --- |
@@ -206,14 +208,14 @@ All 69 rows of the final run. Seconds are per row, one run; replay, gaps and ora
 | signup | `oracle-signup-v2` | the kernel agrees with the generated translation in pronto's runtime on 1,124 single-instance commits (44 of `signup`, 1,080 of `contact_check`, 116 applied, 1,008 refused as an event the state does not take); no guarded arrow is among them; 2 (state, event) pairs not comparable (`check_contact`: spawn and send; `verify`: send) | 0.5 |
 | signup | `gaps-signup` | 13 mutants, 12 killed without the code, 1 equivalent survivor; 5 of 5 code flags killed | 3.5 |
 | cancel | `spec-cancel` | `cancel_final` holds | 0.2 |
-| cancel | `seq-cancel-v1` | conforms: 25 states, 384 commands | 0.2 |
+| cancel | `seq-cancel-v1` | conforms: 27 states, 414 commands | 0.2 |
 | cancel | `inter-cancel-v1` | differs: `canceled` becomes `canceling` (192 of 440 differing runs) | 1.9 |
 | cancel | `seq-cancel-fixed` | conforms | 0.3 |
-| cancel | `inter-cancel-fixed` | conforms: 2,880 pairs, 4,740 runs | 1.6 |
+| cancel | `inter-cancel-fixed` | conforms: 3,120 pairs, 4,980 runs | 1.6 |
 | cancel | `seq-cancel-fixed-suspend` | conforms (suspend use case, same counts) | 0.3 |
 | cancel | `inter-cancel-fixed-suspend` | conforms (same counts) | 2.5 |
-| cancel | `inter-cancel-fixed-env-rw` | differs: another writer overwrites `canceled` (234 differing runs) | 1.8 |
-| cancel | `inter-cancel-fixed-env-cas` | conforms with the writer's lost race declared: 5,400 pairs | 2.5 |
+| cancel | `inter-cancel-fixed-env-rw` | differs: another writer overwrites `canceled` (differing runs as in `out/inter-cancel-fixed-env-rw.txt`) | 1.8 |
+| cancel | `inter-cancel-fixed-env-cas` | conforms with the writer's lost race declared: 5,850 pairs | 2.5 |
 | cancel | `trace-cancel-good` | no violation | 0.3 |
 | cancel | `trace-cancel-bad` | VIOLATION at step 2, `cancel_final` | 0.2 |
 | cancel | `trace-cancel-late-boundary` | no violation (the comparison's boundary) | 0.2 |
@@ -226,9 +228,10 @@ All 69 rows of the final run. Seconds are per row, one run; replay, gaps and ora
 | cancel | `trace-cancel-env-declared` | no violation: declared env arrow | 0.2 |
 | cancel | `trace-cancel-own-overwrite` | VIOLATION (`covers: own`) | 0.2 |
 | cancel | `trace-cancel-own-stays` | VIOLATION (`covers: own`) | 0.3 |
-| cancel | `oracle-cancel` | the kernel agrees with the generated translation in pronto's runtime on all 360 single-instance commits (150 applied, 210 refused); none not comparable | 0.4 |
-| guards | `oracle-guards` | every guard form and comparison operator: all 9,216 single-instance commits agree (2,664 applied, 6,552 refused) | 3.3 |
-| cancel | `gaps-cancel` | 54 mutants, 19 killed without the code, 54 killed, 0 survive; 2 of 2 code flags killed | 1.7 |
+| cancel | `oracle-cancel` | the kernel agrees with the generated translation in pronto's runtime on all 360 single-instance commits (150 applied, 210 refused); none not comparable | 0.3 |
+| guards | `oracle-guards` | every guard form and comparison operator, and every way a reducer writes a value (`reduced` against its data twin `written`): all 11,268 single-instance commits agree (9,216, 972 and 1,080 in its three machines) | 3.3 |
+| cancel | `gaps-cancel` | 55 mutants, 20 killed without the code, 55 killed, 0 survive (the dropped late-cancel action among them); 2 of 2 code flags killed | 1.7 |
+| cancel-rules, cancel-app | every row of `cancel` | each has the same row under its own name (`spec-cancel-app`, `trace-cancel-app-late-boundary`, `oracle-cancel-app`, `gaps-cancel-app`, ...), the same verdict and the same counts (27 worlds, 174 commits); `gaps-cancel-app` has the data flow's mutants less its 2 comparison mutants | 0.2 to 2.2 |
 
 | Defect | Found by | How it reads |
 | --- | --- | --- |
@@ -363,7 +366,7 @@ and the trace check read. Every flow is written this way (`cancel`: one machine;
   and `env` (a move another writer makes);
 - **guards** as a small predicate language: `field`, `event`, `exists`, `not`, `all`, `anyOf`, and `{cmp: [op, a, b]}` with `< <= == != >= >`
   over event fields, own fields, reads, `$now` or an int (no arithmetic; an absent `int?` operand makes it false), or, instead of a `spec`, a **rule** of the machine's rules file
-  (`{rule, uses}`: see "Guards written as pronto rules");
+  (a rule named like the guard: see "Guards written as pronto rules");
 - **actions**: `set`, `effect`, `spawn`, `send` (the only way one machine triggers another);
 - **properties**: `tracesTo`, `fresh`, `effect ... max`, `stays`;
 - **bounds**: instances, the clock, the default int domain (`contacts`), `values` per field, `depth`.

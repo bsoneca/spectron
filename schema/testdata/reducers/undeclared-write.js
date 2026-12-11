@@ -3,5 +3,5 @@ const ABSENT = Number.MIN_SAFE_INTEGER;
 return {
   isPermanent: ({event}) => event.permanent === true,
   isLate: ({context, event}) => event.canceled_at !== ABSENT && context.shipped_at !== ABSENT && event.canceled_at >= context.shipped_at,
-  keepShipment: ({context}) => ({...context, id: 5}),
+  recordLate: ({context, event}) => ({...context, canceled_late_at: event.canceled_at, id: 5}),
 };

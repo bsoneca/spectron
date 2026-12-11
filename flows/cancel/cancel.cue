@@ -1,5 +1,5 @@
 // with: shared.cue
-// The order cancellation flow: one machine, a pronto chart plus spectron's overlay. The chart, the properties and the bounds are in shared.cue; the guards here are data.
+// The order cancellation flow: one machine, a pronto chart plus spectron's overlay. The chart, the properties and the bounds are in shared.cue; the guards and the action here are data.
 // `flow` is the source; `lowered` is the program the kernel reads (exported to cancel.json).
 package spectron
 
@@ -14,6 +14,8 @@ flow: #Flow & {
 			isPermanent: {spec: {event: "permanent"}, note: "the cancel is a permanent one"}
 			isLate:      {spec: {cmp: [">=", "$event.canceled_at", "shipped_at"]}, note: "the cancel's instant is known and not before the shipment's (an absent instant or shipment: no)"}
 		}
+		// the late cancel records its instant
+		actions: recordLate: [{set: canceled_late_at: "$event.canceled_at"}]
 	}
 }
 

@@ -1,6 +1,6 @@
 // The order cancellation guards, written as pronto rules: the same two guards as flows/cancel/shared.cue's data specs, in the form a pronto app's
-// rules file takes (a function body that returns the rules). A rule is a function of `{context, event}` that answers a boolean, and sees only what the
-// guard declares it reads (cancel-rules.cue, `uses`). An optional integer that is absent is Number.MIN_SAFE_INTEGER (pronto has no absent value).
+// rules file takes (a function body that returns the rules). A rule is a function of `{context, event}` that answers a boolean: it is handed the whole context and the payload fields the chart's contract for the guard
+// lets it read (`reads` of `setup.guards`, in flows/cancel/shared.cue). An optional integer that is absent is Number.MIN_SAFE_INTEGER (pronto has no absent value).
 const ABSENT = Number.MIN_SAFE_INTEGER;
 return {
   // the cancel is a permanent one

@@ -31,8 +31,8 @@ class ReduceTest {
     private fun <T> withProgram(p: Program, body: (Program) -> T): T = try { body(p) } finally { p.close() }
 
     @Test fun aReducerIsLoadedAsAStepWithWhatItDeclaresItReadsAndWrites() = withProgram(program()) { p ->
-        assertEquals(listOf(Step.Reduce("m", "add", "add", listOf("n"), listOf("by"), false, listOf("n"))), p.machine("m").actions.getValue("add"))
-        assertEquals(listOf(Step.Reduce("m", "mark", "mark", emptyList(), emptyList(), true, listOf("stamp"))), p.machine("m").actions.getValue("mark"))
+        assertEquals(listOf(Step.Reduce("m", "add", "add", listOf("by"), false, listOf("n"))), p.machine("m").actions.getValue("add"))
+        assertEquals(listOf(Step.Reduce("m", "mark", "mark", emptyList(), true, listOf("stamp"))), p.machine("m").actions.getValue("mark"))
         assertTrue(ChartChecks(p).run().all { it.ok }, ChartChecks(p).run().filter { !it.ok }.toString())
     }
 
@@ -49,22 +49,39 @@ class ReduceTest {
         val k = Kernel(p)
         val flipped = k.commit(create(k, 1, mapOf("n" to 0L, "t" to 3L)), Cmd.Send("m", 1, "flip", emptyMap())).world
         assertEquals(null, fieldsOf(flipped, 1)["t"]); assertEquals(true, fieldsOf(flipped, 1)["flag"])
-        val copied = k.commit(create(k, 2, mapOf("n" to 0L)), Cmd.Send("m", 2, "copy", emptyMap())).world
-        assertEquals(Long.MIN_VALUE.let { -9007199254740991L }, fieldsOf(copied, 2)["n"])
+        // t absent in, stamp (an optional integer) absent out
+        val mirrored = k.commit(create(k, 2, mapOf("n" to 0L)), Cmd.Send("m", 2, "mirror", emptyMap())).world
+        assertEquals(null, fieldsOf(mirrored, 2)["stamp"])
+    }
+
+    @Test fun theSentinelWrittenToAPlainIntegerIsAnErrorNamingTheAction() = withProgram(program()) { p ->
+        val k = Kernel(p)
+        val w = create(k, 2, mapOf("n" to 0L))
+        val m = assertFailsWith<RulesError> { k.commit(w, Cmd.Send("m", 2, "copy", emptyMap())) }.message!!
+        assertTrue("action copy of m" in m && "state.n: invalid integer" in m, m)
+    }
+
+    @Test fun aReducerIsHandedTheWholeContextSoNothingIsClobbered() = withProgram(program()) { p ->
+        val k = Kernel(p)
+        val w = k.commit(create(k, 1, mapOf("n" to 5L, "t" to 3L)), Cmd.Send("m", 1, "keep", emptyMap())).world
+        assertEquals(5L, fieldsOf(w, 1)["n"]); assertEquals(3L, fieldsOf(w, 1)["t"])
+        val seen = k.commit(w, Cmd.Send("m", 1, "peekid", emptyMap())).world
+        assertEquals(8L, fieldsOf(seen, 1)["stamp"])
     }
 
     @Test fun aReducerThatDeclaresTheClockIsHandedTheStepsTime() = withProgram(program()) { p ->
         val k = Kernel(p)
         val o = k.commit(create(k, 1, mapOf("n" to 0L, "t" to 3L)), Cmd.Advance(1))
-        assertEquals(1L, fieldsOf(k.commit(o.world, Cmd.Send("m", 1, "mark", emptyMap())).world, 1)["stamp"])
+        assertEquals(3_600_000L, fieldsOf(k.commit(o.world, Cmd.Send("m", 1, "mark", emptyMap())).world, 1)["stamp"])
+        // a day on, in the program's unit: the time is handed in milliseconds
+        assertEquals(25L, fieldsOf(k.commit(o.world, Cmd.Send("m", 1, "nextday", emptyMap())).world, 1)["stamp"])
     }
 
-    @Test fun aReducerAskedOnTheSameReadsTwiceIsAnsweredFromTheCache() = withProgram(program()) { p ->
+    @Test fun aReducerAskedTwiceOnTheSameContextAndPayloadIsAnsweredFromTheCache() = withProgram(program()) { p ->
         val k = Kernel(p)
-        var w = create(k, 1, mapOf("n" to 1L, "t" to 3L))
-        w = k.commit(w, Cmd.Send("m", 1, "add", mapOf("by" to 1L))).world
-        w = k.commit(w, Cmd.Create("m", 2, mapOf("n" to 1L, "t" to 3L))).world
-        k.commit(w, Cmd.Send("m", 2, "add", mapOf("by" to 1L)))
+        var w = create(k, 1, mapOf("n" to 5L, "t" to 3L))
+        w = k.commit(w, Cmd.Send("m", 1, "keep", emptyMap())).world
+        k.commit(w, Cmd.Send("m", 1, "keep", emptyMap()))
         assertEquals(2L, p.answers.stats!!.reducedAsked)
         assertEquals(1L, p.answers.stats!!.reducedQuestions)
     }
@@ -80,7 +97,7 @@ class ReduceTest {
         for ((rule, why, edit) in listOf(
             Triple("throws", "the reducer threw", {_: ObjectNode -> }),
             Triple("nonObject", "a reducer cannot select the target state", {_: ObjectNode -> }),
-            Triple("undeclared", "state.id: undeclared field", {_: ObjectNode -> }),
+            Triple("undeclared", "undeclared writes id outside its contract", {_: ObjectNode -> }),
             Triple("huge", "state.n: invalid integer", {_: ObjectNode -> }),
             Triple("wrongType", "state.n: invalid integer", {_: ObjectNode -> }),
             Triple("nosuch", "mecha missing function nosuch", {_: ObjectNode -> }),
@@ -91,7 +108,7 @@ class ReduceTest {
         val undeclaredRead = failure("peek") { reduce(it, "add").putArray("event") }
         assertTrue("action add of m" in undeclaredRead && "peek reads by outside its contract" in undeclaredRead, undeclaredRead)
         val undeclaredWrite = failure("sneak")
-        assertTrue("action add of m" in undeclaredWrite && "state.flag: undeclared field" in undeclaredWrite, undeclaredWrite)
+        assertTrue("action add of m" in undeclaredWrite && "sneak writes flag outside its contract" in undeclaredWrite, undeclaredWrite)
     }
 
     @Test fun aReducerNamedLikeTheFilesWholeStateFunctionIsRefused() {
@@ -102,7 +119,6 @@ class ReduceTest {
     @Test fun theChartChecksRefuseAReducerTheProgramCannotRun() {
         fun problems(edit: (ObjectNode) -> Unit): String = withProgram(program(edit)) { p -> ChartChecks(p).run().filter { !it.ok }.joinToString("; ") { it.detail } }
         assertTrue("add: is a rule, and m names no rules file" in problems { machine(it).remove("rules") })
-        assertTrue("add: rule add reads nosuch, not a field of m" in problems { reduce(it, "add").putArray("fields").add("n").add("nosuch") })
         assertTrue("add: rule add writes nosuch, not a field of m" in problems { reduce(it, "add").putArray("writes").add("nosuch") })
         assertTrue("add: rule add writes no field" in problems { reduce(it, "add").putArray("writes") })
         assertTrue("add: rule add reads payload nosuch, not carried by add" in problems { reduce(it, "add").putArray("event").add("by").add("nosuch") })

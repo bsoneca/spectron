@@ -16,7 +16,7 @@
 //  - an action that is a rule (`reduce`) is the arrow's own reducer: the author's function is called with the whole state, as pronto calls a machine's reducer,
 //    under a contract that reads the declared payload (and `_time`) and writes the declared fields. The kernel hands the same function only what it declares reading.
 //
-// Time: `$now` is the event's `_time`, and a line's `now` is the step's time, in the program's own unit (hours).
+// Time: pronto's `_time` is in milliseconds, as a rule is handed it; `$now` is the step's time in the program's own unit (`bounds.clockMs` milliseconds), so a data spec reads `_time / clockMs`.
 // Not translated: `exists` guards, reads, spawn and send. A (state, event) pair whose alternatives use one is left out of the machine;
 // the kernel names it in its table as skipped, and the oracle compares nothing there.
 
@@ -42,11 +42,11 @@ export type Built = {
 const ident = (s: string) => /^[A-Za-z_$][\w$]*$/.test(s);
 
 /** `authored` is the text of the machine's rules file, when it has one: a function body that returns the rules. */
-export function build(machine: Json, skipped: Set<string>, authored?: string): Built {
+export function build(machine: Json, skipped: Set<string>, authored?: string, clockMs = 3600000): Built {
   const types = machine.setup.types;
   const ctx: Record<string, Ty> = types.context;
   const events: Record<string, { tier: string; payload: Record<string, Ty> }> = types.events;
-  const guards: Record<string, { spec?: Json; rule?: { name: string; fields: string[]; event: string[]; clock: boolean } }> = machine.setup.guards;
+  const guards: Record<string, { spec?: Json; rule?: { name: string; event: string[]; clock: boolean } }> = machine.setup.guards;
   if ((Object.values(guards).some((g) => g.rule) || Object.values(machine.setup.actions as Record<string, Json[]>).some((steps) => steps.some((x) => "reduce" in x))) && authored === undefined) throw new Error(`${machine.config.id}: a guard is a rule, and the rules file was not given`);
   /** The guard's truth as an expression over `context` and `event`: a spec translated, or the author's rule called. */
   const truth = (guard: string, event: string, uses: Set<string>): string => {
@@ -81,7 +81,7 @@ export function build(machine: Json, skipped: Set<string>, authored?: string): B
   const operand = (e: string | number | boolean, event: string, own: Map<string, Operand>, uses: Set<string>): Operand => {
     if (typeof e === "number") return { js: String(e), ty: "int" };
     if (typeof e === "boolean") return { js: String(e), ty: "bool" };
-    if (e === "$now") { uses.add("_time"); return { js: "event._time", ty: "int" }; }
+    if (e === "$now") { uses.add("_time"); return { js: clockMs === 1 ? "event._time" : `(event._time / ${clockMs})`, ty: "int" }; }
     if (e.startsWith("$event.")) {
       const f = e.slice("$event.".length);
       const t = events[event]?.payload[f];

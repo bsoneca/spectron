@@ -33,10 +33,10 @@ sealed interface Spec {
     /** Compares two values as ints (`<`, `<=`, `==`, `!=`, `>=`, `>`); an absent (null) or non-int operand makes it false for every operator. */
     data class CmpS(val op: String, val a: Expr, val b: Expr) : Spec
     /**
-     * A guard written as a rule of the machine's rules file, run by pronto's runtime (see Rules.kt). It reads only what it declares: the instance's `fields`,
-     * the event's payload fields `event`, and the clock when `clock`. It has no comparison and no part of it the kernel can see inside.
+     * A guard written as a rule of the machine's rules file, run by pronto's runtime (see Rules.kt). It is handed the instance's whole context and, of the event's payload,
+     * the fields `event` it declares, and the clock when `clock` (in milliseconds). It has no comparison and no part of it the kernel can see inside.
      */
-    data class RuleS(val machine: String, val rule: String, val fields: List<String>, val event: List<String>, val clock: Boolean) : Spec {
+    data class RuleS(val machine: String, val rule: String, val event: List<String>, val clock: Boolean) : Spec {
         val id get() = "$machine.$rule"
     }
 }
@@ -53,8 +53,8 @@ sealed interface Expr {
 
 sealed interface Step {
     data class SetF(val field: String, val value: Expr) : Step
-    /** An action's field writes written as a rule: the function `rule` of the machine's rules file, which gets the declared `fields`, `event` payload and `clock` and returns the new values of `writes` (see Rules.kt). */
-    data class Reduce(val machine: String, val action: String, val rule: String, val fields: List<String>, val event: List<String>, val clock: Boolean, val writes: List<String>) : Step {
+    /** An action's field writes written as a rule: the function `rule` of the machine's rules file, which gets the whole context, the declared `event` payload and `clock` and returns the new values of `writes` (see Rules.kt). */
+    data class Reduce(val machine: String, val action: String, val rule: String, val event: List<String>, val clock: Boolean, val writes: List<String>) : Step {
         val id get() = "$machine.$action"
     }
     data class Effect(val name: String, val payload: List<Pair<String, Expr>>) : Step
@@ -102,7 +102,7 @@ sealed interface PropDef {
     data class Stays(override val name: String, override val note: String, val machine: String, val states: List<String>) : PropDef
 }
 
-data class Bounds(val instances: Int, val contacts: List<Long>, val clock: List<Long>, val values: Map<String, List<Long>>, val depth: Int?)
+data class Bounds(val instances: Int, val contacts: List<Long>, val clock: List<Long>, val values: Map<String, List<Long>>, val depth: Int?, val clockMs: Long = 3_600_000L)
 
 class Program(
     val name: String,
@@ -163,7 +163,7 @@ class Program(
             val props = root["properties"].fieldList().map { (n, p) -> property(n, p) }
             val b = root["bounds"]
             val values = b["values"]?.fieldList()?.associate { (k, v) -> k to v.longs() } ?: emptyMap()
-            val bounds = Bounds(b["instances"].asInt(), b["contacts"]?.longs() ?: emptyList(), b["clock"]?.longs() ?: emptyList(), values, b["depth"]?.asInt())
+            val bounds = Bounds(b["instances"].asInt(), b["contacts"]?.longs() ?: emptyList(), b["clock"]?.longs() ?: emptyList(), values, b["depth"]?.asInt(), b["clockMs"]?.asLong() ?: 3_600_000L)
             val coverage = root["coverage"]?.fieldList()?.associate { (k, v) -> k to v.asText() } ?: emptyMap()
             return Program(root["name"].asText(), root["rules"].asText(), machines, props, bounds, coverage, source)
         }
@@ -189,7 +189,7 @@ class Program(
             val guards = LinkedHashMap<String, GuardDef>()
             for ((gn, g) in setup["guards"].fieldList()) guards[gn] = GuardDef(
                 gn, g["reads"]?.strings() ?: emptyList(),
-                if (g.has("rule")) g["rule"].let { r -> Spec.RuleS(name, r["name"].asText(), r["fields"].strings(), r["event"].strings(), r["clock"].asBoolean()) } else spec(g["spec"], readNames),
+                if (g.has("rule")) g["rule"].let { r -> Spec.RuleS(name, r["name"].asText(), r["event"].strings(), r["clock"].asBoolean()) } else spec(g["spec"], readNames),
                 g["note"]?.asText() ?: "",
             )
             val actions = LinkedHashMap<String, List<Step>>()
@@ -233,7 +233,7 @@ class Program(
         }
 
         private fun step(n: JsonNode, reads: Set<String>, machine: String, action: String): List<Step> = when {
-            n.has("reduce") -> n["reduce"].let { r -> listOf(Step.Reduce(machine, action, r["name"].asText(), r["fields"].strings(), r["event"].strings(), r["clock"].asBoolean(), r["writes"].strings())) }
+            n.has("reduce") -> n["reduce"].let { r -> listOf(Step.Reduce(machine, action, r["name"].asText(), r["event"].strings(), r["clock"].asBoolean(), r["writes"].strings())) }
             n.has("set") -> n["set"].fieldList().map { (f, e) -> Step.SetF(f, expr(e, reads)) }
             n.has("effect") -> listOf(Step.Effect(n["effect"].asText(), n["payload"]?.fieldList()?.map { (k, e) -> k to expr(e, reads) } ?: emptyList()))
             n.has("spawn") -> n["spawn"].let { s ->

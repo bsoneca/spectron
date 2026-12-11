@@ -11,11 +11,11 @@ export class RulesError extends Error {}
 export type RulesStats = { asked: number; questions: number; reduced: { asked: number; questions: number } };
 
 export interface Rules {
-  /** Whether the rule holds when `event` reaches an instance with these fields, carrying this payload, at this time (hours); the rule reads only what `rule` declares. */
+  /** Whether the rule holds when `event` reaches an instance with these fields, carrying this payload, at this time (hours); the rule is handed the whole context and the payload fields `rule` declares. */
   verdict(rule: RuleS, event: string, fields: ReadonlyMap<string, V>, payload: ReadonlyMap<string, V>, now: number): boolean;
   /**
    * The new value of each field the reducer `step` writes (null for an `int?` it wrote as absent), when `event` reaches an instance with these fields, carrying this payload,
-   * at this time (hours); the rule reads only what `step` declares. An absent optional integer is handed as Number.MIN_SAFE_INTEGER, and written back as absent.
+   * at this time (hours); the rule is handed the whole context and the payload fields `step` declares. An absent optional integer is handed as Number.MIN_SAFE_INTEGER, and written back as absent.
    */
   reduce(step: ReduceS, event: string, fields: ReadonlyMap<string, V>, payload: ReadonlyMap<string, V>, now: number): Map<string, V>;
   /** What was asked and what it cost; null for a program with no rule. */
@@ -52,21 +52,22 @@ export function describe(p: Program): Record<string, unknown> {
   const machines: Record<string, unknown> = {};
   for (const m of p.machines.values()) {
     if (m.rules === null) continue;
-    const rules: Record<string, { name: string; fields: string[]; event: string[]; clock: boolean; on: string[] }> = {};
+    const rules: Record<string, { name: string; event: string[]; clock: boolean; on: string[] }> = {};
     for (const g of m.guards.values()) {
       const r = ruleOf(g.spec);
       if (!r) continue;
       const on: string[] = [];
       for (const st of m.states.values()) for (const [ev, ts] of st.on) if (ts.some((t) => t.guard === g.name) && !on.includes(ev)) on.push(ev);
       const merged = [...(rules[r.rule]?.on ?? []), ...on].filter((e, i, all) => all.indexOf(e) === i);
-      rules[r.rule] = { name: r.rule, fields: r.fields, event: r.event, clock: r.clock, on: merged };
+      rules[r.rule] = { name: r.rule, event: r.event, clock: r.clock, on: merged };
     }
-    const reducers: Record<string, { name: string; fields: string[]; event: string[]; clock: boolean; writes: string[]; on: string[] }> = {};
+    const reducers: Record<string, { name: string; event: string[]; clock: boolean; writes: string[]; on: string[] }> = {};
     for (const [a, steps] of m.actions) {
-      for (const x of steps) if (x.k === "reduce") reducers[a] = { name: x.rule, fields: x.fields, event: x.event, clock: x.clock, writes: x.writes, on: takenOn(m, a) };
+      for (const x of steps) if (x.k === "reduce") reducers[a] = { name: x.rule, event: x.event, clock: x.clock, writes: x.writes, on: takenOn(m, a) };
     }
     machines[m.name] = {
       file: m.rules,
+      clockMs: p.bounds.clockMs,
       context: Object.fromEntries([...m.context].map(([n, t]) => [n, typeName(t)])),
       events: Object.fromEntries([...m.events].map(([n, e]) => [n, { tier: e.tier, payload: Object.fromEntries([...e.payload].map(([f, t]) => [f, typeName(t)])) }])),
       rules,
@@ -77,7 +78,7 @@ export function describe(p: Program): Record<string, unknown> {
 }
 
 /**
- * The rules of a program that has a rules file: the engine in this process, every answer cached by (rule, the declared fields, the declared payload fields,
+ * The rules of a program that has a rules file: the engine in this process, every answer cached by (rule, the whole context, the declared payload fields,
  * the time when the rule reads it). The engine is started by `start`, before the kernel runs; a failure to start is kept and raised at the first question,
  * so a program whose rules are never asked (its chart checks failed) is not an error of its rules.
  */
@@ -109,7 +110,7 @@ export class EngineRules implements Rules {
     this.asked++;
     if (this.failed !== null) throw new RulesError(this.failed);
     let key = event;
-    for (const f of rule.fields) key += "\u0001" + String(fields.get(f) ?? null);
+    for (const v of fields.values()) key += "\u0001" + String(v ?? null);
     for (const f of rule.event) key += "\u0001" + String(payload.get(f) ?? null);
     if (rule.clock) key += "\u0001" + now;
     const id = `${rule.machine}.${rule.rule}`;
@@ -122,7 +123,7 @@ export class EngineRules implements Rules {
       machine: rule.machine,
       rule: rule.rule,
       on: event,
-      fields: Object.fromEntries(rule.fields.map((f) => [f, fields.get(f) ?? null])),
+      fields: Object.fromEntries([...fields].map(([f, v]) => [f, v ?? null])),
       event: Object.fromEntries(rule.event.map((f) => [f, payload.get(f) ?? null])),
       now,
     };
@@ -141,7 +142,7 @@ export class EngineRules implements Rules {
     const id = `${step.machine}.${step.action}`;
     if (this.failed !== null) throw new RulesError(this.failed);
     let key = event;
-    for (const f of step.fields) key += "\u0001" + String(fields.get(f) ?? null);
+    for (const v of fields.values()) key += "\u0001" + String(v ?? null);
     for (const f of step.event) key += "\u0001" + String(payload.get(f) ?? null);
     if (step.clock) key += "\u0001" + now;
     let byAction = this.reduces.get(id);
@@ -153,7 +154,7 @@ export class EngineRules implements Rules {
       machine: step.machine,
       action: step.action,
       on: event,
-      fields: Object.fromEntries(step.fields.map((f) => [f, fields.get(f) ?? null])),
+      fields: Object.fromEntries([...fields].map(([f, v]) => [f, v ?? null])),
       event: Object.fromEntries(step.event.map((f) => [f, payload.get(f) ?? null])),
       now,
     };

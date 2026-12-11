@@ -16,7 +16,7 @@ class MutateTest {
     @Test fun cancelHasTheExpectedNumberOfMutantsPerOperator() {
         // 16 flow arrows (6 states x 2, 3 x 1, shipped x 1); env arrows are never mutated; 10 of the 16 are guarded; the 3 outside targets
         // give each arrow 2 other targets; no action; isLate holds one comparison with 2 neighbours
-        assertEquals(mapOf("drop-guard" to 10, "retarget" to 32, "flip-guard" to 10, "flip-cmp" to 2), kinds(cancel))
+        assertEquals(mapOf("drop-guard" to 10, "retarget" to 32, "flip-guard" to 10, "drop-action" to 1, "flip-cmp" to 2), kinds(cancel))
     }
 
     @Test fun v2HasTheExpectedNumberOfMutantsPerOperator() {

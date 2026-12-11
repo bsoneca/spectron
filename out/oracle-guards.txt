@@ -9,5 +9,21 @@ machine gate
   pronto's refusals: combo 360, eq 480, ge 432, gt 528, illegal_event 2304, le 336, lt 432, ne 384, no_alternative 720, notOne 288, since 288
   not comparable: 0 (state, event) pairs
 
-Totals: 9216 single-instance commits compared, 9216 agree, 0 differ; 0 (state, event) pairs not comparable
-Verdict: AGREE (9216 of 9216)
+machine written
+  compared: 972 single-instance commits (kernel: 972 applied, 0 refused)
+  questions: 972 derived from the bounds, each answered once by the table
+  agree: 972; differ: 0
+  tier: 5 of 5 events refused by pronto's runtime when sent by the other tier
+  pronto's refusals: none
+  not comparable: 0 (state, event) pairs
+
+machine reduced
+  compared: 1080 single-instance commits (kernel: 1080 applied, 0 refused)
+  questions: 1080 derived from the bounds, each answered once by the table
+  agree: 1080; differ: 0
+  tier: 6 of 6 events refused by pronto's runtime when sent by the other tier
+  pronto's refusals: none
+  not comparable: 0 (state, event) pairs
+
+Totals: 11268 single-instance commits compared, 11268 agree, 0 differ; 0 (state, event) pairs not comparable
+Verdict: AGREE (11268 of 11268)

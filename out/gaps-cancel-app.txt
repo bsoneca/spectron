@@ -2,7 +2,7 @@ Gaps of cancel-app: the mutants of cancel_app (flows/cancel-app/cancel-app.json)
 bounds: 1 instances; replay depth as the rows, interleaved prefix as the rows + suffix as the rows
 rows, cheapest first: spec-cancel-app, trace-cancel-app-good, trace-cancel-app-bad, trace-cancel-app-late-boundary, trace-cancel-app-early, trace-cancel-app-overwrite, trace-cancel-app-env-declared, trace-cancel-app-own-overwrite, trace-cancel-app-own-stays, trace-cancel-app-unrecorded-write, trace-cancel-app-wrong-payload, trace-cancel-app-owned-move, trace-cancel-app-unowned, seq-cancel-app-v1, seq-cancel-app-fixed, inter-cancel-app-fixed-env-rw, inter-cancel-app-fixed-env-cas, inter-cancel-app-v1, inter-cancel-app-fixed
 
-specification mutants: 53; killed without the code (checks 1 and 3): 17; killed: 52; surviving: 1
+specification mutants: 53; killed without the code (checks 1 and 3): 18; killed: 53; surviving: 0
 mutations that do not apply: comparison mutants (flip-cmp) cannot be made for rule guards; mutants inside a rule that writes fields cannot be made for rule actions (neither a kill nor a survivor)
 
   mutant                                                                      | first row that kills it
@@ -57,15 +57,15 @@ mutations that do not apply: comparison mutants (flip-cmp) cannot be made for ru
   drop-guard order.shipped.cancel#0 (isLate)                                  | trace-cancel-app-early
   retarget order.shipped.cancel#0 canceled_after_shipment->canceled           | trace-cancel-app-late-boundary
   retarget order.shipped.cancel#0 canceled_after_shipment->canceling          | trace-cancel-app-late-boundary
+  drop-action order.shipped.cancel#0 recordLate                               | trace-cancel-app-late-boundary
   flip-guard order.shipped.cancel#0 (isLate)                                  | trace-cancel-app-late-boundary
 
-surviving mutants (no row kills them):
-  drop-action order.shipped.cancel#0 keepShipment
+surviving mutants (no row kills them): none
 
 code mutants of cancel-fixed-env-cas: 2; surviving: 0
   cancel-fixed-env-cas~guardTransient | inter-cancel-app-fixed-env-cas
   cancel-fixed-env-cas~conditionalWrite | inter-cancel-app-fixed-env-cas
 
-fingerprint of cancel-fixed: no divergence (360 pairs of states compared, d=2)
+fingerprint of cancel-fixed: no divergence (388 pairs of states compared, d=2)
 
-Verdict: survivors as pinned (1 surviving, none new, none closed)
+Verdict: survivors as pinned (0 surviving, none new, none closed)

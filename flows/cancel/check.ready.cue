@@ -5,12 +5,12 @@ package spectron
 check: expect: {
 	"seq-cancel-fixed-suspend": {
 		check: "seq", adapter: "cancel-fixed-suspend", program: "flows/cancel/cancel.json", exit: 0
-		contains: ["Verdict: CONFORMS", "product states visited: 25; commands replayed: 384"]
+		contains: ["Verdict: CONFORMS", "product states visited: 27; commands replayed: 414"]
 		note: "The corrected cancel as a suspend use case, every repository call resuming on a new thread: the same calls in the same order, so the same counts as seq-cancel-fixed."
 	}
 	"inter-cancel-fixed-suspend": {
 		check: "inter", adapter: "cancel-fixed-suspend", program: "flows/cancel/cancel.json", exit: 0
-		contains: ["Verdict: CONFORMS", "product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192"]
+		contains: ["Verdict: CONFORMS", "product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206"]
 		note: "The scheduler parks a suspend use case at its repository calls (through Wrap.port and Blocking.run) as it parks the plain one: the same counts as inter-cancel-fixed."
 	}
 	"trace-cancel-late-boundary": {

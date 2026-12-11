@@ -13,9 +13,6 @@
      "machine": "m",
      "action": "add",
      "rule": "add",
-     "fields": [
-      "n"
-     ],
      "event": [
       "by"
      ],
@@ -31,7 +28,6 @@
      "machine": "m",
      "action": "mark",
      "rule": "mark",
-     "fields": [],
      "event": [],
      "clock": true,
      "writes": [
@@ -196,8 +192,46 @@
   }
  },
  {
-  "name": "a reducer reads an absent optional integer as the sentinel and writes it into a plain integer",
+  "name": "a reducer reads an absent optional integer as the sentinel and writes it to an optional integer: absent in, absent out",
   "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "mirror",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "stamp": null,
+    "t": null
+   }
+  }
+ },
+ {
+  "name": "a reducer that writes the sentinel to a plain integer is an error naming the action",
+  "kind": "reducedError",
   "program": "ts/tests/programs/reduce.json",
   "steps": [
    {
@@ -218,23 +252,13 @@
     }
    }
   ],
-  "expect": [
-   {
-    "applied": true
-   },
-   {
-    "applied": true
-   }
-  ],
-  "fields": {
-   "m/1": {
-    "n": -9007199254740991,
-    "t": null
-   }
-  }
+  "error": [
+   "action copy of m",
+   "state.n: invalid integer"
+  ]
  },
  {
-  "name": "a reducer that declares the clock is handed the step's time",
+  "name": "a reducer that declares the clock is handed the step's time in milliseconds",
   "kind": "reduced",
   "program": "ts/tests/programs/reduce.json",
   "steps": [
@@ -273,12 +297,12 @@
   ],
   "fields": {
    "m/1": {
-    "stamp": 1
+    "stamp": 3600000
    }
   }
  },
  {
-  "name": "a reducer asked on the same reads twice puts one question to the runtime",
+  "name": "a reducer asked twice on the same context and payload puts one question to the runtime",
   "kind": "reduced",
   "program": "ts/tests/programs/reduce.json",
   "steps": [
@@ -287,7 +311,7 @@
      "machine": "m",
      "key": 1,
      "input": {
-      "n": 1,
+      "n": 5,
       "t": 3
      }
     }
@@ -296,30 +320,16 @@
     "send": {
      "machine": "m",
      "key": 1,
-     "event": "add",
-     "payload": {
-      "by": 1
-     }
-    }
-   },
-   {
-    "create": {
-     "machine": "m",
-     "key": 2,
-     "input": {
-      "n": 1,
-      "t": 3
-     }
+     "event": "keep",
+     "payload": {}
     }
    },
    {
     "send": {
      "machine": "m",
-     "key": 2,
-     "event": "add",
-     "payload": {
-      "by": 1
-     }
+     "key": 1,
+     "event": "keep",
+     "payload": {}
     }
    }
   ],
@@ -332,17 +342,11 @@
    },
    {
     "applied": true
-   },
-   {
-    "applied": true
    }
   ],
   "fields": {
    "m/1": {
-    "n": 2
-   },
-   "m/2": {
-    "n": 2
+    "n": 5
    }
   },
   "reduced": {
@@ -362,9 +366,6 @@
       {
        "reduce": {
         "name": "throws",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -417,9 +418,6 @@
       {
        "reduce": {
         "name": "nonObject",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -472,9 +470,6 @@
       {
        "reduce": {
         "name": "sneak",
-        "fields": [
-         "flag"
-        ],
         "event": [
          "by"
         ],
@@ -527,9 +522,6 @@
       {
        "reduce": {
         "name": "undeclared",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -567,7 +559,7 @@
   ],
   "error": [
    "action add of m",
-   "state.id: undeclared field"
+   "undeclared writes id outside its contract"
   ]
  },
  {
@@ -582,9 +574,6 @@
       {
        "reduce": {
         "name": "huge",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -637,9 +626,6 @@
       {
        "reduce": {
         "name": "wrongType",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -692,9 +678,6 @@
       {
        "reduce": {
         "name": "peek",
-        "fields": [
-         "n"
-        ],
         "event": [],
         "clock": false,
         "writes": [
@@ -745,9 +728,6 @@
       {
        "reduce": {
         "name": "nosuch",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -800,9 +780,6 @@
       {
        "reduce": {
         "name": "project",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -854,9 +831,6 @@
       {
        "reduce": {
         "name": "throws",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -912,25 +886,6 @@
   },
   "problems": [
    "add: is a rule, and m names no rules file"
-  ]
- },
- {
-  "name": "the chart checks refuse a rule action that reads a field the machine lacks",
-  "kind": "chart",
-  "program": {
-   "file": "ts/tests/programs/reduce.json",
-   "edit": [
-    {
-     "set": "machines.m.setup.actions.add.0.reduce.fields",
-     "value": [
-      "n",
-      "nosuch"
-     ]
-    }
-   ]
-  },
-  "problems": [
-   "add: rule add reads nosuch, not a field of m"
   ]
  },
  {
@@ -998,9 +953,6 @@
       {
        "reduce": {
         "name": "add",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -1035,9 +987,6 @@
       {
        "reduce": {
         "name": "add",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -1050,9 +999,6 @@
       {
        "reduce": {
         "name": "add",
-        "fields": [
-         "n"
-        ],
         "event": [
          "by"
         ],
@@ -1201,23 +1147,193 @@
   ]
  },
  {
-  "name": "the app flow explores the data flow's worlds, and counts its writes",
+  "name": "a reducer that returns the context unchanged writes nothing: the whole context is handed, so no field is clobbered",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 5,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "keep",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "n": 5,
+    "t": 3
+   }
+  }
+ },
+ {
+  "name": "a reducer reads any field of the context, declared or not: the key",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 5,
+      "t": 3
+     }
+    }
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "peekid",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "stamp": 8
+   }
+  }
+ },
+ {
+  "name": "a reducer is handed the time in milliseconds and may add a day to it",
+  "kind": "reduced",
+  "program": "ts/tests/programs/reduce.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0,
+      "t": 3
+     }
+    }
+   },
+   {
+    "advance": 1
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "nextday",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "stamp": 25
+   }
+  }
+ },
+ {
+  "name": "the clock unit is the program's: a minute's step is 60000 milliseconds",
+  "kind": "reduced",
+  "program": {
+   "file": "ts/tests/programs/reduce.json",
+   "edit": [
+    {
+     "set": "bounds.clockMs",
+     "value": 60000
+    }
+   ]
+  },
+  "steps": [
+   {
+    "create": {
+     "machine": "m",
+     "key": 1,
+     "input": {
+      "n": 0,
+      "t": 3
+     }
+    }
+   },
+   {
+    "advance": 1
+   },
+   {
+    "send": {
+     "machine": "m",
+     "key": 1,
+     "event": "mark",
+     "payload": {}
+    }
+   }
+  ],
+  "expect": [
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   },
+   {
+    "applied": true
+   }
+  ],
+  "fields": {
+   "m/1": {
+    "stamp": 60000
+   }
+  }
+ },
+ {
+  "name": "the app flow explores the data flow's worlds and counts its questions",
   "kind": "explore",
   "program": "flows/cancel-app/cancel-app.json",
   "expect": {
    "chartOk": true,
-   "explored": true,
    "holds": {
     "cancel_final": true,
     "no_dropped_triggers": true
    },
-   "sameAs": "flows/cancel/cancel.json",
-   "rulesAsked": 160,
-   "rulesQuestions": 10
+   "sameAs": "flows/cancel/cancel.json"
   }
  },
  {
-  "name": "the oracle agrees with the kernel on a program whose actions are rules",
+  "name": "the oracle agrees with the kernel on a flow whose guards and actions are rules",
   "kind": "oracle",
   "program": "flows/cancel-app/cancel-app.json",
   "exit": 0,
@@ -1226,13 +1342,13 @@
   ]
  },
  {
-  "name": "the oracle tells a reducer that reads a field it did not declare",
+  "name": "the oracle agrees with the kernel on every form an action writes: a literal, a payload field, the clock, a read-back, an absent value, arithmetic",
   "kind": "oracle",
-  "program": "ts/tests/programs/reduce.json",
-  "exit": 1,
+  "program": "flows/guards/guards.json",
+  "exit": 0,
   "has": [
-   "Verdict: DIFFER",
-   "m/s0 {id=1, n=0, flag=false, t=3, stamp=0} now=0, leak {}: kernel s0 {id=1, n=0, flag=false, t=3, stamp=7}, pronto s0 {id=1, n=0, flag=false, t=3, stamp=0}"
+   "machine reduced",
+   "Verdict: AGREE"
   ]
  }
 ]

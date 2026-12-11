@@ -269,7 +269,7 @@ const kinds: Record<string, Run> = {
         throw new RulesError("the fake has no reducer");
       },
       verdict(rule, event, fields, payload, now) {
-        asked.push(`${rule.machine}.${rule.rule} on ${event} ${showList(rule.fields.map((f) => fields.get(f) ?? null))} ${showList(rule.event.map((f) => payload.get(f) ?? null))}`);
+        asked.push(`${rule.machine}.${rule.rule} on ${event} ${showList([...fields.values()])} ${showList(rule.event.map((f) => payload.get(f) ?? null))}`);
         if (answer === "true") return true;
         if (answer === "false") return false;
         if (answer === "throws") throw new RulesError("order.isLate: the rule threw");

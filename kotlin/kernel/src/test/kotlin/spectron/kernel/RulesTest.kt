@@ -23,7 +23,7 @@ class RulesTest {
     private class Fake(val answer: (Spec.RuleS, String, Map<String, Any?>, Map<String, Any?>, Long) -> Boolean) : Rules {
         val asked = mutableListOf<String>()
         override fun verdict(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean {
-            asked += "${rule.id} on $event ${rule.fields.map { fields[it] }} ${rule.event.map { payload[it] }}"
+            asked += "${rule.id} on $event ${fields.values.toList()} ${rule.event.map { payload[it] }}"
             return answer(rule, event, fields, payload, now)
         }
         override fun reduce(step: Step.Reduce, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Map<String, Any?> = throw RulesError("the fake has no reducer")
@@ -37,8 +37,8 @@ class RulesTest {
     @Test fun aRuleGuardIsLoadedAsARuleWithWhatItDeclaresItReads() {
         val p = Program.parse(text, rulesProgram)
         val late = p.machine("order").guards.getValue("isLate").spec
-        assertEquals(Spec.RuleS("order", "isLate", listOf("shipped_at"), listOf("canceled_at"), false), late)
-        assertEquals(Spec.RuleS("order", "isPermanent", emptyList(), listOf("permanent"), false), p.machine("order").guards.getValue("isPermanent").spec)
+        assertEquals(Spec.RuleS("order", "isLate", listOf("canceled_at"), false), late)
+        assertEquals(Spec.RuleS("order", "isPermanent", listOf("permanent"), false), p.machine("order").guards.getValue("isPermanent").spec)
         assertEquals("flows/cancel-rules/rules.js", p.machine("order").rules)
         assertTrue(ChartChecks(p).run().all { it.ok }, ChartChecks(p).run().filter { !it.ok }.toString())
     }
@@ -54,7 +54,7 @@ class RulesTest {
             val fake = Fake { _, _, _, _, _ -> verdict }
             val o = shipped(Kernel(Program.parse(text, rulesProgram), fake), 1, mapOf("permanent" to false, "canceled_at" to 1L))
             assertEquals(verdict, o.applied)
-            assertEquals(listOf("order.isLate on cancel [1] [1]"), fake.asked)
+            assertEquals(listOf("order.isLate on cancel [1, 1, null] [1]"), fake.asked)
             if (verdict) assertEquals("canceled_after_shipment", o.world.rows.values.single().state)
         }
     }
@@ -66,7 +66,7 @@ class RulesTest {
         assertEquals(false, shipped(k, 1, mapOf("permanent" to false, "canceled_at" to 0L)).applied)
         // an absent shipment or instant: the rule is asked with null, and answers for itself
         shipped(Kernel(Program.parse(text, rulesProgram), fake), null, mapOf("permanent" to false))
-        assertEquals("order.isLate on cancel [null] [null]", fake.asked.last())
+        assertEquals("order.isLate on cancel [1, null, null] [null]", fake.asked.last())
     }
 
     @Test fun flipGuardNegatesTheVerdictOfARuleAndFlipCmpDoesNotApply() {
@@ -99,7 +99,6 @@ class RulesTest {
         fun order(root: ObjectNode) = root["machines"]["order"] as ObjectNode
         fun isLate(root: ObjectNode) = order(root)["setup"]["guards"]["isLate"]["rule"] as ObjectNode
         assertTrue("is a rule, and order names no rules file" in problems { order(it).remove("rules") })
-        assertTrue("rule isLate reads nosuch, not a field of order" in problems { isLate(it).putArray("fields").add("nosuch") })
         assertTrue("rule isLate reads payload nosuch, not carried by cancel" in problems { isLate(it).putArray("event").add("nosuch") })
         assertTrue("names the rules file flows/cancel-rules/rules.js and no guard or action is a rule" in ChartChecks(Program.parse(ObjectMapper().readTree(Files.readString(Path.of("flows/cancel/cancel.json"))).also { (it["machines"]["order"] as ObjectNode).put("rules", "flows/cancel-rules/rules.js") }.toString(), "edited")).run().filter { !it.ok }.joinToString { it.detail })
     }
@@ -117,8 +116,8 @@ class RulesTest {
         assertEquals(data.properties.mapValues { it.value.ok }, rules.properties.mapValues { it.value.ok })
         val s = assertNotNull(p.answers.stats)
         assertEquals(data.guardEvaluations, s.asked)
-        // isLate: 2 shipments (absent, 1) x 4 instants (absent, 0, 1, 2); isPermanent: 2 values
-        assertEquals(10L, s.questions)
+        // isLate: 2 shipments (absent, 1) x 4 instants (absent, 0, 1, 2), the context held by the shipment and the late instant recorded (a late cancel records 1 or 2); isPermanent: 2 values
+        assertEquals(12L, s.questions)
         (p.answers as SidecarRules).stop()
     }
 
@@ -177,7 +176,7 @@ class RulesTest {
     private fun standIn(name: String) = listOf("sh", "schema/testdata/sidecars/$name.sh")
 
     private fun permanent(rules: Rules, p: Program, value: Boolean) =
-        rules.verdict(p.machine("order").guards.getValue("isPermanent").spec as Spec.RuleS, "cancel", emptyMap(), mapOf("permanent" to value), 0)
+        rules.verdict(p.machine("order").guards.getValue("isPermanent").spec as Spec.RuleS, "cancel", mapOf("id" to 1L), mapOf("permanent" to value), 0)
 
     private fun runs(command: List<String>, ask: (SidecarRules, Program) -> Unit) {
         val p = Program.parse(text, rulesProgram)
@@ -265,9 +264,9 @@ class RulesTest {
         val rule = p.machine("order").guards.getValue("isPermanent").spec as Spec.RuleS
         assertTrue(rule.clock)
         try {
-            assertEquals(true, p.answers.verdict(rule, "cancel", emptyMap(), mapOf("permanent" to false), 3))
-            assertEquals(false, p.answers.verdict(rule, "cancel", emptyMap(), mapOf("permanent" to false), 1))
-            assertEquals(true, p.answers.verdict(rule, "cancel", emptyMap(), mapOf("permanent" to false), 3))
+            assertEquals(true, p.answers.verdict(rule, "cancel", mapOf("id" to 1L), mapOf("permanent" to false), 3))
+            assertEquals(false, p.answers.verdict(rule, "cancel", mapOf("id" to 1L), mapOf("permanent" to false), 1))
+            assertEquals(true, p.answers.verdict(rule, "cancel", mapOf("id" to 1L), mapOf("permanent" to false), 3))
             assertEquals(RulesStats(3, 2), p.answers.stats)
         } finally { p.close() }
     }

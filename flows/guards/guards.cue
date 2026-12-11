@@ -1,4 +1,4 @@
-// A machine whose only purpose is to exercise every guard form and comparison operator through the oracle: no adapter, no other rows.
+// Machines whose only purpose is to exercise every guard form and comparison operator, and every form an action writes a field, through the oracle: no adapter, no other rows.
 // `flow` is the source; `lowered` is the program the kernel reads (exported to guards.json).
 package spectron
 
@@ -103,13 +103,72 @@ flow: #Flow & {
 		}
 	}
 
+	// Two machines that write fields the same ways: `written` with data steps and `reduced` with rules (rules.js), event for event. The oracle row asks pronto's runtime every arrow of both, and
+	// `run.sh` requires the kernel's answer for each event of `reduced` to be `written`'s: the value a reducer computes is the value the data step does, for every form data can say.
+	// The forms: a literal (and a flag), a payload field copied (an absent one written as absent), the clock, a field read back from the one written just before, a field copied
+	// from another that may be absent. `bump` is arithmetic, which data cannot say: `reduced` only.
+	machines: {
+		for n in ["written", "reduced"] {
+			(n): {
+				chart: {
+					config: {
+						initial: "ready"
+						states: ready: on: {
+							for ev in ["lit", "copy", "stamp", "readback", "mirror"] {(ev): [{target: "ready", actions: [ev]}]}
+							if n == "reduced" {bump: [{target: "ready", actions: ["bump"]}]}
+						}
+					}
+					setup: {
+						version: 1
+						types: {
+							context: {type: "object", fields: {id: #Int, a: #Int, c: #Int, b: #Int, flag: #Bool}}
+							input: {type: "object", fields: {b: #Int}}
+							view: context
+							events: {
+								for ev in ["lit", "stamp", "mirror"] {(ev): {tier: "omnishell", payload: {type: "object", fields: {}}}}
+								for ev in ["copy", "readback"] {(ev): {tier: "omnishell", payload: {type: "object", fields: {n: #Int}}}}
+								if n == "reduced" {bump: {tier: "omnishell", payload: {type: "object", fields: {}}}}
+							}
+						}
+						if n == "reduced" {
+							actions: {
+								lit:      {reads: [], writes: ["a", "flag"]}
+								copy:     {reads: ["n"], writes: ["a"]}
+								stamp:    {reads: ["_time"], writes: ["c"]}
+								readback: {reads: ["n"], writes: ["a", "c"]}
+								mirror:   {reads: [], writes: ["c"]}
+								bump:     {reads: [], writes: ["b"]}
+							}
+						}
+					}
+				}
+				key:       "id"
+				spawnedBy: "outside"
+				optional: {context: ["a", "c"], payload: {copy: ["n"], readback: ["n"]}}
+				if n == "written" {
+					actions: {
+						lit: [{set: a: 2}, {set: flag: true}]
+						copy: [{set: a: "$event.n"}]
+						stamp: [{set: c: "$now"}]
+						readback: [{set: a: "$event.n"}, {set: c: "a"}]
+						mirror: [{set: c: "a"}]
+					}
+				}
+				if n == "reduced" {
+					rules: "flows/guards/rules.js"
+					reducers: {lit: {}, copy: {}, stamp: {}, readback: {}, mirror: {}, bump: {}}
+				}
+			}
+		}
+	}
+
 	properties: {}
 
 	bounds: {
 		instances: 1
 		contacts:  []
 		clock:     [0, 1, 2]
-		values: {x: [0, 1, 2], lo: [1, 2], hi: [1, 2]}
+		values: {x: [0, 1, 2], lo: [1, 2], hi: [1, 2], n: [1, 2], a: [1, 2], c: [1, 2], b: [1, 2]}
 	}
 }
 

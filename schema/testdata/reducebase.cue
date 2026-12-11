@@ -6,10 +6,10 @@ reduceknobs: {
 	named:     *true | bool           // whether the machine names its rules file
 	file:      *"rules.js" | string   // the rules file
 	action:    *"rule" | "set" | "both" | "none"
-	field:     *"n" | string          // the context field the rule reads
-	writes:    *["n"] | [...string]   // the context fields the rule writes
-	readEvent: *"size" | string       // the payload field the rule reads
-	ruleName:  *"bump" | string       // the rules file's function the action is
+	writes:    *["n"] | [...string]   // the context fields the chart's contract for the action lets the rule write
+	readEvent: *"size" | string       // the payload field the chart's contract for the action lets the rule read
+	contract:  *true | bool           // whether the chart states the action's contract
+	ruleName:  *"bump" | string       // the rules file's function the action is (the action's own name by default)
 	also:      *[] | [...]            // what the action does beside the rule
 	second:    *false | bool          // whether the transition also runs a second action that sets a field
 }
@@ -31,7 +31,10 @@ dbase: #FlowMachine & {
 				view: {type: "object", fields: {}}
 				events: go: {tier: "omnishell", payload: {type: "object", fields: {size: #Int}}}
 			}
-			guards: isBig: reason: "small"
+			guards: isBig: {reads: ["size"], reason: "small"}
+			if reduceknobs.contract && (reduceknobs.action == "rule" || reduceknobs.action == "both") {
+				actions: bump: {reads: [reduceknobs.readEvent], writes: reduceknobs.writes}
+			}
 		}
 	}
 	key:       "id"
@@ -41,10 +44,8 @@ dbase: #FlowMachine & {
 	if reduceknobs.second {actions: stamp: [{set: {m: 1}}]}
 	if reduceknobs.action == "rule" || reduceknobs.action == "both" {
 		reducers: bump: {
-			rule:   reduceknobs.ruleName
-			uses:   {fields: [reduceknobs.field], event: [reduceknobs.readEvent]}
-			writes: reduceknobs.writes
-			also:   reduceknobs.also
+			if reduceknobs.ruleName != "bump" {rule: reduceknobs.ruleName}
+			also: reduceknobs.also
 		}
 	}
 	if reduceknobs.action == "set" || reduceknobs.action == "both" {actions: bump: [{set: {n: "$event.size"}}]}

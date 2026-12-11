@@ -15,7 +15,7 @@ check: #Check & {
 		}
 		"inter-cancel-app-fixed-env-cas": {
 			check: "inter", adapter: "cancel-fixed-env-cas", program: "flows/cancel-app/cancel-app.json", exit: 0
-			contains: ["Verdict: CONFORMS", "product states visited: 25 in the prefix search + 24 in suffixes; commands replayed: 939; pairs run: 5400, as 7650 pair x point runs (none pruned); A steps with no outside call: 24"]
+			contains: ["Verdict: CONFORMS", "product states visited: 27 in the prefix search + 26 in suffixes; commands replayed: 1014; pairs run: 5850, as 8100 pair x point runs (none pruned); A steps with no outside call: 24"]
 			note: "The same writer with a conditional write. A write that finds the row changed is the writer's give-up (the adapter maps it to aborted, as the cancel's LOST_RACE), declared in `aborts` above (without the declaration an aborted env command is a difference), so it counts as 'did not run'. It does not check whether that writer retries or reports the loss. Mapped to refused instead, it did not conform (the specification would have applied the arrow after the other writer): a lost race is not a specified outcome."
 		}
 	}

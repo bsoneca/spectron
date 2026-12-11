@@ -1,6 +1,6 @@
 Whole-app evaluation of cancel_app, rules v1
 bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, to a fixpoint
-explored 25 worlds, 174 commits
+explored 27 worlds, 174 commits
 
 Chart checks
   ok   1 reachable states, targets exist
@@ -10,8 +10,8 @@ Chart checks
   ok   5 inside events have senders, inside spawns a spawner
   ok   6 reads are used, properties name what exists
 
-Guards: 160 evaluations (a guard that is a rule is pronto's runtime's answer: 160 asked of it, 10 of them put to its sidecar, 150 answered from the cache)
-Actions: the writes of an action that is a rule are pronto's runtime's answer: 4 asked of it, 1 of them put to its sidecar, 3 answered from the cache
+Guards: 160 evaluations (a guard that is a rule is pronto's runtime's answer: 160 asked of it, 12 of them put to its sidecar, 148 answered from the cache)
+Actions: the writes of an action that is a rule are pronto's runtime's answer: 4 asked of it, 2 of them put to its sidecar, 2 answered from the cache
 Unreached states: none
 
 Properties

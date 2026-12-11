@@ -1,4 +1,4 @@
-// A guard that is a rule and also has a spec: one or the other.
+// A guard that has a spec and names a rule: one or the other.
 package spectron
 
 rulesknobs: guard: "both"

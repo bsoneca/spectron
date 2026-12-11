@@ -69,7 +69,7 @@ export async function oracle(programPath: string, tableText: string, loaded: () 
     if (extra.length) throw new Error(`${name}: ${extra.length} lines are no question of the program, the first ${extra[0]}`);
     if (twice.length) throw new Error(`${name}: a question is answered twice, the first ${twice[0]}`);
     const authored = machine.rules === undefined ? undefined : authoredFiles.get(machine.rules);
-    const built = build(machine, new Set(mustSkip.keys()), authored);
+    const built = build(machine, new Set(mustSkip.keys()), authored, program.bounds.clockMs);
     const compiled = await compileMechaReducer(built.spec, built.source, { instrument, ses: "" });
     const step = await mechaExecutor(compiled.source, built.spec.fuel);
     let ok = 0, applied = 0, refused = 0;
@@ -80,7 +80,7 @@ export async function oracle(programPath: string, tableText: string, loaded: () 
       const types = machine.setup.types;
       const state = { phase: l.state, ...Object.fromEntries(Object.entries<Json>(l.fields).map(([k, v]) => [k, toState(v)])) };
       const payload = Object.fromEntries(Object.keys(types.events[l.event].payload).map((f) => [f, toState(l.payload[f] ?? null)]));
-      const answer = step({ state, event: { kind: l.event, payload }, context: { actor: "seat", tier: l.tier === "outside" ? "omnishell" : "mecha", now: l.now }, viewers: [] }) as Json;
+      const answer = step({ state, event: { kind: l.event, payload }, context: { actor: "seat", tier: l.tier === "outside" ? "omnishell" : "mecha", now: l.now * program.bounds.clockMs }, viewers: [] }) as Json;
       const theirs = answer.kind === "accepted"
         ? { target: answer.state.phase, fields: Object.fromEntries(Object.entries<Json>(answer.state).filter(([k]) => k !== "phase").map(([k, v]) => [k, fromState(v)])) }
         : answer.kind === "rejected" ? "refused" : null;
@@ -103,7 +103,7 @@ export async function oracle(programPath: string, tableText: string, loaded: () 
       const payload = Object.fromEntries(Object.keys(machine.setup.types.events[event].payload).map((f) => [f, toState(l.payload[f] ?? null)]));
       tiers++;
       try {
-        step({ state, event: { kind: event, payload }, context: { actor: "seat", tier: l.tier === "outside" ? "mecha" : "omnishell", now: l.now }, viewers: [] });
+        step({ state, event: { kind: event, payload }, context: { actor: "seat", tier: l.tier === "outside" ? "mecha" : "omnishell", now: l.now * program.bounds.clockMs }, viewers: [] });
       } catch (e) {
         if (e instanceof Error && e.message.includes("event belongs to another tier")) tiersOk++;
       }

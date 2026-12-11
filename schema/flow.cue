@@ -25,46 +25,25 @@ import (
 // What a chart may not hold: pronto accepts it, spectron does not read it. A field set to it fails with a conflict that names the field.
 #Unread: "this field of a pronto chart is not read by spectron: leave it out"
 
-// A guard written as data: the kernel evaluates exactly this spec.
-#FlowSpecGuard: close({
-	// the names of the `reads` the guard may use
+// A guard of the overlay: data (`spec`: the kernel evaluates exactly this spec) or a rule (no `spec`: the function of the machine's rules file named like the guard, or
+// the one `rule` names, which pronto's runtime runs). The rule reads what the chart's own contract for the guard lets it read (`chart.setup.guards.<name>.reads`: payload fields,
+// and `_time` for the clock) and is handed the whole context, as pronto hands it.
+#FlowGuard: close({
+	// the names of the machine's `reads` (of other instances) a spec may use; a rule reads none
 	reads: [...#Name] | *[]
-	spec:  #Spec
-	note:  string
-})
-
-// A guard written as a rule: `rule` names a function of the machine's rules file; `uses` is everything it reads (the rest of its context, and the event's
-// other payload fields, are not handed to it).
-#FlowRuleGuard: close({
-	rule: #Ident & !="project" & !="invariant" // those two are the rules file's whole-state functions, never a guard
-	uses: close({
-		// context fields (an optional field that is absent reads as -9007199254740991, `Number.MIN_SAFE_INTEGER`)
-		fields: [...#Name] | *[]
-		// payload fields of the events the guard is taken on (an absent optional one reads the same way)
-		event: [...#Name] | *[]
-		// the step's time in the program's unit, as the event's `_time`
-		clock: bool | *false
-	})
+	spec?: #Spec
+	// the function of the rules file that decides the guard, when it is not the one named like the guard
+	rule?: #Ident & !="project" & !="invariant" // those two are the rules file's whole-state functions, never a guard
 	note: string
 })
 
-// An action whose field writes are a rule (a machine's `reducers`): `rule` names a function of the machine's rules file, which pronto's runtime runs as it runs a pronto machine's reducer. The CUE holds what the
-// rule's contract is: `uses`, everything the rule reads (the rest of the context, and the event's other payload fields, are not handed to it), and `writes`, the fields it may change.
-// The rule returns the whole new context (`({context, event}) => ({...context, x: ...})`); pronto's runtime refuses one that changes a field not in `writes`.
-// `also` is what pronto's single-instance reducer has no place for and the action does beside it: effects, spawns and sends, as data. It never writes fields: an action's writes are
-// `set` steps or a rule, not both.
+// An action whose field writes are a rule (a machine's `reducers`): the function of the machine's rules file named like the action (or the one `rule` names), which pronto's runtime
+// runs as it runs a pronto machine's reducer. What it reads and may change is the chart's own contract for the action (`chart.setup.actions.<name>`: `reads` the payload fields, and
+// `_time` for the clock, `writes` the context fields it may change). The rule is handed the whole context and returns the whole new context (`({context, event}) => ({...context, x: ...})`);
+// pronto's runtime refuses one that changes a field not in `writes`.
+// `also` is what pronto's single-instance reducer has no place for and the action does beside it: effects, spawns and sends, as data. It never writes fields.
 #FlowRuleAction: close({
-	rule: #Ident & !="project" & !="invariant" // those two are the rules file's whole-state functions, never a reducer
-	uses: close({
-		// context fields (an optional field that is absent reads as -9007199254740991, `Number.MIN_SAFE_INTEGER`)
-		fields: [...#Name] | *[]
-		// payload fields of the events the action is taken on (an absent optional one reads the same way)
-		event: [...#Name] | *[]
-		// the step's time in the program's unit, as the event's `_time`
-		clock: bool | *false
-	})
-	// the context fields the rule may change (a written absent optional is the same sentinel)
-	writes: [#Name, ...#Name]
+	rule?: #Ident & !="project" & !="invariant" // those two are the rules file's whole-state functions, never a reducer
 	also: [...(#Action & ({effect: _} | {spawn: _} | {send: _}))] | *[]
 })
 
@@ -113,48 +92,49 @@ import (
 	reads: [#Name]: #Read
 	// added: the Jessie rules file (a pronto app's `rules`), relative to the repository root, holding the guards and the actions written as rules. Named exactly when some guard or action is a rule.
 	rules?: string & =~"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*\\.js$"
-	// A guard is data (`spec`: the kernel evaluates exactly this spec) or a rule (`rule`: the function of that name in `rules`, run by pronto's runtime), never both.
-	// A rule declares what it reads in `uses`: context fields, event payload fields and the clock; it is handed those and nothing else.
-	// The guard's contract in the chart (`chart.setup.guards`) is derived: the event fields a spec reads, or the payload fields a rule declares (and `_time` for the clock).
-	// The chart may add its `reason`; a `reads` written there must equal the derived one.
-	guards: [#Ident]: #FlowSpecGuard | #FlowRuleGuard
+	// A guard is data (a `spec`: the kernel evaluates exactly this spec) or a rule (no `spec`: the function of `rules` named like the guard, run by pronto's runtime).
+	// The guard's contract in the chart (`chart.setup.guards`) is derived for a spec (the event fields it reads); for a rule it is the chart's own: its `reads` are the payload fields
+	// the rule may read, and `_time` when it reads the clock. The chart may add its `reason`; a `reads` written there for a spec must equal the derived one.
+	guards: [#Ident]: #FlowGuard
 	let overlayGuards = guards
 	chart: setup: guards: {
-		for g, gd in overlayGuards {
+		for g, gd in overlayGuards if gd.spec != _|_ {
 			(g): {
-				if gd.spec != _|_ {
-					// (the sentinel keeps the match from failing on a spec that reads no event field; a name never starts with `_`)
-					let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec)+"\"event\":\"_none\"", -1)
-					let seen = {for m in found if m[1] != "_none" {(m[1]): true}}
-					reads: [for r, _ in seen {r}]
-				}
-				if gd.rule != _|_ {
-					reads: list.Concat([gd.uses.event, [if gd.uses.clock {"_time"}]])
-				}
+				// (the sentinel keeps the match from failing on a spec that reads no event field; a name never starts with `_`)
+				let found = regexp.FindAllSubmatch("(?:\"\\$event\\.|\"event\":\")([A-Za-z0-9_]+)\"", json.Marshal(gd.spec)+"\"event\":\"_none\"", -1)
+				let seen = {for m in found if m[1] != "_none" {(m[1]): true}}
+				reads: [for r, _ in seen {r}]
 			}
 		}
 	}
 	// An action as data: its steps. The chart's contract for it ({reads, writes}) is derived from the steps.
-	actions: [#Ident]: [...#Action]
-	// An action whose field writes are a rule (`#FlowRuleAction`), with its effects, spawns and sends beside it. Its contract in the chart is derived from the rule's `uses` and `writes`.
+	actions: [#Ident]: [...(#Action & ({set: _} | {effect: _} | {spawn: _} | {send: _}))]
+	// An action whose field writes are a rule (`#FlowRuleAction`), with its effects, spawns and sends beside it. Its contract in the chart is the chart's own (`chart.setup.actions`).
 	// An action is one or the other: a name is in `actions` or in `reducers`, never both.
 	reducers: [#Ident]: #FlowRuleAction
 	let overlayActions = actions
 	let overlayReducers = reducers
-	// every action as the list of steps the program holds: the steps, or a rule's one `reduce` step, then its `also` steps
+	let chartGuards = chart.setup.guards
+	let chartActions = chart.setup.actions
+	// every action as the list of steps the program holds: the steps, or a rule's one `reduce` step (what the chart's contract says it reads and writes), then its `also` steps
 	let overlaySteps = {
 		for a, steps in overlayActions {(a): steps}
-		for a, v in overlayReducers {(a): [{reduce: {name: v.rule, fields: v.uses.fields, event: v.uses.event, clock: v.uses.clock, writes: v.writes}}, for s in v.also {s}]}
+		for a, v in overlayReducers {
+			(a): [{reduce: {
+				name:  [if v.rule != _|_ {v.rule}, a][0]
+				event: [for r in chartActions[a].reads if r != "_time" {r}]
+				clock: list.Contains(chartActions[a].reads, "_time")
+				writes: chartActions[a].writes
+			}}, for s in v.also {s}]
+		}
 	}
 	_steps: overlaySteps
 	chart: setup: actions: {
-		for a, steps in overlaySteps {
+		for a, steps in overlayActions {
 			(a): {
 				let values = list.Concat([for s in steps {
 					list.Concat([
 						[if s.set != _|_ for _, v in s.set {v}],
-						[if s.reduce != _|_ for f in s.reduce.event {"$event." + f}],
-						[if s.reduce != _|_ if s.reduce.clock {"$event._time"}],
 						[if s.effect != _|_ for _, v in s.payload {v}],
 						[if s.spawn != _|_ {s.spawn.key}],
 						[if s.spawn != _|_ for _, v in s.spawn.input {v}],
@@ -163,7 +143,7 @@ import (
 				}])
 				let seen = {for v in values if (v & string) != _|_ if strings.HasPrefix(v, "$event.") {(strings.TrimPrefix(v, "$event.")): true}}
 				reads:  [for r, _ in seen {r}]
-				writes: list.Concat([for s in steps {list.Concat([[if s.set != _|_ for k, _ in s.set {k}], [if s.reduce != _|_ for k in s.reduce.writes {k}]])}])
+				writes: list.Concat([for s in steps {[if s.set != _|_ for k, _ in s.set {k}]}])
 			}
 		}
 	}
@@ -173,7 +153,7 @@ import (
 	checks: {
 		// every transition names a state, an event, a guard and actions that exist (the guards and actions of the overlay)
 		transitionNamesExist: [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl {
-			[chart.config.states[t.target], chart.setup.types.events[ev], if t.guard != _|_ {guards[t.guard]}, if t.actions != _|_ for a in t.actions {overlaySteps[a]}]
+			[chart.config.states[t.target], chart.setup.types.events[ev], if t.guard != _|_ {guards[t.guard]}, if t.guard != _|_ {chart.setup.guards[t.guard]}, if t.actions != _|_ for a in t.actions {overlaySteps[a]}]
 		}]
 		initialIsAState:              chart.config.states[chart.config.initial]
 		startInAreStates:             [if startIn != _|_ for s in startIn {chart.config.states[s]}]
@@ -182,14 +162,19 @@ import (
 		actionWritesAreContextFields: [for _, steps in overlaySteps for s in steps if s.set != _|_ for k, _ in s.set {chart.setup.types.context.fields[k]}]
 		envAreMechaEvents:            [for e in env {chart.setup.types.events[e] & {tier: "mecha"}}]
 		// a rule guard or a rule action needs the machine's rules file, and a rules file needs a rule (else it would go unchecked)
-		ruleGuardsNeedARulesFile:     [for _, gd in guards if gd.rule != _|_ {rules}]
+		ruleGuardsNeedARulesFile:     [for _, gd in guards if gd.spec == _|_ {rules}]
 		ruleActionsNeedARulesFile:    [for _, steps in overlaySteps for s in steps if s.reduce != _|_ {rules}]
-		rulesFileHasARule:            [if rules != _|_ {list.Concat([[for _, gd in guards if gd.rule != _|_ {gd}], [for _, steps in overlaySteps for s in steps if s.reduce != _|_ {s}]]) & [_, ...]}]
-		// what a rule reads exists: context fields, and the payload fields of every event a transition takes the guard on
-		ruleFieldsAreContextFields:   [for _, gd in guards if gd.rule != _|_ for f in gd.uses.fields {chart.setup.types.context.fields[f]}]
-		ruleEventReadsAreCarried:     [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl if t.guard != _|_ if guards[t.guard].rule != _|_ for f in guards[t.guard].uses.event {chart.setup.types.events[ev].payload.fields[f]}]
+		rulesFileHasARule:            [if rules != _|_ {list.Concat([[for _, gd in guards if gd.spec == _|_ {gd}], [for _, steps in overlaySteps for s in steps if s.reduce != _|_ {s}]]) & [_, ...]}]
+		// a guard is a spec or a rule: one rule name, not a spec and a rule
+		guardIsASpecOrARule:          [for g, gd in guards if gd.spec != _|_ && gd.rule != _|_ {("guard " + g + " has a spec and names a rule: a guard is one or the other"): true & false}]
+		// an action is data or a rule: a name in `actions` and in `reducers` writes twice
+		actionIsDataOrARule:          [for a, _ in reducers if actions[a] != _|_ {("action " + a + " is in actions and in reducers: an action's writes are steps or a rule, not both"): true & false}]
+		// a rule action's contract is the chart's own (pronto's `setup.actions`): it must be stated there, and it writes at least one field
+		ruleActionHasAContract:       [for a, _ in reducers if chart.setup.actions[a] == _|_ {("rule action " + a + " has no contract in the chart's setup.actions: it states what the rule reads and writes"): true & false}]
+		ruleActionWritesSomething:    [for a, _ in reducers if chart.setup.actions[a] != _|_ if len(chart.setup.actions[a].writes) == 0 {("rule action " + a + " writes no field: a reducer's contract lists the fields it may change"): true & false}]
 		// what a rule action reads and writes exists: context fields, and the payload fields of every event a transition takes the action on
-		ruleActionFieldsAreContextFields: [for _, steps in overlaySteps for s in steps if s.reduce != _|_ for f in list.Concat([s.reduce.fields, s.reduce.writes]) {chart.setup.types.context.fields[f]}]
+		ruleActionWritesAreContextFields: [for _, steps in overlaySteps for s in steps if s.reduce != _|_ for f in s.reduce.writes {chart.setup.types.context.fields[f]}]
+		ruleEventReadsAreCarried:     [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl if t.guard != _|_ if guards[t.guard].spec == _|_ for f in [for r in chartGuards[t.guard].reads if r != "_time" {r}] {chart.setup.types.events[ev].payload.fields[f]}]
 		ruleActionEventReadsAreCarried:   [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl if t.actions != _|_ for a in t.actions for s in overlaySteps[a] if s.reduce != _|_ for f in s.reduce.event {chart.setup.types.events[ev].payload.fields[f]}]
 		// an event updates the context once (pronto's reducer): a transition that runs a rule action runs no other action that writes fields
 		oneWriteAMove: [for _, st in chart.config.states if st.on != _|_ for ev, tl in st.on for t in tl if t.actions != _|_ {
@@ -212,6 +197,9 @@ import (
 	machines: [#Name]~(N,_): #FlowMachine & {chart: config: id: N}
 	properties: [#Name]:     #Property
 	bounds: #Program.bounds
+	// The unit of the clock (`bounds.clock`, `$now`, `within`'s hours aside): a rule is handed the step's time in milliseconds, as pronto hands it, and the program holds how many
+	// milliseconds a clock value is.
+	clockUnit: *"hour" | "millisecond" | "second" | "minute" | "day"
 
 	// The checks across machines (each machine's own are in `#FlowMachine.checks`): a name that does not resolve is an error that says which check failed.
 	checks: {
@@ -309,8 +297,14 @@ import (
 						guards: {
 							for g, gd in m.guards {
 								(g): {
-									if gd.rule == _|_ {reads: gd.reads, spec: gd.spec, note: gd.note}
-									if gd.rule != _|_ {reads: [], rule: {name: gd.rule, fields: gd.uses.fields, event: gd.uses.event, clock: gd.uses.clock}, note: gd.note}
+									if gd.spec != _|_ {reads: gd.reads, spec: gd.spec, note: gd.note}
+									if gd.spec == _|_ {
+										// a rule reads what the chart's contract for the guard lets it: payload fields, and `_time` for the clock
+										let cr = [if m.chart.setup.guards[g].reads != _|_ {m.chart.setup.guards[g].reads}, []][0]
+										reads: []
+										rule: {name: [if gd.rule != _|_ {gd.rule}, g][0], event: [for r in cr if r != "_time" {r}], clock: list.Contains(cr, "_time")}
+										note: gd.note
+									}
 								}
 							}
 						}
@@ -327,7 +321,7 @@ import (
 			coverage:   flow.coverage
 			machines:   loweredMachines
 			properties: flow.properties
-			bounds:     flow.bounds
+			bounds:     flow.bounds & {clockMs: _unitMs[flow.clockUnit]}
 		}
 		if flow.coverage == _|_ {
 			ir:         flow.ir
@@ -335,7 +329,9 @@ import (
 			rules:      flow.rules
 			machines:   loweredMachines
 			properties: flow.properties
-			bounds:     flow.bounds
+			bounds:     flow.bounds & {clockMs: _unitMs[flow.clockUnit]}
 		}
 	}
 }
+
+_unitMs: {millisecond: 1, second: 1000, minute: 60000, hour: 3600000, day: 86400000}

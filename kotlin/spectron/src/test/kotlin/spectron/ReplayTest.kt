@@ -197,6 +197,6 @@ class ReplayTest {
         val r = replay(CancelAdapter("cancel-fixed", true), "flows/cancel/cancel.json")
         assertNull(r.interleaved())
         val t = text(r, "inter", null)
-        assertTrue("product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192\n" in t, t)
+        assertTrue("product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206\n" in t, t)
     }
 }

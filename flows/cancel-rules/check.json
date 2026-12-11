@@ -37,11 +37,11 @@
             "all": false,
             "exit": 0,
             "contains": [
-                "specification mutants: 52; killed without the code (checks 1 and 3): 17; killed: 52; surviving: 0",
+                "specification mutants: 53; killed without the code (checks 1 and 3): 18; killed: 53; surviving: 0",
                 "mutations that do not apply: comparison mutants (flip-cmp) cannot be made for rule guards (neither a kill nor a survivor)",
                 "surviving mutants (no row kills them): none",
                 "code mutants of cancel-fixed-env-cas: 2; surviving: 0",
-                "fingerprint of cancel-fixed: no divergence (360 pairs of states compared, d=2)",
+                "fingerprint of cancel-fixed: no divergence (388 pairs of states compared, d=2)",
                 "Verdict: survivors as pinned (0 surviving, none new, none closed)"
             ],
             "matches": [
@@ -49,7 +49,7 @@
                 "cancel-fixed-env-cas~guardTransient \\| inter-cancel-rules-fixed-env-cas\\n",
                 "cancel-fixed-env-cas~conditionalWrite \\| inter-cancel-rules-fixed-env-cas\\n"
             ],
-            "note": "No survivor. 17 of the 52 are killed by a spec or trace row with no code; the other 35 (every isPermanent mutant of the middle states, say) only by a replay row, first seq-cancel-rules-v1. Both code flags are killed by the interleaved row of the base: guardTransient off is the planted defect, conditionalWrite off lets another writer overwrite a canceled order. 360 pairs of states with the same (world, fingerprint) were run 2 commands ahead: no difference. The data flow's gaps row has 54 mutants and 19 killed without the code: the two more are the flip-cmp of its isLate comparison, which a rule does not have; every other mutant has the same id, the same first killing row (under its own name) and the same count."
+            "note": "No survivor. 18 of the 53 are killed by a spec or trace row with no code; the other 35 (every isPermanent mutant of the middle states, say) only by a replay row, first seq-cancel-rules-v1. Both code flags are killed by the interleaved row of the base: guardTransient off is the planted defect, conditionalWrite off lets another writer overwrite a canceled order. 388 pairs of states with the same (world, fingerprint) were run 2 commands ahead: no difference. The data flow's gaps row has 55 mutants and 20 killed without the code: the two more are the flip-cmp of its isLate comparison, which a rule does not have; every other mutant has the same id, the same first killing row (under its own name) and the same count."
         },
         "inter-cancel-rules-fixed-env-rw": {
             "check": "inter",
@@ -76,7 +76,7 @@
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "product states visited: 25 in the prefix search + 24 in suffixes; commands replayed: 939; pairs run: 5400, as 7650 pair x point runs (none pruned); A steps with no outside call: 24"
+                "product states visited: 27 in the prefix search + 26 in suffixes; commands replayed: 1014; pairs run: 5850, as 8100 pair x point runs (none pruned); A steps with no outside call: 24"
             ],
             "matches": [],
             "note": "The same writer with a conditional write. A write that finds the row changed is the writer's give-up (the adapter maps it to aborted, as the cancel's LOST_RACE), declared in `aborts` above (without the declaration an aborted env command is a difference), so it counts as 'did not run'. It does not check whether that writer retries or reports the loss. Mapped to refused instead, it did not conform (the specification would have applied the arrow after the other writer): a lost race is not a specified outcome."
@@ -103,7 +103,7 @@
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "product states visited: 25; commands replayed: 384"
+                "product states visited: 27; commands replayed: 414"
             ],
             "matches": [],
             "note": ""
@@ -134,7 +134,7 @@
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "product states visited: 25; commands replayed: 384"
+                "product states visited: 27; commands replayed: 414"
             ],
             "matches": [],
             "note": ""
@@ -148,7 +148,7 @@
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "product states visited: 25 in the prefix search + 12 in suffixes; commands replayed: 609; pairs run: 2880, as 4740 pair x point runs (none pruned); A steps with no outside call: 192"
+                "product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206"
             ],
             "matches": [],
             "note": ""

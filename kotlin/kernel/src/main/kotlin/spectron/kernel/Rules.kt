@@ -88,9 +88,9 @@ class SidecarRules(private val program: () -> Program, private val command: List
     override fun verdict(rule: Spec.RuleS, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Boolean = synchronized(lock) {
         asked++
         dead?.let { throw RulesError("${rule.id}: the rules sidecar failed earlier ($it) and is not asked again") }
-        val key = ArrayList<Any?>(rule.fields.size + rule.event.size + 2)
+        val key = ArrayList<Any?>(fields.size + rule.event.size + 2)
         key += event
-        for (f in rule.fields) key += fields[f]
+        key.addAll(fields.values)
         for (f in rule.event) key += payload[f]
         if (rule.clock) key += now
         val byRule = cache.getOrPut(rule.id) { HashMap() }
@@ -104,9 +104,9 @@ class SidecarRules(private val program: () -> Program, private val command: List
     override fun reduce(step: Step.Reduce, event: String, fields: Map<String, Any?>, payload: Map<String, Any?>, now: Long): Map<String, Any?> = synchronized(lock) {
         reducedAsked++
         dead?.let { throw RulesError("${step.id}: the rules sidecar failed earlier ($it) and is not asked again") }
-        val key = ArrayList<Any?>(step.fields.size + step.event.size + 2)
+        val key = ArrayList<Any?>(fields.size + step.event.size + 2)
         key += event
-        for (f in step.fields) key += fields[f]
+        key.addAll(fields.values)
         for (f in step.event) key += payload[f]
         if (step.clock) key += now
         val byAction = reduces.getOrPut(step.id) { HashMap() }
@@ -115,7 +115,7 @@ class SidecarRules(private val program: () -> Program, private val command: List
         start()
         val q = linkedMapOf<String, Any?>(
             "op" to "reduce", "machine" to step.machine, "action" to step.action, "on" to event,
-            "fields" to step.fields.associateWith { fields[it] }, "event" to step.event.associateWith { payload[it] }, "now" to now,
+            "fields" to fields, "event" to step.event.associateWith { payload[it] }, "now" to now,
         )
         val reply = exchange(q, 60, step.id)
         reply["error"]?.let { throw RulesError(it.asText()) }
@@ -138,7 +138,7 @@ class SidecarRules(private val program: () -> Program, private val command: List
         start()
         val q = linkedMapOf<String, Any?>(
             "op" to "ask", "machine" to rule.machine, "rule" to rule.rule, "on" to event,
-            "fields" to rule.fields.associateWith { fields[it] }, "event" to rule.event.associateWith { payload[it] }, "now" to now,
+            "fields" to fields, "event" to rule.event.associateWith { payload[it] }, "now" to now,
         )
         val reply = exchange(q, 60, rule.id)
         reply["error"]?.let { throw RulesError(it.asText()) }
@@ -219,15 +219,16 @@ class SidecarRules(private val program: () -> Program, private val command: List
                 val on = m.states.values.flatMap { st -> st.on.flatMap { (ev, ts) -> if (ts.any { it.guard == g.name }) listOf(ev) else emptyList() } }.distinct()
                 @Suppress("UNCHECKED_CAST")
                 val merged = ((rules[r.rule] as? Map<String, Any?>)?.get("on") as? List<String> ?: emptyList()) + on
-                rules[r.rule] = linkedMapOf("name" to r.rule, "fields" to r.fields, "event" to r.event, "clock" to r.clock, "on" to merged.distinct())
+                rules[r.rule] = linkedMapOf("name" to r.rule, "event" to r.event, "clock" to r.clock, "on" to merged.distinct())
             }
             val reducers = linkedMapOf<String, Any?>()
             for ((a, steps) in m.actions) for (x in steps) if (x is Step.Reduce) {
                 val on = m.states.values.flatMap { st -> st.on.flatMap { (ev, ts) -> if (ts.any { a in it.actions }) listOf(ev) else emptyList() } }.distinct()
-                reducers[a] = linkedMapOf("name" to x.rule, "fields" to x.fields, "event" to x.event, "clock" to x.clock, "writes" to x.writes, "on" to on)
+                reducers[a] = linkedMapOf("name" to x.rule, "event" to x.event, "clock" to x.clock, "writes" to x.writes, "on" to on)
             }
             machines[m.name] = linkedMapOf(
                 "file" to file,
+                "clockMs" to p.bounds.clockMs,
                 "context" to m.context.mapValues { (_, t) -> when (t) { Ty.INT -> "int"; Ty.BOOL -> "bool"; Ty.OPT_INT -> "int?" } },
                 "events" to m.events.mapValues { (_, e) -> linkedMapOf("tier" to e.tier.name.lowercase(), "payload" to e.payload.mapValues { (_, t) -> when (t) { Ty.INT -> "int"; Ty.BOOL -> "bool"; Ty.OPT_INT -> "int?" } }) },
                 "rules" to rules,

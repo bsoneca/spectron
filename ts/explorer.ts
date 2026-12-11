@@ -207,7 +207,6 @@ function names(program: Program, machines: MachineDef[]): string[] {
             break;
           case "rule":
             if (m.rules === null) problems.push(`${m.name}.${g.name}: is a rule, and ${m.name} names no rules file`);
-            for (const f of s.fields) if (!m.context.has(f)) problems.push(`${m.name}.${g.name}: rule ${s.rule} reads ${f}, not a field of ${m.name}`);
             if (g.reads.length) problems.push(`${m.name}.${g.name}: a rule reads nothing of other instances`);
             break;
         }
@@ -230,7 +229,6 @@ function names(program: Program, machines: MachineDef[]): string[] {
       if (reduces.length && steps.some((x) => x.k === "set")) problems.push(`${m.name}.${a}: writes both as a rule and as set steps: an action's writes are one or the other`);
       for (const x of reduces) {
         if (m.rules === null) problems.push(`${m.name}.${a}: is a rule, and ${m.name} names no rules file`);
-        for (const f of x.fields) if (!m.context.has(f)) problems.push(`${m.name}.${a}: rule ${x.rule} reads ${f}, not a field of ${m.name}`);
         if (x.writes.length === 0) problems.push(`${m.name}.${a}: rule ${x.rule} writes no field`);
         for (const f of x.writes) if (!m.context.has(f)) problems.push(`${m.name}.${a}: rule ${x.rule} writes ${f}, not a field of ${m.name}`);
       }
@@ -371,7 +369,7 @@ function describeSpec(s: Spec): string {
     case "all": return `AllS(specs=[${s.specs.map(describeSpec).join(", ")}])`;
     case "any": return `AnyS(specs=[${s.specs.map(describeSpec).join(", ")}])`;
     case "cmp": return `CmpS(op=${s.op}, a=${ex(s.a)}, b=${ex(s.b)})`;
-    case "rule": return `RuleS(machine=${s.machine}, rule=${s.rule}, fields=[${s.fields.join(", ")}], event=[${s.event.join(", ")}], clock=${s.clock})`;
+    case "rule": return `RuleS(machine=${s.machine}, rule=${s.rule}, event=[${s.event.join(", ")}], clock=${s.clock})`;
   }
 }
 

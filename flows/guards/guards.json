@@ -404,6 +404,338 @@
                     ]
                 }
             }
+        },
+        "written": {
+            "config": {
+                "id": "written",
+                "initial": "ready",
+                "states": {
+                    "ready": {
+                        "on": {
+                            "lit": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "lit"
+                                    ]
+                                }
+                            ],
+                            "copy": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "copy"
+                                    ]
+                                }
+                            ],
+                            "stamp": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "stamp"
+                                    ]
+                                }
+                            ],
+                            "readback": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "readback"
+                                    ]
+                                }
+                            ],
+                            "mirror": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "mirror"
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "id",
+                    "context": {
+                        "id": "int",
+                        "a": "int?",
+                        "c": "int?",
+                        "b": "int",
+                        "flag": "bool"
+                    },
+                    "spawnedBy": "outside",
+                    "input": [
+                        "b"
+                    ],
+                    "events": {
+                        "lit": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "stamp": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "mirror": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "copy": {
+                            "tier": "outside",
+                            "payload": {
+                                "n": "int?"
+                            }
+                        },
+                        "readback": {
+                            "tier": "outside",
+                            "payload": {
+                                "n": "int?"
+                            }
+                        }
+                    }
+                },
+                "reads": {},
+                "guards": {},
+                "actions": {
+                    "lit": [
+                        {
+                            "set": {
+                                "a": 2
+                            }
+                        },
+                        {
+                            "set": {
+                                "flag": true
+                            }
+                        }
+                    ],
+                    "copy": [
+                        {
+                            "set": {
+                                "a": "$event.n"
+                            }
+                        }
+                    ],
+                    "stamp": [
+                        {
+                            "set": {
+                                "c": "$now"
+                            }
+                        }
+                    ],
+                    "readback": [
+                        {
+                            "set": {
+                                "a": "$event.n"
+                            }
+                        },
+                        {
+                            "set": {
+                                "c": "a"
+                            }
+                        }
+                    ],
+                    "mirror": [
+                        {
+                            "set": {
+                                "c": "a"
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "reduced": {
+            "rules": "flows/guards/rules.js",
+            "config": {
+                "id": "reduced",
+                "initial": "ready",
+                "states": {
+                    "ready": {
+                        "on": {
+                            "lit": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "lit"
+                                    ]
+                                }
+                            ],
+                            "copy": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "copy"
+                                    ]
+                                }
+                            ],
+                            "stamp": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "stamp"
+                                    ]
+                                }
+                            ],
+                            "readback": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "readback"
+                                    ]
+                                }
+                            ],
+                            "mirror": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "mirror"
+                                    ]
+                                }
+                            ],
+                            "bump": [
+                                {
+                                    "target": "ready",
+                                    "actions": [
+                                        "bump"
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "id",
+                    "context": {
+                        "id": "int",
+                        "a": "int?",
+                        "c": "int?",
+                        "b": "int",
+                        "flag": "bool"
+                    },
+                    "spawnedBy": "outside",
+                    "input": [
+                        "b"
+                    ],
+                    "events": {
+                        "bump": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "lit": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "stamp": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "mirror": {
+                            "tier": "outside",
+                            "payload": {}
+                        },
+                        "copy": {
+                            "tier": "outside",
+                            "payload": {
+                                "n": "int?"
+                            }
+                        },
+                        "readback": {
+                            "tier": "outside",
+                            "payload": {
+                                "n": "int?"
+                            }
+                        }
+                    }
+                },
+                "reads": {},
+                "guards": {},
+                "actions": {
+                    "lit": [
+                        {
+                            "reduce": {
+                                "name": "lit",
+                                "event": [],
+                                "clock": false,
+                                "writes": [
+                                    "a",
+                                    "flag"
+                                ]
+                            }
+                        }
+                    ],
+                    "copy": [
+                        {
+                            "reduce": {
+                                "name": "copy",
+                                "event": [
+                                    "n"
+                                ],
+                                "clock": false,
+                                "writes": [
+                                    "a"
+                                ]
+                            }
+                        }
+                    ],
+                    "stamp": [
+                        {
+                            "reduce": {
+                                "name": "stamp",
+                                "event": [],
+                                "clock": true,
+                                "writes": [
+                                    "c"
+                                ]
+                            }
+                        }
+                    ],
+                    "readback": [
+                        {
+                            "reduce": {
+                                "name": "readback",
+                                "event": [
+                                    "n"
+                                ],
+                                "clock": false,
+                                "writes": [
+                                    "a",
+                                    "c"
+                                ]
+                            }
+                        }
+                    ],
+                    "mirror": [
+                        {
+                            "reduce": {
+                                "name": "mirror",
+                                "event": [],
+                                "clock": false,
+                                "writes": [
+                                    "c"
+                                ]
+                            }
+                        }
+                    ],
+                    "bump": [
+                        {
+                            "reduce": {
+                                "name": "bump",
+                                "event": [],
+                                "clock": false,
+                                "writes": [
+                                    "b"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
         }
     },
     "properties": {},
@@ -415,6 +747,7 @@
             1,
             2
         ],
+        "clockMs": 3600000,
         "values": {
             "x": [
                 0,
@@ -426,6 +759,22 @@
                 2
             ],
             "hi": [
+                1,
+                2
+            ],
+            "n": [
+                1,
+                2
+            ],
+            "a": [
+                1,
+                2
+            ],
+            "c": [
+                1,
+                2
+            ],
+            "b": [
                 1,
                 2
             ]

@@ -168,7 +168,6 @@ class ChartChecks(private val program: Program) {
                 }
                 is Spec.RuleS -> {
                     if (m.rules == null) problems += "${m.name}.${g.name}: is a rule, and ${m.name} names no rules file"
-                    for (f in s.fields) if (f !in m.context) problems += "${m.name}.${g.name}: rule ${s.rule} reads ${f}, not a field of ${m.name}"
                     if (g.reads.isNotEmpty()) problems += "${m.name}.${g.name}: a rule reads nothing of other instances"
                 }
                 else -> {}
@@ -185,7 +184,6 @@ class ChartChecks(private val program: Program) {
             if (reduces.isNotEmpty() && steps.any { it is Step.SetF }) problems += "${m.name}.$a: writes both as a rule and as set steps: an action's writes are one or the other"
             for (x in reduces) {
                 if (m.rules == null) problems += "${m.name}.$a: is a rule, and ${m.name} names no rules file"
-                for (f in x.fields) if (f !in m.context) problems += "${m.name}.$a: rule ${x.rule} reads $f, not a field of ${m.name}"
                 if (x.writes.isEmpty()) problems += "${m.name}.$a: rule ${x.rule} writes no field"
                 for (f in x.writes) if (f !in m.context) problems += "${m.name}.$a: rule ${x.rule} writes $f, not a field of ${m.name}"
             }
