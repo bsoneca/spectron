@@ -11,6 +11,8 @@ function program(seedStart: number, big: boolean): string {
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
   const pick = <T>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)];
   const chance = (p: number) => rnd() < p;
+  // the first outputs of a linear congruential generator seeded with consecutive numbers are close together: they are dropped, so that every number of machines occurs
+  for (let i = 0; i < 4; i++) rnd();
 
   const nM = 1 + Math.floor(rnd() * 3);
   const names = Array.from({ length: nM }, (_, i) => `m${i}`);

@@ -2,10 +2,10 @@ Trace check of flows/cancel/traces/env-declared.jsonl
 specification: flows/cancel/cancel.json (cancel, rules v1)
 covers: order=all; coverage: order=partial
 2 rows, 2 steps checked
+steps: 1 allowed, 1 outside flow, 0 not covered, 0 violations; 0 with unrecorded moves assumed, 0 allowed assuming a value the trace left out
 
+Steps that are not plainly allowed (--verbose lists every step):
   1. t=0  order/7 confirmed -> shipped
        outside flow: env order/7 to_shipped
-  2. t=1  order/7 shipped -> canceled_after_shipment
-       allowed: send order/7 cancel {permanent=false, canceled_at=1}
 
 Verdict: no violation (2 steps: 1 allowed, 1 outside flow, 0 not covered)

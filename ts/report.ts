@@ -85,15 +85,60 @@ export class ReportFiles {
   }
 
   write(text: string, json?: Record<string, unknown>) {
+    this.writeRaw(text, json === undefined ? undefined : jsonPretty(json) + "\n");
+  }
+
+  /** The text, and the JSON as the text of its file. */
+  writeRaw(text: string, json?: string) {
     put(this.text, text);
-    if (this.json !== null && json !== undefined) put(this.json, jsonPretty(json) + "\n");
+    if (this.json !== null && json !== undefined) put(this.json, json);
     this.text.close();
     this.json?.close();
   }
+
+  /** The run failed: the files say so (they were opened before the process gave up writing, and cannot be removed now). */
+  fail(message: string) {
+    try {
+      put(this.text, `error: ${message}\n`);
+      if (this.json !== null) put(this.json, jsonPretty({ error: message, exit: 2 }) + "\n");
+    } finally {
+      this.text.close();
+      this.json?.close();
+    }
+  }
+
+  /** The report in pieces: the text goes to stdout and to the text file, the JSON to the JSON file; a piece is written when enough is held. */
+  stream(): ReportSink {
+    return new ReportSink(this.text, this.json);
+  }
 }
 
-function put(file: Deno.FsFile, text: string) {
-  const bytes = new TextEncoder().encode(text);
+/** A report written in pieces: the text goes to its file, or to stdout when there is none (then the verdict line only goes to stdout); the JSON to its file. */
+export class ReportSink {
+  constructor(private readonly textFile: Deno.FsFile | null, private readonly jsonFile: Deno.FsFile | null) {}
+
+  addText(s: string) {
+    if (this.textFile !== null) put(this.textFile, s);
+    else put(Deno.stdout, s);
+  }
+
+  addJson(s: string) {
+    if (this.jsonFile !== null) put(this.jsonFile, s);
+  }
+
+  /** The verdict line, on stdout, when the text went to a file. */
+  verdict(line: string) {
+    if (this.textFile !== null) put(Deno.stdout, line + "\n");
+  }
+
+  close() {
+    this.textFile?.close();
+    this.jsonFile?.close();
+  }
+}
+
+function put(file: { writeSync(p: Uint8Array): number }, text: string | Uint8Array) {
+  const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
   for (let off = 0; off < bytes.length;) off += file.writeSync(bytes.subarray(off));
 }
 

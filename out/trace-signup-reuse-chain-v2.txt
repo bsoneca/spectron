@@ -2,17 +2,9 @@ Trace check of flows/signup/traces/reuse-chain.jsonl
 specification: flows/signup/v2.json (signup, rules v2)
 covers: signup=all, contact_check=all; coverage: signup=complete, contact_check=complete
 11 rows, 6 steps checked
+steps: 5 allowed, 0 outside flow, 0 not covered, 1 violation; 0 with unrecorded moves assumed, 0 allowed assuming a value the trace left out
 
-  1. t=0  signup/1 (new) -> opened
-       allowed: create signup/1 {contact=7, trusted=false}
-  2. t=0  signup/2 (new) -> opened
-       allowed: create signup/2 {contact=7, trusted=false}
-  3. t=0  signup/3 (new) -> opened
-       allowed: create signup/3 {contact=7, trusted=false}
-  4. t=0  signup/1 opened -> checking; contact_check/1 (new) -> code_sent
-       allowed: send signup/1 check_contact
-  5. t=0  contact_check/1 code_sent -> completed; signup/1 checking -> confirmed
-       allowed: send contact_check/1 verify {ok=true}
+Steps that are not plainly allowed (--verbose lists every step):
   6. t=20  signup/2 opened -> confirmed; contact_check/2 (new) -> completed
        VIOLATION
 

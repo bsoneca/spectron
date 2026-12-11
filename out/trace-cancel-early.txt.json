@@ -4,9 +4,27 @@
   "verdict" : "violation",
   "exit" : 1,
   "capped" : false,
+  "counts" : {
+    "rows" : 1,
+    "steps" : 1,
+    "allowed" : 0,
+    "outsideFlow" : 0,
+    "notCovered" : 0,
+    "violations" : 1,
+    "propertiesBroken" : 0,
+    "assumedMoves" : 0,
+    "assumedValues" : 0
+  },
+  "unknownStates" : { },
+  "notAccepted" : [ ],
   "problemAtStep" : 1,
   "property" : null,
   "reason" : "order/7: cancel {permanent=false, canceled_at=0} from shipped: the rules give a refusal (shipped ignores cancel), the trace says canceled_after_shipment",
+  "listed" : {
+    "all" : false,
+    "steps" : 1,
+    "omitted" : 0
+  },
   "steps" : [ {
     "step" : 1,
     "line" : 2,
@@ -14,6 +32,7 @@
     "verdict" : "VIOLATION",
     "explainedBy" : [ ],
     "assumed" : [ ],
+    "assumedValues" : [ ],
     "worldsBefore" : 1,
     "worldsAfter" : 0
   } ]

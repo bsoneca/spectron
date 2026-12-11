@@ -2,19 +2,9 @@ Trace check of flows/signup/traces/reuse-chain.jsonl
 specification: flows/signup/v1.json (signup, rules v1)
 covers: signup=all, contact_check=all; coverage: signup=complete, contact_check=complete
 11 rows, 7 steps checked
+steps: 7 allowed, 0 outside flow, 0 not covered, 0 violations; 0 with unrecorded moves assumed, 0 allowed assuming a value the trace left out
 
-  1. t=0  signup/1 (new) -> opened
-       allowed: create signup/1 {contact=7, trusted=false}
-  2. t=0  signup/2 (new) -> opened
-       allowed: create signup/2 {contact=7, trusted=false}
-  3. t=0  signup/3 (new) -> opened
-       allowed: create signup/3 {contact=7, trusted=false}
-  4. t=0  signup/1 opened -> checking; contact_check/1 (new) -> code_sent
-       allowed: send signup/1 check_contact
-  5. t=0  contact_check/1 code_sent -> completed; signup/1 checking -> confirmed
-       allowed: send contact_check/1 verify {ok=true}
-  6. t=20  signup/2 opened -> confirmed; contact_check/2 (new) -> completed
-       allowed: send signup/2 check_contact
+Steps that are not plainly allowed (--verbose lists every step):
   7. t=40  signup/3 opened -> confirmed; contact_check/3 (new) -> completed
        allowed: send signup/3 check_contact; the rules allow it, but it breaks property proof_fresh: signup/3 entered confirmed at 40 on a proof from contact_check/1 at 0: 40h old, limit 24h
 

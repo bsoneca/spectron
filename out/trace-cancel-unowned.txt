@@ -2,10 +2,10 @@ Trace check of flows/cancel/traces/unowned.jsonl
 specification: flows/cancel/cancel.json (cancel, rules v1)
 covers: order=all; coverage: order=partial
 2 rows, 2 steps checked
+steps: 1 allowed, 0 outside flow, 1 not covered, 0 violations; 0 with unrecorded moves assumed, 0 allowed assuming a value the trace left out
 
+Steps that are not plainly allowed (--verbose lists every step):
   1. t=0  order/7 error -> pending
        not covered: no declared arrow explains it and order is partial: the observed rows are taken as they are
-  2. t=1  order/7 pending -> canceling
-       allowed: send order/7 cancel {permanent=false, canceled_at=0}
 
 Verdict: no violation (2 steps: 1 allowed, 0 outside flow, 1 not covered)

@@ -414,7 +414,9 @@ export function parseProgram(json: string, source = ""): Program {
       return typeof value === "number" && written !== undefined && /^-?[0-9]+$/.test(written) && (BigInt(written) > BigInt(MAX) || BigInt(written) < -BigInt(MAX)) ? new Huge(written) : value;
     }) as Json);
   } catch (e) {
-    throw new ProgramError(`${source}: not JSON: ${e instanceof Error ? e.message : e}`);
+    // the position only: the message of the parser quotes the text it stopped at, and a file that is not a program is not echoed
+    const at = /position (\d+)/.exec(e instanceof Error ? e.message : "");
+    throw new ProgramError(`${source}: not JSON${at === null ? "" : ` at position ${at[1]}`}`);
   }
   return new Loader(source).build(root);
 }

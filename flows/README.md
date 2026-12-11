@@ -39,7 +39,7 @@ cue export schema/program.cue schema/check.cue flows/<flow>/check*.cue -e check 
 
 See HOWTO.md, "Adding a flow".
 
-Traces (`flows/*/traces/*.jsonl`): the first line is a header (`spec` relative to the trace file,
+Traces (`flows/*/traces/*.jsonl`; the exact format, how to export one and `schema/trace.cue` are in HOWTO.md, "Traces"): the first line is a header (`spec` relative to the trace file,
 `covers`); each other line is a row `{machine, key, from, to, at, event?, payload?, fields?, tx?}`.
 Rows that share a `tx` are one transaction (one commit of the specification moves several rows). For
 a key first seen with a `from` state, the machine's `startIn` says the row was already there in that
@@ -50,10 +50,13 @@ state.
 A step is `allowed` (a flow command explains it), `outside flow` (only an env arrow does), `not
 covered`, or a `VIOLATION`. In order, when no command explains a step:
 
-1. its `from` is not the state tracked in any consistent world: VIOLATION (a write the trace did not
-   record). `stays` is judged against the tracked state, not the row's own `from`;
+1. its `from` is not the state tracked in any consistent world, or no world holds the instance at all
+   (no row created it and `startIn` does not allow that `from`): VIOLATION (a write the trace did
+   not record). `stays` is judged against the tracked state, not the row's own `from`;
 2. a row that names an event is taken to say the code moved it by that event: the rules, with the
    row's payload (unnamed payload fields over their domains), must give its `to`, else VIOLATION;
+   a row that gives a payload and names no event, when no event of the machine takes that payload, is
+   a VIOLATION (an event or a payload field the machine does not have is an error before this: exit 2);
 3. a state that a flow arrow (tier outside or inside) leads into is OWNED by the flow: a row entering
    an owned state by a (from, to) that no declared arrow of any tier makes is a VIOLATION, under partial
    coverage too;
@@ -62,7 +65,10 @@ covered`, or a `VIOLATION`. In order, when no command explains a step:
    flow's write). Declared env arrows are not affected: they explain the step before this rule is reached;
 4. coverage `complete` (the default): VIOLATION;
 5. otherwise `not covered`: a move into a state the flow does not own (an env-only or unknown state,
-   e.g. error -> pending); the observed rows are taken as they are and the check goes on.
+   e.g. error -> pending); the observed rows are taken as they are and the check goes on. A state the
+   program's machine does not have is listed by name in the report (text and JSON) with its row count.
+   `--strict` makes every `not covered` step fail the run (exit 1), and `--max-not-covered N` fails a
+   run with more than N; the default is that they do not.
 
 ### What each `covers` value may conclude
 

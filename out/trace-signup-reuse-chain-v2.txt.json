@@ -4,61 +4,35 @@
   "verdict" : "violation",
   "exit" : 1,
   "capped" : false,
+  "counts" : {
+    "rows" : 11,
+    "steps" : 6,
+    "allowed" : 5,
+    "outsideFlow" : 0,
+    "notCovered" : 0,
+    "violations" : 1,
+    "propertiesBroken" : 0,
+    "assumedMoves" : 0,
+    "assumedValues" : 0
+  },
+  "unknownStates" : { },
+  "notAccepted" : [ ],
   "problemAtStep" : 6,
   "property" : null,
   "reason" : "signup/2: check_contact from opened: the rules give checking, the trace says confirmed",
+  "listed" : {
+    "all" : false,
+    "steps" : 1,
+    "omitted" : 0
+  },
   "steps" : [ {
-    "step" : 1,
-    "line" : 2,
-    "rows" : [ "signup/1 (new) -> opened" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "create signup/1 {contact=7, trusted=false}" ],
-    "assumed" : [ ],
-    "worldsBefore" : 1,
-    "worldsAfter" : 1
-  }, {
-    "step" : 2,
-    "line" : 3,
-    "rows" : [ "signup/2 (new) -> opened" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "create signup/2 {contact=7, trusted=false}" ],
-    "assumed" : [ ],
-    "worldsBefore" : 1,
-    "worldsAfter" : 1
-  }, {
-    "step" : 3,
-    "line" : 4,
-    "rows" : [ "signup/3 (new) -> opened" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "create signup/3 {contact=7, trusted=false}" ],
-    "assumed" : [ ],
-    "worldsBefore" : 1,
-    "worldsAfter" : 1
-  }, {
-    "step" : 4,
-    "line" : 5,
-    "rows" : [ "signup/1 opened -> checking", "contact_check/1 (new) -> code_sent" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "send signup/1 check_contact" ],
-    "assumed" : [ ],
-    "worldsBefore" : 1,
-    "worldsAfter" : 1
-  }, {
-    "step" : 5,
-    "line" : 7,
-    "rows" : [ "contact_check/1 code_sent -> completed", "signup/1 checking -> confirmed" ],
-    "verdict" : "allowed",
-    "explainedBy" : [ "send contact_check/1 verify {ok=true}" ],
-    "assumed" : [ ],
-    "worldsBefore" : 1,
-    "worldsAfter" : 1
-  }, {
     "step" : 6,
     "line" : 9,
     "rows" : [ "signup/2 opened -> confirmed", "contact_check/2 (new) -> completed" ],
     "verdict" : "VIOLATION",
     "explainedBy" : [ ],
     "assumed" : [ ],
+    "assumedValues" : [ ],
     "worldsBefore" : 1,
     "worldsAfter" : 0
   } ]

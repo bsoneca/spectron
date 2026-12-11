@@ -1,0 +1,1619 @@
+[
+ {
+  "name": "the committed trace cancel/traces/good is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/good.jsonl",
+  "exit": 0,
+  "report": "out/trace-cancel-good.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/bad is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/bad.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-bad.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/late-boundary is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/late-boundary.jsonl",
+  "exit": 0,
+  "report": "out/trace-cancel-late-boundary.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/early is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/early.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-early.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/unrecorded-write is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/unrecorded-write.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-unrecorded-write.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/wrong-payload is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/wrong-payload.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-wrong-payload.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/owned-move is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/owned-move.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-owned-move.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/unowned is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/unowned.jsonl",
+  "exit": 0,
+  "report": "out/trace-cancel-unowned.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/overwrite is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/overwrite.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-overwrite.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/env-declared is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/env-declared.jsonl",
+  "exit": 0,
+  "report": "out/trace-cancel-env-declared.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/own-overwrite is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/own-overwrite.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-own-overwrite.txt"
+ },
+ {
+  "name": "the committed trace cancel/traces/own-stays is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/cancel/cancel.json",
+  "trace": "flows/cancel/traces/own-stays.jsonl",
+  "exit": 1,
+  "report": "out/trace-cancel-own-stays.txt"
+ },
+ {
+  "name": "the committed trace signup/traces/good is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/signup/v1.json",
+  "trace": "flows/signup/traces/good.jsonl",
+  "exit": 0,
+  "report": "out/trace-signup-good.txt"
+ },
+ {
+  "name": "the committed trace signup/traces/reuse-chain is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/signup/v1.json",
+  "trace": "flows/signup/traces/reuse-chain.jsonl",
+  "exit": 1,
+  "report": "out/trace-signup-reuse-chain.txt"
+ },
+ {
+  "name": "the committed trace signup/traces/snapshot-reuse is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/signup/v1.json",
+  "trace": "flows/signup/traces/snapshot-reuse.jsonl",
+  "exit": 0,
+  "report": "out/trace-signup-snapshot-reuse.txt"
+ },
+ {
+  "name": "the committed trace signup/traces/snapshot-stale is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/signup/v1.json",
+  "trace": "flows/signup/traces/snapshot-stale.jsonl",
+  "exit": 1,
+  "report": "out/trace-signup-snapshot-stale.txt"
+ },
+ {
+  "name": "the committed reuse chain against the second rules is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/signup/v2.json",
+  "trace": "flows/signup/traces/reuse-chain.jsonl",
+  "exit": 1,
+  "report": "out/trace-signup-reuse-chain-v2.txt"
+ },
+ {
+  "name": "the committed snapshot against the second rules is reported as committed",
+  "kind": "traceFile",
+  "program": "flows/signup/v2.json",
+  "trace": "flows/signup/traces/snapshot-reuse.jsonl",
+  "exit": 1,
+  "report": "out/trace-signup-snapshot-reuse-v2.txt"
+ },
+ {
+  "name": "a good trace is allowed step by step",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ],
+  "rows": 2
+ },
+ {
+  "name": "a canceled order that moves again breaks cancel_final at step 2",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceled\",\"to\":\"canceling\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 1,
+  "steps": [
+   "allowed",
+   "VIOLATION"
+  ],
+  "has": [
+   "Verdict: VIOLATION at step 2 (line 3)",
+   "property cancel_final"
+  ],
+  "verdict": "violation"
+ },
+ {
+  "name": "an unrecorded write is a violation judged against the tracked state",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":1}"
+  ],
+  "exit": 1,
+  "has": [
+   "the trace says from confirmed, but the instance was canceled: a write the trace did not record"
+  ]
+ },
+ {
+  "name": "a payload the rules contradict is a violation at the step",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 1,
+  "has": [
+   "the rules give canceling, the trace says canceled"
+  ]
+ },
+ {
+  "name": "a move into a state the flow owns by no arrow is a violation",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled_after_shipment\",\"at\":0}"
+  ],
+  "exit": 1,
+  "has": [
+   "canceled_after_shipment is owned by the flow"
+  ]
+ },
+ {
+  "name": "a move into a state the flow does not own is only not covered",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"error\",\"to\":\"pending\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"pending\",\"to\":\"canceling\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "not covered",
+   "allowed"
+  ]
+ },
+ {
+  "name": "leaving an owned state by no declared arrow is a violation (3b)",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"shipped\",\"at\":1}"
+  ],
+  "exit": 1,
+  "has": [
+   "order/7 left canceling, which the flow owns, for shipped"
+  ]
+ },
+ {
+  "name": "a declared env arrow explains a move out of an owned-looking state",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"shipped\",\"at\":0,\"fields\":{\"shipped_at\":1}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"shipped\",\"to\":\"canceled_after_shipment\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":1}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "outside flow",
+   "allowed"
+  ]
+ },
+ {
+  "name": "a violation after a capped world set exits 2",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"spec\":\"x\",\"covers\":{}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"confirmed\",\"at\":0,\"event\":\"check_contact\"}"
+  ],
+  "exit": 2,
+  "cap": 2,
+  "has": [
+   "(a world set was capped)",
+   "exit 2)"
+  ]
+ },
+ {
+  "name": "covers own: a gap bridged by a declared env arrow is allowed with one assumed move",
+  "kind": "trace",
+  "program": "ts/tests/programs/chain.json",
+  "lines": [
+   "{\"covers\":{\"m\":\"own\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"opened\",\"to\":\"sent\",\"at\":0,\"event\":\"send\"}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"delivered\",\"to\":\"acked\",\"at\":1,\"event\":\"ack\"}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ],
+  "has": [
+   "after 1 unrecorded move assumed: env m/1 deliver"
+  ]
+ },
+ {
+  "name": "covers all: the same gap is a write the trace did not record",
+  "kind": "trace",
+  "program": "ts/tests/programs/chain.json",
+  "lines": [
+   "{\"covers\":{\"m\":\"all\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"opened\",\"to\":\"sent\",\"at\":0,\"event\":\"send\"}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"delivered\",\"to\":\"acked\",\"at\":1,\"event\":\"ack\"}"
+  ],
+  "exit": 1,
+  "has": [
+   "a write the trace did not record"
+  ]
+ },
+ {
+  "name": "covers own: a gap out of an owned state is an overwrite",
+  "kind": "trace",
+  "program": "ts/tests/programs/chain.json",
+  "lines": [
+   "{\"covers\":{\"m\":\"own\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"opened\",\"to\":\"sent\",\"at\":0,\"event\":\"send\"}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"delivered\",\"to\":\"acked\",\"at\":1,\"event\":\"ack\"}",
+   "{\"machine\":\"m\",\"key\":1,\"from\":\"opened\",\"to\":\"sent\",\"at\":1}"
+  ],
+  "exit": 1,
+  "has": [
+   "an unrecorded write moved m/1 from acked, which the flow owns, to opened"
+  ]
+ },
+ {
+  "name": "covers own: a gap out of an unowned state is taken as the row's from and judged as a step",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"own\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"shipped\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"pending\",\"to\":\"awaiting_payment\",\"at\":1}"
+  ],
+  "exit": 0,
+  "steps": [
+   "outside flow",
+   "outside flow"
+  ]
+ },
+ {
+  "name": "covers own: a gap then a step the rules forbid is a violation",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"own\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"shipped\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"pending\",\"to\":\"canceled_after_shipment\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 1,
+  "has": [
+   "the rules give canceling, the trace says canceled_after_shipment"
+  ]
+ },
+ {
+  "name": "covers creation: only that the instance exists, with its input fields",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"creation\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"to\":\"pending\",\"at\":0,\"fields\":{\"shipped_at\":1}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ]
+ },
+ {
+  "name": "a snapshot of one pending order is reachable",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"fields\":{\"shipped_at\":1}}"
+  ],
+  "exit": 0,
+  "has": [
+   "Verdict: reachable",
+   "witness: 1 commands",
+   "1. create order/1 {shipped_at=1}"
+  ]
+ },
+ {
+  "name": "a snapshot row needs no `at`",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\"}"
+  ],
+  "exit": 0
+ },
+ {
+  "name": "a snapshot of a state no world reaches lists the row",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"nosuch\",\"at\":0}"
+  ],
+  "exit": 1,
+  "has": [
+   "no reached world shows: order/1 nosuch"
+  ]
+ },
+ {
+  "name": "a snapshot with more rows than the bounds allow is not decided",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":2,\"to\":\"pending\",\"at\":0}"
+  ],
+  "exit": 2,
+  "has": [
+   "Verdict: not decided: the snapshot has 2 order rows and the bounds allow 1"
+  ]
+ },
+ {
+  "name": "a snapshot with keys that are not 1..n is not decided",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":2,\"to\":\"pending\",\"at\":0}"
+  ],
+  "exit": 2,
+  "has": [
+   "the keys of order are [2]"
+  ]
+ },
+ {
+  "name": "a snapshot value outside the bounds is not decided",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"fields\":{\"shipped_at\":9}}"
+  ],
+  "exit": 2,
+  "has": [
+   "shipped_at=9 is outside the bounds"
+  ]
+ },
+ {
+  "name": "a snapshot holds each instance once",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:3: order/1 appears twice"
+  ]
+ },
+ {
+  "name": "a snapshot header that leaves a machine out is an error naming the machine",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"snapshot\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false}}"
+  ],
+  "error": [
+   "t.jsonl:1: the header's covers does not list the machine contact_check"
+  ]
+ },
+ {
+  "name": "snapshot mixed with another covers is an error",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"snapshot\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:1: covers \"snapshot\" must be the value of every machine"
+  ]
+ },
+ {
+  "name": "a snapshot search cut by the depth bound is not decided",
+  "kind": "trace",
+  "program": {
+   "file": "ts/tests/programs/chain.json",
+   "edit": [
+    {
+     "set": "bounds",
+     "value": {
+      "instances": 1,
+      "contacts": [],
+      "clock": [
+       0,
+       1
+      ],
+      "depth": 2
+     }
+    }
+   ]
+  },
+  "lines": [
+   "{\"covers\":{\"m\":\"snapshot\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"to\":\"acked\",\"at\":0}"
+  ],
+  "exit": 2,
+  "has": [
+   "cut by bounds.depth 2"
+  ]
+ },
+ {
+  "name": "a snapshot deep enough is reachable",
+  "kind": "trace",
+  "program": {
+   "file": "ts/tests/programs/chain.json",
+   "edit": [
+    {
+     "set": "bounds",
+     "value": {
+      "instances": 1,
+      "contacts": [],
+      "clock": [
+       0,
+       1
+      ],
+      "depth": 9
+     }
+    }
+   ]
+  },
+  "lines": [
+   "{\"covers\":{\"m\":\"snapshot\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"to\":\"acked\",\"at\":0}"
+  ],
+  "exit": 0,
+  "has": [
+   "Verdict: reachable"
+  ]
+ },
+ {
+  "name": "a snapshot of a state no world has is a violation, not cut, when the bound does not cut it",
+  "kind": "trace",
+  "program": {
+   "file": "ts/tests/programs/chain.json",
+   "edit": [
+    {
+     "set": "bounds",
+     "value": {
+      "instances": 1,
+      "contacts": [],
+      "clock": [
+       0,
+       1
+      ],
+      "depth": 9
+     }
+    }
+   ]
+  },
+  "lines": [
+   "{\"covers\":{\"m\":\"snapshot\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"to\":\"nowhere\",\"at\":0}"
+  ],
+  "exit": 1
+ },
+ {
+  "name": "a file with no header is a trace covering every machine fully",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ]
+ },
+ {
+  "name": "blank lines and a trailing blank line change nothing, and a line is numbered by its place in the file",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "",
+   "{\"covers\":{\"order\":\"all\"}}",
+   "   ",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceled\",\"to\":\"canceling\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   ""
+  ],
+  "exit": 1,
+  "has": [
+   "Verdict: VIOLATION at step 2 (line 6)"
+  ]
+ },
+ {
+  "name": "CRLF ends a line like LF",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}"
+  ],
+  "eol": "\r\n",
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ]
+ },
+ {
+  "name": "a lone CR ends a line too",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}"
+  ],
+  "eol": "\r",
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ]
+ },
+ {
+  "name": "the last line needs no end",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}"
+  ],
+  "noFinalEol": true,
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ]
+ },
+ {
+  "name": "a violation is reported by its line when rows are separated by CRLF and a blank line",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceled\",\"to\":\"canceling\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "eol": "\r\n",
+  "exit": 1,
+  "has": [
+   "(line 4)"
+  ]
+ },
+ {
+  "name": "a line that is not JSON is an error naming the file and the line",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "{not json"
+  ],
+  "error": [
+   "t.jsonl:4: not JSON"
+  ]
+ },
+ {
+  "name": "a text error after a violation still wins: the whole file is read",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceled\",\"to\":\"canceling\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{oops"
+  ],
+  "error": [
+   "t.jsonl:4: not JSON"
+  ]
+ },
+ {
+  "name": "a text error after an error found by judging still wins",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":5,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "[1]"
+  ],
+  "error": [
+   "t.jsonl:4: not an object"
+  ]
+ },
+ {
+  "name": "two values on a line are an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0} {\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1}"
+  ],
+  "error": [
+   "t.jsonl:2: not JSON"
+  ]
+ },
+ {
+  "name": "a line that is not an object is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "[1,2]"
+  ],
+  "error": [
+   "t.jsonl:2: not an object"
+  ]
+ },
+ {
+  "name": "a header after a row is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0}",
+   "{\"covers\":{\"order\":\"all\"}}"
+  ],
+  "error": [
+   "t.jsonl:2: a header is only the first line"
+  ]
+ },
+ {
+  "name": "a second header is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"covers\":{\"order\":\"all\"}}"
+  ],
+  "error": [
+   "t.jsonl:2: a header is only the first line"
+  ]
+ },
+ {
+  "name": "a byte order mark is not JSON",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [],
+  "bytes": [
+   239,
+   187,
+   191,
+   123,
+   34,
+   99,
+   111,
+   118,
+   101,
+   114,
+   115,
+   34,
+   58,
+   123,
+   34,
+   111,
+   114,
+   100,
+   101,
+   114,
+   34,
+   58,
+   34,
+   97,
+   108,
+   108,
+   34,
+   125,
+   125,
+   10
+  ],
+  "error": [
+   "t.jsonl:1: not JSON"
+  ]
+ },
+ {
+  "name": "bytes that are not UTF-8 are an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [],
+  "bytes": [
+   195,
+   40,
+   10
+  ],
+  "error": [
+   "is not UTF-8 text"
+  ]
+ },
+ {
+  "name": "a missing `to` names the field",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:2: to is missing"
+  ]
+ },
+ {
+  "name": "a key that is not an integer names the field",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":\"7\",\"to\":\"pending\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:2: key must be an integer within ±2^31, and is a string"
+  ]
+ },
+ {
+  "name": "a key of 1.5 is not an integer",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1.5,\"to\":\"pending\",\"at\":0}"
+  ],
+  "error": [
+   "key must be an integer within ±2^31, and is a number that is not an integer"
+  ]
+ },
+ {
+  "name": "a key beyond 32 bits is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":2147483648,\"to\":\"pending\",\"at\":0}"
+  ],
+  "error": [
+   "key must be an integer within ±2^31, and is 2147483648"
+  ]
+ },
+ {
+  "name": "a key at the top of the range is accepted",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":2147483647,\"to\":\"pending\",\"at\":0}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ],
+  "has": [
+   "order/2147483647 (new) -> pending"
+  ]
+ },
+ {
+  "name": "a key at the bottom of the range is accepted",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":-2147483648,\"to\":\"pending\",\"at\":0}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ],
+  "has": [
+   "order/-2147483648 (new) -> pending"
+  ]
+ },
+ {
+  "name": "an `at` beyond 2^53 is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":9007199254740992}"
+  ],
+  "error": [
+   "t.jsonl:2: at must be an integer within ±(2^53 - 1), and is 9007199254740992"
+  ]
+ },
+ {
+  "name": "an `at` at the top of the range advances the clock to it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":9007199254740991}"
+  ],
+  "exit": 0,
+  "has": [
+   "t=9007199254740991"
+  ]
+ },
+ {
+  "name": "an `at` is required in a trace",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\"}"
+  ],
+  "error": [
+   "t.jsonl:2: at is missing"
+  ]
+ },
+ {
+  "name": "a negative `at` is accepted when the clock never goes back",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":-5}"
+  ],
+  "exit": 0
+ },
+ {
+  "name": "`at` going back in time is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":3,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}"
+  ],
+  "error": [
+   "t.jsonl:3: `at` 1 goes back in time (previous 3)"
+  ]
+ },
+ {
+  "name": "rows of one tx must share `at`",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"tx\":\"a\",\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":8,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":1,\"tx\":\"a\",\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "error": [
+   "t.jsonl:3: rows of one tx must share `at`"
+  ]
+ },
+ {
+  "name": "a field value beyond 2^53 is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"fields\":{\"shipped_at\":9007199254740993}}"
+  ],
+  "error": [
+   "t.jsonl:2: fields.shipped_at must be an integer within ±(2^53 - 1), a boolean or null, and is 9007199254740993"
+  ]
+ },
+ {
+  "name": "a field value of 1e2 is not an integer",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"fields\":{\"shipped_at\":1e2}}"
+  ],
+  "error": [
+   "fields.shipped_at must be an integer, a boolean or null, and is a number that is not an integer"
+  ]
+ },
+ {
+  "name": "a field value of 1.0 is not an integer",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"fields\":{\"shipped_at\":1.0}}"
+  ],
+  "error": [
+   "fields.shipped_at must be an integer, a boolean or null, and is a number that is not an integer"
+  ]
+ },
+ {
+  "name": "a string field value is an error naming the field",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"fields\":{\"shipped_at\":\"1\"}}"
+  ],
+  "error": [
+   "fields.shipped_at must be an integer, a boolean or null, and is a string"
+  ]
+ },
+ {
+  "name": "a payload that is not an object is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"payload\":[1]}"
+  ],
+  "error": [
+   "t.jsonl:2: payload must be an object, and is an array"
+  ]
+ },
+ {
+  "name": "a null payload and null fields are absent",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0,\"payload\":null,\"fields\":null,\"event\":null,\"from\":null,\"tx\":null}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ]
+ },
+ {
+  "name": "an event that is not a string is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":5}"
+  ],
+  "error": [
+   "t.jsonl:2: event must be a string, and is the integer 5"
+  ]
+ },
+ {
+  "name": "a machine that is not a string is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":null,\"key\":7,\"to\":\"canceling\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:2: machine must be a string, and is null"
+  ]
+ },
+ {
+  "name": "an integer tx groups rows like a string tx",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false}}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"checking\",\"at\":0,\"event\":\"check_contact\",\"tx\":5}",
+   "{\"machine\":\"contact_check\",\"key\":1,\"to\":\"code_sent\",\"at\":0,\"tx\":5,\"fields\":{\"contact\":7,\"created_at\":0}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ]
+ },
+ {
+  "name": "a machine the specification does not have is an error naming the line",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"nosuch\",\"key\":1,\"to\":\"x\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:2: no machine nosuch in the specification"
+  ]
+ },
+ {
+  "name": "covers naming a machine the specification does not have is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\",\"ordr\":\"own\"}}"
+  ],
+  "error": [
+   "t.jsonl:1: covers names the machine ordr, which is not in the specification"
+  ]
+ },
+ {
+  "name": "a covers value that is not one of the four is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"most\"}}"
+  ],
+  "error": [
+   "t.jsonl:1: covers order must be \"all\", \"own\", \"creation\" or \"snapshot\""
+  ]
+ },
+ {
+  "name": "covers that is not an object is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":\"all\"}"
+  ],
+  "error": [
+   "t.jsonl:1: covers must be an object, and is a string"
+  ]
+ },
+ {
+  "name": "a spec that is not a string is an error",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"spec\":3}"
+  ],
+  "error": [
+   "t.jsonl:1: spec must be a string, and is the integer 3"
+  ]
+ },
+ {
+  "name": "an unknown from-state is a write the trace did not record",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"limbo\",\"to\":\"canceling\",\"at\":0}"
+  ],
+  "exit": 1,
+  "has": [
+   "VIOLATION at step 1"
+  ]
+ },
+ {
+  "name": "an unknown to-state with a known from is not covered under partial coverage",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"limbo\",\"at\":0}"
+  ],
+  "exit": 0,
+  "steps": [
+   "not covered"
+  ]
+ },
+ {
+  "name": "a repeated step is a write the trace did not record",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 1,
+  "steps": [
+   "allowed",
+   "VIOLATION"
+  ]
+ },
+ {
+  "name": "two steps swapped are a violation",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"canceling\",\"to\":\"canceled\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":true,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":1,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}"
+  ],
+  "exit": 1
+ },
+ {
+  "name": "a step for an instance that was never created is a violation under complete coverage",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"checking\",\"at\":0,\"event\":\"check_contact\"}"
+  ],
+  "exit": 1,
+  "has": [
+   "VIOLATION at step 1"
+  ]
+ },
+ {
+  "name": "a creation of an instance that already exists is a write the trace did not record",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false}}"
+  ],
+  "exit": 1,
+  "has": [
+   "the trace creates it, but the instance already was opened"
+  ]
+ },
+ {
+  "name": "unrecorded payload fields are tried over their domains",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":true}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ]
+ },
+ {
+  "name": "a state name with quotes and non-ASCII letters is written as it is",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"error\",\"to\":\"caf\\u00e9 \\\"x\\\"\",\"at\":0}"
+  ],
+  "exit": 0,
+  "steps": [
+   "not covered"
+  ],
+  "has": [
+   "order/7 error -> café \"x\""
+  ]
+ },
+ {
+  "name": "an empty file is an error: an export that found nothing is not a pass",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [],
+  "bytes": [],
+  "error": [
+   "t.jsonl: the trace has no rows"
+  ]
+ },
+ {
+  "name": "a header alone is an error too",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}"
+  ],
+  "error": [
+   "t.jsonl: the trace has no rows"
+  ]
+ },
+ {
+  "name": "an empty trace is a pass when it is meant",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}"
+  ],
+  "allowEmpty": true,
+  "exit": 0,
+  "steps": [],
+  "rows": 0,
+  "has": [
+   "0 rows, 0 steps checked",
+   "Verdict: no violation (0 steps: 0 allowed, 0 outside flow, 0 not covered)"
+  ]
+ },
+ {
+  "name": "a snapshot of no rows is an error too",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"snapshot\"}}"
+  ],
+  "error": [
+   "t.jsonl: the snapshot has no rows"
+  ]
+ },
+ {
+  "name": "a first line with the keys of a row and no machine is not a header",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"key\":1,\"to\":\"pending\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:1: machine is missing"
+  ]
+ },
+ {
+  "name": "a first line with `mashine` is refused, not dropped as a header",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"mashine\":\"order\",\"key\":1,\"to\":\"pending\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:1: machine is missing"
+  ]
+ },
+ {
+  "name": "a key a row does not have is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0},\"note\":\"x\"}"
+  ],
+  "error": [
+   "t.jsonl:2: note is not a key of a row"
+  ]
+ },
+ {
+  "name": "a misspelt `event` key is an error, not a row with no event",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"evnt\":\"cancel\",\"payload\":{\"permanent\":false}}"
+  ],
+  "error": [
+   "t.jsonl:2: evnt is not a key of a row"
+  ]
+ },
+ {
+  "name": "a key a header does not have is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"cover\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0}"
+  ],
+  "error": [
+   "t.jsonl:1: cover is not a key of a header"
+  ]
+ },
+ {
+  "name": "an event the machine does not have is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancle\"}"
+  ],
+  "error": [
+   "t.jsonl:2: event cancle is not an event of order"
+  ]
+ },
+ {
+  "name": "a payload field the event does not have is an error naming it",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanant\":false}}"
+  ],
+  "error": [
+   "t.jsonl:2: payload.permanant is not a payload field of order.cancel"
+  ]
+ },
+ {
+  "name": "a payload and no event, that no event explains, is a violation",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceled\",\"at\":0,\"payload\":{\"permanent\":false}}"
+  ],
+  "exit": 1,
+  "has": [
+   "no event of order explains confirmed -> canceled with the payload {permanent=false}"
+  ]
+ },
+ {
+  "name": "a state the program does not have is listed with its count, and the step is only not covered",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":8,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "exit": 0,
+  "steps": [
+   "not covered",
+   "not covered"
+  ],
+  "has": [
+   "States a row names that the specification does not have",
+   "order.bogus: 2 rows"
+  ],
+  "counts": {
+   "notCovered": 2,
+   "steps": 2
+  }
+ },
+ {
+  "name": "--strict fails a step that is not covered",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "strict": true,
+  "exit": 1,
+  "verdict": "not accepted",
+  "has": [
+   "Verdict: not accepted: 1 step not covered (--strict) (1 steps: 0 allowed, 0 outside flow, 1 not covered)"
+  ]
+ },
+ {
+  "name": "--max-not-covered fails a run with more steps not covered than it allows",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":8,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "maxNotCovered": 1,
+  "exit": 1,
+  "has": [
+   "2 steps not covered, more than --max-not-covered 1"
+  ]
+ },
+ {
+  "name": "--max-not-covered passes a run with no more than it allows",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}",
+   "{\"machine\":\"order\",\"key\":8,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "maxNotCovered": 2,
+  "exit": 0
+ },
+ {
+  "name": "a trace that is all not covered passes with no flag, and says so in its counts",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "exit": 0,
+  "counts": {
+   "notCovered": 1,
+   "allowed": 0,
+   "outsideFlow": 0,
+   "violations": 0
+  }
+ },
+ {
+  "name": "under covers all, a row with a from for an instance no row created is a violation",
+  "kind": "trace",
+  "program": "ts/tests/programs/chain.json",
+  "lines": [
+   "{\"covers\":{\"m\":\"all\"}}",
+   "{\"machine\":\"m\",\"key\":5,\"from\":\"sent\",\"to\":\"delivered\",\"at\":0}",
+   "{\"machine\":\"m\",\"key\":5,\"from\":\"delivered\",\"to\":\"acked\",\"at\":1}"
+  ],
+  "exit": 1,
+  "has": [
+   "m/5: the trace says from sent, but no row created the instance and startIn does not allow sent"
+  ]
+ },
+ {
+  "name": "under covers all, a from the instance can start in is a creation by startIn",
+  "kind": "trace",
+  "program": "ts/tests/programs/chain.json",
+  "lines": [
+   "{\"covers\":{\"m\":\"all\"}}",
+   "{\"machine\":\"m\",\"key\":5,\"from\":\"opened\",\"to\":\"sent\",\"at\":0,\"event\":\"send\"}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed"
+  ]
+ },
+ {
+  "name": "a capped world set with nothing found is not decided: exit 2",
+  "kind": "trace",
+  "program": "ts/tests/programs/wide.json",
+  "lines": [
+   "{\"covers\":{\"m\":\"all\"}}",
+   "{\"machine\":\"m\",\"key\":1,\"to\":\"opened\",\"at\":0}"
+  ],
+  "exit": 2,
+  "verdict": "not decided",
+  "has": [
+   "Verdict: not decided: a world set was capped at 1000 worlds"
+  ]
+ },
+ {
+  "name": "a step allowed only for a value the trace left out says so, and is counted",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7}}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"confirmed\",\"at\":0,\"tx\":\"a\"}",
+   "{\"machine\":\"contact_check\",\"key\":1,\"to\":\"completed\",\"at\":0,\"tx\":\"a\"}"
+  ],
+  "exit": 0,
+  "has": [
+   "allowed, assuming signup/1.trusted=true"
+  ],
+  "counts": {
+   "assumedValues": 1
+  }
+ },
+ {
+  "name": "--strict fails a step allowed only for a value the trace left out",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7}}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"confirmed\",\"at\":0,\"tx\":\"a\"}",
+   "{\"machine\":\"contact_check\",\"key\":1,\"to\":\"completed\",\"at\":0,\"tx\":\"a\"}"
+  ],
+  "strict": true,
+  "exit": 1,
+  "has": [
+   "1 step allowed only for a value the trace left out (--strict)"
+  ]
+ },
+ {
+  "name": "the value given in the trace is no assumption",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":true}}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"confirmed\",\"at\":0,\"tx\":\"a\"}",
+   "{\"machine\":\"contact_check\",\"key\":1,\"to\":\"completed\",\"at\":0,\"tx\":\"a\"}"
+  ],
+  "exit": 0,
+  "counts": {
+   "assumedValues": 0
+  }
+ },
+ {
+  "name": "the report lists only the steps that are not plainly allowed, and says so",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":8,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "verbose": false,
+  "exit": 0,
+  "has": [
+   "Steps that are not plainly allowed (--verbose lists every step):",
+   "2. t=0  order/8 confirmed -> bogus"
+  ],
+  "lacks": [
+   "1. t=0  order/7"
+  ]
+ },
+ {
+  "name": "--verbose lists every step",
+  "kind": "trace",
+  "program": "flows/cancel/cancel.json",
+  "lines": [
+   "{\"covers\":{\"order\":\"all\"}}",
+   "{\"machine\":\"order\",\"key\":7,\"from\":\"confirmed\",\"to\":\"canceling\",\"at\":0,\"event\":\"cancel\",\"payload\":{\"permanent\":false,\"canceled_at\":0}}",
+   "{\"machine\":\"order\",\"key\":8,\"from\":\"confirmed\",\"to\":\"bogus\",\"at\":0}"
+  ],
+  "verbose": true,
+  "exit": 0,
+  "has": [
+   "Every step:",
+   "1. t=0  order/7 confirmed -> canceling"
+  ]
+ },
+ {
+  "name": "a tx that comes back after another transaction is an error",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false},\"tx\":\"a\"}",
+   "{\"machine\":\"signup\",\"key\":2,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":8,\"trusted\":false},\"tx\":\"b\"}",
+   "{\"machine\":\"signup\",\"key\":3,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false},\"tx\":\"a\"}"
+  ],
+  "error": [
+   "t.jsonl:4: tx a comes back after another transaction"
+  ]
+ },
+ {
+  "name": "tx 1 and tx \"1\" are one transaction",
+  "kind": "trace",
+  "program": "flows/signup/v1.json",
+  "lines": [
+   "{\"covers\":{\"signup\":\"all\",\"contact_check\":\"all\"}}",
+   "{\"machine\":\"signup\",\"key\":1,\"to\":\"opened\",\"at\":0,\"fields\":{\"contact\":7,\"trusted\":false}}",
+   "{\"machine\":\"signup\",\"key\":1,\"from\":\"opened\",\"to\":\"checking\",\"at\":0,\"event\":\"check_contact\",\"tx\":1}",
+   "{\"machine\":\"contact_check\",\"key\":1,\"to\":\"code_sent\",\"at\":0,\"tx\":\"1\",\"fields\":{\"contact\":7,\"created_at\":0}}"
+  ],
+  "exit": 0,
+  "steps": [
+   "allowed",
+   "allowed"
+  ]
+ }
+]
