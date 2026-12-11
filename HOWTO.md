@@ -155,7 +155,12 @@ A report names the files it reads and writes by the paths it was given, and neve
 - Everything, as CI would: `./run.sh` (checks the exports, runs every module's unit tests, runs every row three times for replay rows to prove
   the reports are identical, writes `out/<row>.txt`, and prints the table).
 - From a service's own JUnit suite: `SpectronSuite.run(flowDir, adapterFactory)`. The flow's rows come from the committed `check.json`;
-  the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped).
+  the factory makes the service's adapter for a name, or returns null for a name it does not know (that row is skipped). The `seq` and `fault` rows run through the
+  binary (the one named by the `SPECTRON` environment variable, else `spectron` on the `PATH`): the suite starts it with `--adapter-parent` and serves the adapter protocol
+  over its pipes, so the service's code runs in the test's own JVM. With no binary, they run in process. `inter` and `gaps` rows run in process.
+- Through the binary, for any language: write an adapter that speaks `spectron-adapter/1` (docs/adapter-protocol.md) and run
+  `spectron replay --spec <program.json> --mode seq|fault --check <check.json> --adapter <name> --adapter-cmd "<your adapter command>"`. A JVM service needs
+  `kotlin/adapter-jvm` (the `Adapter` interface, `Wrap`, and `Host` for a process of its own) and a JDK 21; nothing else.
 
 ```kotlin
 class OrderCancelSpectronTest {

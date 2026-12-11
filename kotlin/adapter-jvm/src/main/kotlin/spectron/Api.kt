@@ -3,6 +3,9 @@ package spectron
 import spectron.kernel.Cmd
 import spectron.kernel.World
 
+/** A failure of the tool or of how it is used (a bad flag, an unknown adapter, a row that proves nothing): exit 2, never a verdict. */
+class ReplayError(message: String) : RuntimeException(message)
+
 /** What the code said, in the specification's three words (and Crashed: something no specification word covers). */
 sealed interface Reply {
     /** The specification takes a move. */

@@ -206,9 +206,10 @@ diff_seed=1; diff_count=200   # the random differential: programs from this seed
 ses_url="$(jq -r '.imports["omnishell/"]' ts/deno.json)interpreter/vendor/ses.umd.min.js"
 mkdir -p dist
 # omnishell's interpreter loads SES with an import() the compiler cannot see: --include puts it in the binary. The binary reads and writes files (programs, rules files, reports)
-# and nothing else: it is given no network, and its code writes only the report paths it is given
+# and, for `replay`, starts the adapter it is told to start (--allow-run, given up in every other verb at once and in replay once the adapter runs): it is given no network,
+# and its code writes only the report paths it is given
 t0="$(now)"
-"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-env='LOCKDOWN_*' --include "$ses_url" -o "$spectron" ts/main.ts >"$work/compile.log" 2>&1 || { cat "$work/compile.log"; echo "FAIL: deno compile"; exit 1; }
+"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-run --allow-env='LOCKDOWN_*' --include "$ses_url" -o "$spectron" ts/main.ts >"$work/compile.log" 2>&1 || { cat "$work/compile.log"; echo "FAIL: deno compile"; exit 1; }
 bin_bytes="$(wc -c <"$spectron" | tr -d ' ')"
 echo "ok   built $spectron ($((bin_bytes / 1048576)) MB) in $(since "$t0" "$(now)" 1) s"
 "$spectron" --version >/dev/null   # the first run of a fresh binary is slower (the system checks it once)
@@ -223,7 +224,7 @@ echo "binary unit tests run: $ts_tests"
 # what the binary gives up: a verb opens its report files, gives up writing, compiles the rules, gives up reading, and only then runs them. A binary built with the flags of
 # this build honours that (a probe compiled with them: ts/tests/permissions_probe.ts), and each verb says what it may do while it checks (`--permissions`)
 probe="$work/probe"; mkdir -p "$probe/dir"
-"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-env='LOCKDOWN_*' -o "$probe/probe" ts/tests/permissions_probe.ts >"$probe/compile.log" 2>&1 || { cat "$probe/compile.log"; echo "FAIL: deno compile of the permissions probe"; exit 1; }
+"$deno" compile --frozen --config ts/deno.json --no-prompt --allow-read --allow-write --allow-run --allow-env='LOCKDOWN_*' -o "$probe/probe" ts/tests/permissions_probe.ts >"$probe/compile.log" 2>&1 || { cat "$probe/compile.log"; echo "FAIL: deno compile of the permissions probe"; exit 1; }
 "$probe/probe" "$probe/dir" ts/main.ts >"$probe/out" 2>&1 || { cat "$probe/out"; echo "FAIL: a compiled binary does not honour giving up a permission"; exit 1; }
 [[ ! -e "$probe/dir/after.txt" ]] || { echo "FAIL: the probe wrote a file after giving up writing"; exit 1; }
 echo "ok   a compiled binary honours giving up a permission ($(cat "$probe/out"))"
@@ -232,9 +233,9 @@ for verb in "spec flows/cancel-rules/cancel-rules.json" "table flows/cancel-rule
   v="${verb%% *}"; perm_out="$work/permissions-$v"
   # shellcheck disable=SC2086
   "$spectron" $verb --out "$perm_out" --permissions >/dev/null 2>"$work/permissions-$v.err" || { tail "$work/permissions-$v.err"; echo "FAIL: spectron $v --permissions"; exit 1; }
-  grep -qx 'may read: no, may write: no' "$work/permissions-$v.err" || { echo "FAIL: spectron $v runs the rules with a permission it should have given up: $(grep '^may ' "$work/permissions-$v.err")"; exit 1; }
+  grep -qx 'may read: no, may write: no, may run: no' "$work/permissions-$v.err" || { echo "FAIL: spectron $v runs the rules with a permission it should have given up: $(grep '^may ' "$work/permissions-$v.err")"; exit 1; }
 done
-echo "ok   spec, table, trace (a trace and a snapshot) and oracle run the author's rules with no right to read or write"
+echo "ok   spec, table, trace (a trace and a snapshot) and oracle run the author's rules with no right to read, write or start a process"
 # offline, and no other writes: with an empty HOME and DENO_DIR, a network the system refuses (where `sandbox-exec` is there), and file writes refused outside one folder,
 # the binary runs a spec row, a table, an oracle row and a trace row of a flow with rules (the rules compiled and run in its own process), writes its reports, and nothing else
 iso="$work/iso"; mkdir -p "$iso/reports" "$iso/home"; iso="$(cd "$iso" && pwd -P)"   # the sandbox names real paths
@@ -260,8 +261,76 @@ fi
 [[ -z "$(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*")" ]] || { echo "FAIL: the binary wrote into the repository: $(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*" | head -3 | paste -sd' ' -)"; exit 1; }
 echo "ok   the binary runs with an empty HOME and DENO_DIR and wrote only its reports ($confined)"
 echo
+echo "== the binary against a scripted adapter: each way an adapter can go wrong is exit 2 naming the step, never a pass, never a hang, and no process is left"
+fake() { # <mode> <tag> [extra adapter args]: the command line that starts the scripted adapter
+  local mode="$1" tag="$2"; shift 2
+  echo "$deno run --frozen --config ts/deno.json --allow-read --allow-env=LOCKDOWN_* --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --mode $mode --tag $tag $*"
+}
+for pair in "bad-version|the handshake (hello)|the major versions differ" "garbage|sequential replay|stdout carries protocol lines only" "wrong-id|sequential replay|the request waiting is" "die|sequential replay|ended its output before it answered steps" \
+            "truncated|sequential replay|not JSON" "flaky|sequential replay|observe after reset is not what reset reported" "error-reply|sequential replay|refused steps" "hang|sequential replay|did not answer steps"; do
+  IFS='|' read -r mode step why <<<"$pair"; tag="spectron-fake-$$-$mode"; code=0
+  "$spectron" replay --adapter fake --adapter-cmd "$(fake "$mode" "$tag")" --spec ts/tests/programs/chain.json --mode seq --depth 6 --adapter-timeout 4000 --out "$work/fake-$mode.txt" >/dev/null 2>"$work/fake-$mode.err" || code=$?
+  if [[ "$code" == 2 ]] && grep -qF -- "$step" "$work/fake-$mode.err" && grep -qF -- "$why" "$work/fake-$mode.err" && ! grep -q '^Verdict: CONFORMS' "$work/fake-$mode.txt" 2>/dev/null; then
+    if pgrep -f -- "--tag $tag" >/dev/null; then echo "FAIL: $mode: the adapter is still running after the binary ended"; pgrep -fl -- "--tag $tag"; exit 1; fi
+    echo "ok   adapter $mode: exit 2, $step ($why), no process left"
+  else echo "FAIL: adapter $mode: exit $code, wanted 2 with: $step, $why"; grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/fake-$mode.err" | tail -5; exit 1; fi
+done
+# a missing capability: an interleaved row needs pause, the adapter has none: exit 2, or skipped and exit 0 when it is said to be skipped; never a pass
+tag="spectron-fake-$$-nocap"; code=0
+"$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --spec ts/tests/programs/chain.json --mode inter --depth 3 --out "$work/fake-inter.txt" >/dev/null 2>"$work/fake-inter.err" || code=$?
+{ [[ "$code" == 2 ]] && grep -qF "inter rows are not supported by this adapter (it does not declare pause)" "$work/fake-inter.err"; } || { echo "FAIL: an interleaved row on an adapter with no pause: exit $code"; cat "$work/fake-inter.err"; exit 1; }
+code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --spec ts/tests/programs/chain.json --mode inter --depth 3 --skip-unsupported --out "$work/fake-inter2.txt" >/dev/null 2>&1 || code=$?
+{ [[ "$code" == 0 ]] && grep -qF "skipped: inter rows are not supported by this adapter" "$work/fake-inter2.txt"; } || { echo "FAIL: --skip-unsupported did not skip an interleaved row (exit $code)"; exit 1; }
+! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: an adapter is still running after a row it does not support"; exit 1; }
+echo "ok   an adapter with no pause: its interleaved row is exit 2 (not supported), skipped only when told to be, and no process is left"
+# the scripted adapter that is the specification conforms, and a defective one differs, with the shortest sequence
+tag="spectron-fake-$$-ok"; code=0
+"$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag")" --spec ts/tests/programs/chain.json --mode seq --depth 9 --out "$work/fake-ok.txt" >/dev/null 2>&1 || code=$?
+{ [[ "$code" == 0 ]] && grep -q '^Verdict: CONFORMS' "$work/fake-ok.txt"; } || { echo "FAIL: the scripted adapter that is the specification does not conform (exit $code)"; exit 1; }
+tag="spectron-fake-$$-defect"; code=0
+"$spectron" replay --adapter fake --adapter-cmd "$(fake none "$tag" --refuse ack)" --spec ts/tests/programs/chain.json --mode seq --depth 9 --out "$work/fake-defect.txt" >/dev/null 2>&1 || code=$?
+{ [[ "$code" == 1 ]] && grep -qF "Difference: command 4: specification applied, code refused" "$work/fake-defect.txt"; } || { echo "FAIL: the scripted adapter with a defect is not found (exit $code)"; exit 1; }
+! pgrep -f -- "--tag spectron-fake-$$-" >/dev/null || { echo "FAIL: a scripted adapter is still running"; exit 1; }
+echo "ok   the scripted adapter conforms when it is the specification and differs (exit 1) with a defect; none is left running"
+# what the binary may do in a replay: nothing but talk to the adapter it started (no read, no write, no second process)
+code=0; "$spectron" replay --adapter fake --adapter-cmd "$(fake none "spectron-fake-$$-perm")" --spec ts/tests/programs/chain.json --mode seq --depth 3 --out "$work/fake-perm.txt" --permissions >/dev/null 2>"$work/fake-perm.err" || code=$?
+grep -qx 'may read: no, may write: no, may run: no' "$work/fake-perm.err" || { echo "FAIL: replay keeps a permission it should have given up: $(grep '^may ' "$work/fake-perm.err")"; exit 1; }
+echo "ok   replay, once its adapter runs, may read nothing, write nothing and start nothing ($(grep '^may ' "$work/fake-perm.err"))"
+echo
+echo "== the protocol: the worked transcripts are what the binary and the scripted adapter say today, and every line is what schema/adapter.cue says it is"
+# docs/transcripts/<name>.txt: each request (> ) with its reply (< ), as the binary and the scripted adapter exchanged them (a tee on each side of the adapter, the lines paired in order)
+transcript() { # <name> <the scripted adapter's extra arguments> -- <the replay's arguments>
+  local name="$1" extra="$2"; shift 3
+  rm -f "$work/$name.in" "$work/$name.out"
+  "$spectron" replay --spec ts/tests/programs/chain.json --adapter fake --adapter-cmd "sh -c 'tee $work/$name.in | $(fake none "spectron-fake-$$-$name" $extra) | tee $work/$name.out'" --out "$work/$name.report.txt" "$@" >/dev/null 2>&1 || true
+  paste -d'\n' <(sed 's/^/> /' "$work/$name.in") <(sed 's/^/< /' "$work/$name.out") >"$work/$name.transcript.txt"
+  cmp -s "$work/$name.transcript.txt" "docs/transcripts/$name.txt" || { echo "FAIL: docs/transcripts/$name.txt is not what the binary and the scripted adapter exchange"; diff "docs/transcripts/$name.txt" "$work/$name.transcript.txt" | head -4 | cut -c1-200; exit 1; }
+}
+printf '%s\n' '{"replay":{"depth":2},"faults":{"Port.a":{"after":"retryable"}}}' >"$work/transcript-fault.check.json"
+transcript seq-defect "--refuse ack" -- --mode seq --depth 4
+transcript fault-retryable "--calls Port.a" -- --mode fault --check "$work/transcript-fault.check.json"
+echo "ok   docs/transcripts/*.txt are current"
+for f in seq-defect fault-retryable; do
+  jq -Rrn '[inputs] as $l | range(0; $l | length; 2) | ($l[.][2:] | fromjson | .op) as $op | ($l[. + 1][2:]) as $r
+    | (if ($r | fromjson | has("error")) then "ErrorReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
+  sed -n 's/^> //p' "docs/transcripts/$f.txt" >"$work/$f.requests.jsonl"
+  cue vet -c -d '#Request' schema/adapter.cue "$work/$f.requests.jsonl"
+  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply ErrorReply; do
+    awk -F'\t' -v d="$def" '$1 == d { print $2 }' "$work/$f.replies.tsv" >"$work/$f.$def.jsonl"
+    [[ -s "$work/$f.$def.jsonl" ]] && cue vet -c -d "#$def" schema/adapter.cue "$work/$f.$def.jsonl"
+  done
+done
+echo "ok   schema/adapter.cue: every request and reply of the transcripts"
+# what the schema must refuse: a reply kind that does not exist, a step item with no command, a version that is not a version, an observed field that is not a value
+for pair in "Request|{\"id\":1,\"op\":\"steps\",\"items\":[{\"from\":1,\"variant\":\"\",\"now\":0,\"points\":\"none\"}]}" "Request|{\"id\":1,\"op\":\"jump\"}" "HelloReply|{\"id\":1,\"protocol\":\"http/1.1\",\"adapters\":{}}" \
+            "StepsReply|{\"id\":1,\"results\":[{\"reply\":{\"kind\":\"maybe\"}}]}" "ObserveReply|{\"id\":1,\"observe\":{\"rows\":{\"m/1\":{\"state\":\"a\",\"fields\":{\"x\":\"text\"}}},\"outbox\":[]}}"; do
+  def="${pair%%|*}"; line="${pair#*|}"; printf '%s\n' "$line" >"$work/bad-adapter.jsonl"
+  if cue vet -c -d "#$def" schema/adapter.cue "$work/bad-adapter.jsonl" >/dev/null 2>&1; then echo "FAIL: schema/adapter.cue accepts a bad $def: $line"; exit 1; fi
+done
+echo "ok   schema/adapter.cue refuses an item with no command, an unknown op, another protocol, an unknown reply kind and a field that is not a value"
+echo
 echo "== 2. unit tests of every Kotlin module, and the run classpath (one Gradle start)"
-(cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
+(cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath :adapter-jvm:hostJar 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
 grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or tests"; exit 1; }
 # the tests that ran on this run (cleanTest forces them): the count is the XML reports' own
 unit_tests="$(cat kotlin/*/build/test-results/test/*.xml | grep -o '<testsuite [^>]*tests="[0-9]*"' | sed 's/.*tests="\([0-9]*\)"/\1/' | paste -sd+ - | bc)"
@@ -269,6 +338,9 @@ echo "unit tests run: $unit_tests"
 CP="$(grep '^CLASSPATH=' "$work/gradle.log" | sed 's/^CLASSPATH=//')"
 if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(command -v java)"; fi
 mkdir -p out
+host_jar="$here/kotlin/adapter-jvm/build/libs/spectron-host.jar"
+[[ -f "$host_jar" ]] || { echo "FAIL: the JVM adapter host was not built ($host_jar)"; exit 1; }
+adapter_cmd="$java -Xmx2g -jar $host_jar"
 # the lines in which the binary's report may differ from the JVM kernel's, and why: every other byte of every report, text and JSON, is the same.
 #   spec-cancel-rules and spec-cancel-app, the "Guards:" line, and the "Actions:" line of the second: they say where a rule's questions go. The JVM kernel puts them to a sidecar process ("put to its sidecar"); the binary runs
 #     pronto's runtime in its own process ("put to the runtime"). Same counts, one phrase.
@@ -434,7 +506,7 @@ printf '{"spec":"%s","covers":{"order":"all"}}\n' "$work/quote-spec.txt" >"$work
 echo "ok   an error does not quote the file a trace header points to"
 echo
 echo "== 3. every row of the verdict table"
-table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0
+table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0; sum_rjvm=0; sum_rbin=0; heavy_rjvm=0; heavy_rbin=0; heavy_name=""
 for flow in "${flows[@]}"; do
   json="flows/$flow/check.json"   # the committed export (step 1 checked it is what `cue export` gives): the same file SpectronSuite reads
   for name in $(jq -r '.expect | keys_unsorted[]' "$json"); do
@@ -462,6 +534,25 @@ for flow in "${flows[@]}"; do
     secs="$(since "$t0" "$t1" 1)"
     problems=()
     bin_secs="-"
+    if [[ "$check" == seq || "$check" == fault ]]; then
+      # the same row through the adapter protocol: the binary decides (the model, the enumeration, the comparison, the verdict) and the JVM adapter host answers for the code under test.
+      # The JVM kernel's in-process replay above is the reference: the binary's exit status and report are its, byte for byte, and the binary gives the same report on two more runs
+      mkdir -p "$work/bin"; bout="$work/bin/$name.txt"; rm -f "$bout"
+      bextra=(); [[ "$(get .all)" == "true" ]] && bextra+=(--all)
+      while IFS= read -r a; do [[ -z "$a" ]] || bextra+=("$a"); done < <(jq -r '.args[]?' <<<"$row")
+      bin_run() { "$spectron" replay --adapter "$adapter" --adapter-cmd "$adapter_cmd" --spec "$program" --mode "$check" --check "$json" --out "$1" ${bextra[@]+"${bextra[@]}"}; }
+      b0="$(now)"; bcode=0; bin_run "$bout" >/dev/null 2>"$work/$name.bin.err" || bcode=$?; b1="$(now)"; bin_secs="$(since "$b0" "$b1" 1)"
+      if [[ "$bcode" != "$code" ]]; then problems+=("binary through the adapter: exit $bcode, the in-process replay's was $code"); grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$work/$name.bin.err" | tail -5 >&2 || true
+      else
+        cmp -s "$bout" "$out" || { problems+=("binary through the adapter: the report differs from the in-process replay's"); diff "$out" "$bout" | head -5 >&2 || true; }
+        for i in 2 3; do
+          bin_run "$work/bin/$name.$i.txt" >/dev/null 2>&1 || true
+          cmp -s "$bout" "$work/bin/$name.$i.txt" || problems+=("binary through the adapter: run $i of the row gave a different report")
+        done
+      fi
+      sum_rjvm="$(jq -n --argjson a "$sum_rjvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_rbin="$(jq -n --argjson a "$sum_rbin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
+      if jq -en --argjson a "$secs" --argjson b "$heavy_rjvm" '$a > $b' >/dev/null; then heavy_rjvm="$secs"; heavy_rbin="$bin_secs"; heavy_name="$name"; fi
+    fi
     if [[ "$check" == spec || "$check" == oracle || "$check" == trace ]]; then
       # the same row on the binary: its exit status and its report (text, and for a spec row the JSON beside it) are the JVM kernel's, byte for byte (but the lines named at port_normalize);
       # an oracle row's table, which the binary makes in its own process, is the JVM kernel's too; the binary's report is the same on two more runs
@@ -579,6 +670,8 @@ row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
 printf '%-30s | %-22s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary)"
 printf '%s\n' "${table[@]}"
 echo "spec, trace and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
+echo "seq and fault rows, in process on the JVM and through the adapter protocol on the binary (each is its own start of the JVM): $sum_rjvm s and $sum_rbin s; the heaviest, $heavy_name: $heavy_rjvm s and $heavy_rbin s, $(jq -n --argjson a "$heavy_rjvm" --argjson b "$heavy_rbin" '($b / $a * 100 | round) / 100')x"
+jq -en --argjson a "$heavy_rjvm" --argjson b "$heavy_rbin" '$b <= $a * 1.5' >/dev/null || echo "note: the heaviest row through the adapter protocol takes more than 1.5x the in-process replay (the run was not alone on the machine, or the batch is too small)"
 echo
 echo "== the binary: size, start, and the heaviest spec row against the JVM kernel's"
 measure() { # <label> <command...>: wall seconds and peak resident memory of one run

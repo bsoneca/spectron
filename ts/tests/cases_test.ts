@@ -22,6 +22,10 @@ import { FileSource, MemorySource, TraceError, TraceFile } from "../trace.ts";
 import { check3 } from "../tracereport.ts";
 import { defaultOptions } from "../tracecheck.ts";
 import type { V } from "../fmt.ts";
+import { AdapterError, ChildTransport, splitCommand } from "../adapter.ts";
+import { CheckError, parseCheck } from "../flowcheck.ts";
+import { replayRow } from "../replaycmd.ts";
+import { ReplayError } from "../replay.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -110,6 +114,10 @@ function checkRows(program: Program, world: World, states: Record<string, string
     assert.equal(world.rows.get(program.ref(m, Number(key)))?.state, state, `${name}'s state`);
   }
 }
+
+let fakeCount = 0;
+/** The program's file, for a case that names a file. */
+const programFile = (p: Json): string => (typeof p === "string" ? p : p.file);
 
 // ---- the kinds
 
@@ -455,6 +463,71 @@ const kinds: Record<string, Run> = {
     } finally {
       f.close();
     }
+  },
+  /** A command line as the words the adapter is started with. */
+  splitCommand(c) {
+    if (c.error) assert.throws(() => splitCommand(c.line), AdapterError, c.error);
+    else assert.deepEqual(splitCommand(c.line), c.words);
+  },
+
+  /** A flow's check.json as the replay reads it. */
+  checkFile(c) {
+    const check = parseCheck(c.json !== undefined ? JSON.stringify(c.json) : Deno.readTextFileSync(c.file), c.file ?? "case");
+    if (c.depth !== undefined) assert.equal(check.depth, c.depth);
+    if (c.prefix !== undefined) assert.equal(check.prefix, c.prefix);
+    if (c.suffix !== undefined) assert.equal(check.suffix, c.suffix);
+    if (c.aborts !== undefined) assert.deepEqual([...check.aborts].sort(), [...c.aborts].sort());
+    if (c.faults !== undefined) assert.deepEqual(Object.fromEntries(check.faults), c.faults);
+    if (c.exclude !== undefined) assert.deepEqual(Object.fromEntries([...check.exclude].map(([m, f]) => [m, [...f]])), c.exclude);
+  },
+
+  /** A check.json that is refused, with the words that say why. */
+  checkRefused(c) {
+    assert.throws(() => parseCheck(c.text ?? JSON.stringify(c.json), "case"), (e: unknown) => e instanceof CheckError && e.message.includes(c.error), c.error);
+  },
+
+  /**
+   * The replay of a program against the scripted adapter (ts/tests/fake_adapter.ts, started as its own process), with the defects and misbehaviours `adapter` asks for.
+   * `expect` is the outcome: an exit and what the report has and lacks, or an error (its class and words). The adapter process is gone afterwards: no process of this
+   * case's tag is left (pgrep on a tag that only this case's command line carries).
+   */
+  async replay(c) {
+    const program = await loadWithRules(c.program);
+    const tag = `spectron-case-${Deno.pid}-${++fakeCount}`;
+    const argv = [
+      Deno.execPath(), "run", "--frozen", "--config", "ts/deno.json", "--allow-read", "--allow-env=LOCKDOWN_*", "--allow-import=raw.githubusercontent.com",
+      "ts/tests/fake_adapter.ts", programFile(c.program), ...(c.adapter ?? []), "--tag", tag,
+    ];
+    const transport = ChildTransport.spawn(argv);
+    const check = c.check === undefined ? null : parseCheck(JSON.stringify(c.check), "case");
+    const bounds = { depth: c.depth ?? 9, prefix: c.prefix ?? 3, suffix: 2 };
+    let outcome: { exit: number; text: string; warnings: string[] } | null = null;
+    let failed: unknown = null;
+    try {
+      outcome = await replayRow({
+        program, programSha: "0".repeat(64), specPath: "spec.json", mode: c.mode ?? "seq", adapter: c.adapterName ?? "fake", mutant: c.mutant ?? null, check, bounds,
+        connect: { transport }, timeoutMs: c.timeout ?? 8000, skipUnsupported: c.skip ?? false,
+      });
+    } catch (e) {
+      failed = e;
+    }
+    const e = c.expect;
+    if (e.error !== undefined) {
+      assert.ok(failed !== null, `the replay ended with exit ${outcome?.exit}, not an error:\n${outcome?.text}`);
+      const cls = { AdapterError, ReplayError }[e.class as string] ?? Error;
+      assert.ok(failed instanceof cls, `the error is ${(failed as Error).constructor.name}: ${(failed as Error).message}`);
+      for (const w of [].concat(e.error)) assert.ok((failed as Error).message.includes(w), `the error "${(failed as Error).message}" lacks "${w}"`);
+    } else {
+      assert.ok(failed === null, `the replay failed: ${(failed as Error | null)?.message}`);
+      const text = outcome!.text;
+      assert.equal(outcome!.exit, e.exit, `exit; the report:\n${text}`);
+      for (const w of e.contains ?? []) assert.ok(text.includes(w), `the report lacks "${w}":\n${text}`);
+      for (const w of e.lacks ?? []) assert.ok(!text.includes(w), `the report has "${w}":\n${text}`);
+      for (const w of e.warnings ?? []) assert.ok(outcome!.warnings.some((x) => x.includes(w)), `no warning has "${w}": ${outcome!.warnings}`);
+    }
+    // the adapter is not running any more
+    const left = new Deno.Command("pgrep", { args: ["-f", "--", tag], stdout: "piped", stderr: "piped" }).outputSync();
+    assert.equal(left.code, 1, `a process of ${tag} is still running: ${new TextDecoder().decode(left.stdout)}`);
   },
   /** `--version` names the tool and the releases it embeds. */
   async version(c) {

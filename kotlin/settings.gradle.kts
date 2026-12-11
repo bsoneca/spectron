@@ -1,2 +1,2 @@
 rootProject.name = "spectron"
-include("kernel", "spectron", "standin-signup", "standin-cancel")
+include("kernel", "adapter-jvm", "spectron", "standin-signup", "standin-cancel")

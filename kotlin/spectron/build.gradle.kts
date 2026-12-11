@@ -19,8 +19,7 @@ tasks.test {
 }
 dependencies {
     api(project(":kernel"))
-    implementation(project(":standin-signup"))
-    implementation(project(":standin-cancel"))
+    api(project(":adapter-jvm"))
     testImplementation(kotlin("test"))
 }
 

@@ -35,6 +35,8 @@ class FlowCheck(
     val faults: Map<String, FaultRule>, val reactions: List<Reaction>, val rows: List<Row>, val gaps: GapsSpec? = null,
     /** Env events whose writer may give up on a lost race (check.cue `aborts`). */
     val aborts: Set<String> = emptySet(),
+    /** The file this was read from (a real file the binary can read too), or "check.json" for a text parsed from memory. */
+    val source: String = "check.json",
 ) {
     companion object {
         private val mapper = ObjectMapper()
@@ -73,7 +75,48 @@ class FlowCheck(
                     g["fingerprint"]?.get("pairs")?.asInt() ?: 2000, strings(g["expect"]),
                 )
             }
-            return FlowCheck(n["flow"].asText(), n["spec"].asText(), bounds, exclude, faults, reactions, rows, gaps, strings(n["aborts"]).toSet())
+            return FlowCheck(n["flow"].asText(), n["spec"].asText(), bounds, exclude, faults, reactions, rows, gaps, strings(n["aborts"]).toSet(), source)
+        }
+    }
+}
+
+/** The `spectron` binary a suite hands its sequential and fault rows to: `SPECTRON` (a path), else `spectron` on PATH. */
+object Binary {
+    fun find(): Path? {
+        System.getenv("SPECTRON")?.takeIf { it.isNotBlank() }?.let { return Path.of(it).takeIf { p -> Files.isExecutable(p) } }
+        for (dir in (System.getenv("PATH") ?: "").split(java.io.File.pathSeparator)) {
+            if (dir.isBlank()) continue
+            val p = Path.of(dir, "spectron")
+            if (Files.isRegularFile(p) && Files.isExecutable(p)) return p
+        }
+        return null
+    }
+
+    /**
+     * Runs one replay row (`seq` or `fault`) on the binary: the JVM here is the adapter. The binary is started as `spectron replay ... --adapter-parent`, which speaks
+     * the protocol on its own stdin and stdout to this process; this process serves it from [adapterFactory] on the child's stdio and returns its exit status and
+     * report. The test JVM is the code under test's own: no second JVM starts.
+     */
+    fun replay(binary: Path, check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path, timeoutSeconds: Long = 600): Pair<Int, String> {
+        val name = row.adapter ?: throw ReplayError("row ${row.name}: a replay row names its adapter")
+        val dir = Files.createTempDirectory("spectron-suite")
+        val out = dir.resolve("report.txt")
+        val err = dir.resolve("stderr.txt")
+        var process: Process? = null
+        try {
+            val cmd = arrayListOf(binary.toString(), "replay", "--spec", row.program, "--mode", row.check, "--check", Path.of(check.source).toAbsolutePath().toString(), "--adapter", name, "--adapter-parent", "--out", out.toString())
+            if (row.all) cmd += "--all"
+            cmd += row.args
+            process = ProcessBuilder(cmd).directory(root.toAbsolutePath().toFile()).redirectError(err.toFile()).start()
+            val host = Host(mapOf(name to emptyList()), { n, _ -> adapterFactory(n) }, process.inputStream, process.outputStream)
+            try { host.serve() } catch (_: java.io.IOException) { /* the binary ended the pipe */ }
+            if (!process.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) throw ReplayError("the binary did not end within $timeoutSeconds s")
+            val code = process.exitValue()
+            val report = if (Files.isRegularFile(out)) Files.readString(out) else "error: ${Files.readString(err).trim().ifEmpty { "the binary ended with exit $code and no report" }}\n"
+            return code to report
+        } finally {
+            if (process != null && process.isAlive) { process.destroyForcibly(); process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) }
+            dir.toFile().deleteRecursively()
         }
     }
 }
@@ -82,7 +125,8 @@ object SpectronSuite {
     /**
      * Runs the flow's rows once each. `adapterFactory` makes a fresh adapter for a name, or null when this service does not know it:
      * such a row is skipped (named in `skipped`), and so is every `gaps` row, every `oracle` row (it needs pronto's runtime: run.sh runs it) and every row `only` turns down. `root` is where the rows' paths start
-     * (the repository root).
+     * (the repository root). The sequential and fault rows go to the `spectron` binary (`SPECTRON`, else PATH) with this JVM as the adapter, when one is found;
+     * without one they run on this library's own replay (the same reports). Interleaved rows run on this library's replay.
      */
     fun run(flowDir: Path, adapterFactory: (String) -> Adapter?, only: (Row) -> Boolean = { true }, root: Path = Path.of("")): SuiteResult {
         val check = FlowCheck.load(flowDir)
@@ -107,11 +151,22 @@ object SpectronSuite {
         check: FlowCheck, row: Row, adapterFactory: (String) -> Adapter?, root: Path = Path.of(""),
         programOverride: Program? = null, boundsOverride: ((ReplayBounds) -> ReplayBounds)? = null,
     ): RowResult {
+        if ((row.check == "seq" || row.check == "fault") && programOverride == null && boundsOverride == null && Files.isRegularFile(Path.of(check.source))) {
+            val binary = Binary.find()
+            if (binary != null) {
+                val (exit, report) = try { Binary.replay(binary, check, row, adapterFactory, root) } catch (e: Throwable) { 2 to "error: ${e.message ?: e.javaClass.name}\n" }
+                return judge(row, exit, report)
+            }
+        }
         var loaded: Program? = null // a program this row loaded is closed with the row (its rules sidecar ends); one it was handed is its owner's
         val (exit, report) = try { execute(check, row, adapterFactory, root, programOverride ?: Program.load(root.resolve(row.program)).also { loaded = it }, boundsOverride) } catch (e: Throwable) {
             // an error is never a verdict, as in the CLI: exit 2 and the message (an Error too, never a crash of the caller's JUnit)
             2 to "error: ${e.message ?: e.javaClass.name}\n"
         } finally { loaded?.close() }
+        return judge(row, exit, report)
+    }
+
+    private fun judge(row: Row, exit: Int, report: String): RowResult {
         val problems = ArrayList<String>()
         if (exit != row.exit) problems += "exit $exit, wanted ${row.exit}"
         for (s in row.contains) if (s !in report) problems += "report lacks: $s"

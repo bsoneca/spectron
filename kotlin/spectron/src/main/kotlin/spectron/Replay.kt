@@ -18,8 +18,6 @@ data class Act(val cmd: Cmd, val variant: String = "")
 
 data class ReplayBounds(val depth: Int, val prefix: Int, val suffix: Int)
 
-class ReplayError(message: String) : RuntimeException(message)
-
 sealed interface Failure
 /** The first difference of a sequential replay: `path` is a shortest sequence. */
 data class SeqFailure(val path: List<Act>) : Failure
