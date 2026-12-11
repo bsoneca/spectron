@@ -1,6 +1,6 @@
 Gaps of signup: the mutants of signup (flows/signup/v2.json), run through the flow's rows
 bounds: 2 instances (the program's 3); replay depth 6, interleaved prefix as the rows + suffix as the rows
-rows, cheapest first: spec-signup-v2, trace-signup-reuse-chain-v2, trace-signup-snapshot-reuse-v2, trace-signup-denied-v2, seq-signup-fixed2, seq-signup-v1-v2, seq-signup-fixed, fault-signup-fixed, fault-signup-fixed2, inter-signup-fixed2, inter-signup-fixed
+rows, cheapest first: spec-signup-v2, trace-signup-reuse-chain-v2, trace-signup-snapshot-reuse-v2, trace-signup-denied-v2, seq-signup-fixed2, seq-signup-v1-v2, seq-signup-fixed, fault-signup-fixed, fault-signup-fixed2, fault-signup-lookup, fault-signup-fixed3, fault-signup-keepclaim, fault-signup-fixed4, inter-signup-fixed2, inter-signup-fixed
 
 specification mutants: 13; killed without the code (checks 1 and 3): 12; killed: 12; surviving: 1
 

@@ -1,0 +1,22 @@
+Replay of signup-lookup against signup, rules v2 (flows/signup/v2.json), fault injection
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 3 prefix
+product states visited: 2; commands replayed: 3; faults injected: 1; lost responses injected: 1; late effects injected: 1; retries: 2
+
+Verdict: DIFFERS (fault)
+
+prefix: 1 commands, each conforming
+  1. create signup/1 {contact=7, trusted=false}
+       code: applied; specification: applied
+world after the prefix: t=0  signup/1 opened {contact=7, trusted=false}
+
+command: send signup/1 check_contact
+its 4th outside call (VerificationPort.dispatchCode) timed out before it took effect, and took effect after the command (injected)
+code reply: crashed (VerificationUnavailableException: spectron.LostResponse: injected late effect: VerificationPort.dispatchCode timed out before it took effect, and takes effect after the command)
+must hold after (check.cue faults): late: retryable (the call took effect after the code gave up on it; the same command, run again, gives the specification's reply and world after one application: its effect is not made twice)
+retry reply: applied
+
+    expected after the retry (specification)                                       | observed after the retry (code)
+    contact_check/1 code_sent {contact=7, created_at=0, request=1, trusted=false}  | contact_check/1 code_sent {contact=7, created_at=0, request=1, trusted=false}
+    signup/1 checking {contact=7, id=1, trusted=false}                             | signup/1 checking {contact=7, id=1, trusted=false}
+  ! outbox contact_check/1 send_code {contact=7, request=1}                        | outbox contact_check/1 send_code {contact=7, request=1} x2
+Difference: outbox contact_check/1 send_code: specification 1, code 2
