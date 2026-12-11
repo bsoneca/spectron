@@ -1,0 +1,13 @@
+{"name":"race","rules":"v1","coverage":{"m":"partial"},
+ "machines":{"m":{
+   "config":{"id":"m","initial":"opened","startIn":["opened"],"states":{
+     "opened":{"on":{"pay":[{"target":"paid","actions":["charge"]}],"cancel":[{"target":"canceled"}],"expire":[{"target":"expired"}]}},
+     "paid":{"on":{"receipt":[{"target":"receipted"}]}},
+     "receipted":{},
+     "canceled":{},
+     "expired":{}}},
+   "setup":{"types":{"key":"id","context":{"id":"int"},"spawnedBy":"outside","input":[],
+     "events":{"pay":{"tier":"outside","payload":{}},"cancel":{"tier":"outside","payload":{}},"receipt":{"tier":"outside","payload":{}},"expire":{"tier":"env","payload":{}}}},
+     "reads":{},"guards":{},"actions":{"charge":[{"effect":"charge","payload":{}}]}}}},
+ "properties":{"canceled_final":{"note":"A canceled order stays canceled.","stays":{"machine":"m","states":["canceled"]}}},
+ "bounds":{"instances":1,"contacts":[],"clock":[0]}}

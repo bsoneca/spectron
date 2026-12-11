@@ -32,15 +32,19 @@ class Scheduler(private val waitMs: Long = 2000) {
     fun <A, B> interleave(k: Int, a: (Points) -> A, b: () -> B, between: () -> Unit = {}): Interleaving<A, B> {
         require(k >= 1) { "k counts from 1" }
         val toCaller = SynchronousQueue<Msg>()
-        val toA = SynchronousQueue<Unit>()
+        val toA = SynchronousQueue<Boolean>()
         val bThreads = ArrayList<Thread>()
+        val parked = java.util.concurrent.atomic.AtomicBoolean()
         val thread = Thread({
             val calls = AtomicInteger() // a point may now come from the thread that resumes a coroutine
             try {
                 val value = a(Points { label ->
                     if (calls.incrementAndGet() == k) {
+                        parked.set(true)
                         toCaller.put(Parked(label))
-                        toA.take()
+                        val go = toA.take()
+                        parked.set(false)
+                        if (!go) throw Cancelled()
                     }
                 })
                 toCaller.put(Finished(Ran.Ok(value)))
@@ -75,7 +79,7 @@ class Scheduler(private val waitMs: Long = 2000) {
                 is Parked -> {
                     val bResult = runB()
                     between()
-                    if (!toA.offer(Unit, waitMs, TimeUnit.MILLISECONDS)) throw SchedulerHang("A, parked before ${first.label}, did not take the resume")
+                    if (!toA.offer(true, waitMs, TimeUnit.MILLISECONDS)) throw SchedulerHang("A, parked before ${first.label}, did not take the resume")
                     val second = toCaller.poll(waitMs, TimeUnit.MILLISECONDS)
                         ?: throw SchedulerHang("A made no progress for $waitMs ms after it was resumed before ${first.label}")
                     check(second is Finished) { "A parked twice" }
@@ -83,7 +87,10 @@ class Scheduler(private val waitMs: Long = 2000) {
                 }
             }
         } finally {
-            for (t in bThreads + thread) if (t.isAlive) { t.interrupt(); t.join(waitMs) }
+            // a parked A is cancelled first: it leaves its port with Cancelled and lets go of what it holds, so that a B waiting for it can go on and end;
+            // then the threads are interrupted, A before B, and joined
+            if (parked.get()) toA.offer(false, waitMs, TimeUnit.MILLISECONDS)
+            for (t in listOf(thread) + bThreads) if (t.isAlive) { t.interrupt(); t.join(waitMs) }
             if ((bThreads + thread).any { it.isAlive }) throw SchedulerHang("a command ignored the interrupt that ends a hung run: its thread is leaked")
         }
     }

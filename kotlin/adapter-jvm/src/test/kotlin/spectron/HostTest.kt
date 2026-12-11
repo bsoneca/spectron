@@ -26,16 +26,53 @@ class HostTest {
         assertEquals(1, r["id"].asInt())
         assertEquals("spectron-adapter/1", r["protocol"].asText())
         assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].map { it.asText() }.containsAll(listOf("snapshot", "points", "fault", "fingerprint", "batch")))
-        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].none { it.asText() == "pause" })
+        assertTrue(r["adapters"]["cancel-fixed"]["capabilities"].any { it.asText() == "pause" })
     }
 
     @Test fun anErrorReplyKeepsTheRequestIdAndNamesItsKind() {
-        val r = serve("""{"id":7,"op":"nope"}""", "this is not json", """{"id":9,"op":"start"}""")
+        val r = serve("""{"id":7,"op":"nope"}""", "this is not json", """{"id":9,"op":"decide"}""")
         assertEquals(7, r[0]["id"].asInt())
         assertEquals("unsupported", r[0]["error"]["kind"].asText())
         assertEquals("bad-request", r[1]["error"]["kind"].asText())
         assertEquals("unsupported", r[2]["error"]["kind"].asText())
         assertEquals(9, r[2]["id"].asInt())
+    }
+
+    private val live get() = Thread.getAllStackTraces().keys.filter { (it.name == "spectron-A" || it.name == "spectron-B") && it.isAlive }
+    private fun cmd(kind: String) = if (kind == "create") """{"create":{"machine":"order","key":1,"input":{"shipped_at":null}}}""" else """{"send":{"machine":"order","key":1,"event":"cancel","payload":{"permanent":false,"canceled_at":0}}}"""
+    private fun step(id: Int, kind: String, extra: String = "") = """{"id":$id,"op":"steps","items":[{"from":"current","cmd":${cmd(kind)},"variant":"","now":0,"points":"none"$extra}]}"""
+
+    @Test fun aCommandIsStartedAndHeldBeforeItsCallWhileAnotherRunsAndThenResumed() {
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create", ""), """{"id":4,"op":"start","run":1,"from":"current","cmd":${cmd("cancel")},"variant":"","now":0,"park":1}""",
+            step(5, "cancel"), """{"id":6,"op":"resume","run":1,"keep":true}""", """{"id":7,"op":"bye"}""")
+        assertEquals(1, r[3]["parked"]["call"].asInt(), r[3].toString())
+        assertTrue(r[3]["parked"]["label"].isTextual)
+        assertTrue(r[3]["observe"]["rows"].isObject)
+        assertTrue(r[4]["results"][0]["reply"]["kind"].isTextual, r[4].toString())
+        assertEquals(1, r[5]["run"].asInt())
+        assertTrue(r[5]["finished"]["reply"]["kind"].isTextual, r[5].toString())
+        assertTrue(r[5]["finished"]["snap"].isIntegralNumber)
+        assertEquals(emptyList(), live)
+    }
+
+    @Test fun aRunIsHeldAtMostOnceAndNothingThatResetsTheCodeIsAllowedWhileOneIsHeld() {
+        val start = """{"id":4,"op":"start","run":1,"from":"current","cmd":${cmd("cancel")},"variant":"","now":0,"park":1}"""
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create"), start, start.replace("\"id\":4", "\"id\":5"), """{"id":6,"op":"reset"}""",
+            """{"id":7,"op":"abort","run":1}""", """{"id":8,"op":"reset"}""")
+        assertEquals("bad-request", kind(r[4]))
+        assertEquals("bad-request", kind(r[5]))
+        assertEquals(true, r[6]["ok"].asBoolean())
+        assertTrue(r[7]["snap"].isIntegralNumber)
+        assertEquals(emptyList(), live)
+    }
+
+    @Test fun aResumeOfARunThatIsNotHeldIsNotFound() {
+        assertEquals("not-found", kind(serve(*opened, """{"id":2,"op":"resume","run":1}""")[1]))
+    }
+
+    @Test fun aHostThatEndsWithARunHeldLeavesNoThread() {
+        serve(*opened, """{"id":2,"op":"reset"}""", step(3, "create"), """{"id":4,"op":"start","run":1,"from":"current","cmd":${cmd("cancel")},"variant":"","now":0,"park":1}""")
+        assertEquals(emptyList(), live)
     }
 
     @Test fun resetGivesAHandleAFingerprintAndTheObservedWorld() {

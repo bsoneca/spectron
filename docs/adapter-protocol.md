@@ -6,7 +6,7 @@ it runs one command at a time against the code, it says what the code did (its r
 state.
 
 This document is the whole contract. [schema/adapter.cue](../schema/adapter.cue) states every message as CUE definitions, and
-[docs/transcripts](transcripts) holds two real exchanges, one line per message, which `run.sh` regenerates and vets against the schema. A requirement is written with MUST, MUST NOT and MAY as in RFC 2119.
+[docs/transcripts](transcripts) holds three real exchanges, one line per message, which `run.sh` regenerates and vets against the schema. A requirement is written with MUST, MUST NOT and MAY as in RFC 2119.
 
 ## Trust
 
@@ -21,6 +21,15 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   `<name>\t<sha-256>\n`, sorted by name. An adapter that declares none is reported `sources not declared`.
 - The checks the tool can make, it makes, and they are what an adapter must pass: a failed run reports the outside calls its dry run made up to the failed one (see `steps`), the same command
   from the same state gives the same answer, the code starts in the specification's initial world, every value is of the right type. They catch the careless adapter, not the dishonest one.
+- For interleavings the tool checks that the code is held where it was told to be: the call A is held before is the dry run's k-th, and the world the adapter says it holds there is the world the dry run
+  held just before that call (no effect of the call is visible), and A finishes only when it is resumed. An adapter that says it holds A and has run it (the call made, or the whole command), or that holds it before
+  another call, is found (exit 2). **Two lies cannot be found**, and the reason is that the outcome they give is one the code could give honestly:
+  - *A is run to its end before it is said to be held, and B then runs after it.* Every outcome is the serial order A;B. The tool sees the world it is told A holds, and the world after B and after A's end; they are
+    those of a code that serialises the two commands. An adapter that does this passes every interleaved row, and so does an adapter that runs B first and A after it (the order B;A): the rows only prove
+    something about the code if the adapter really holds A.
+  - *The adapter resumes A on its own.* A held command that goes on without being asked, at a point where nothing B did is visible to A, ends in a world a serial order explains.
+  The defence is the one of the whole section: the adapter is part of the checking, reviewed and pinned, and the rows that matter are run against a code with a defect that only an interleaving shows (the repository's
+  rows `inter-cancel-v1`, `inter-cancel-fixed-env-rw` and `inter-signup-v1` must differ).
 - The tool ends the adapter it started, however the run ends (a normal end or an error); an adapter also ends when the tool is killed (see The two ways to connect).
 
 ## Transport
@@ -104,14 +113,14 @@ An adapter declares what it can do; a row is run only when the adapter declares 
 | `snapshot` | `reset`, and `from`/`keep` on a step: the code's state can be saved and restored | `seq`, `fault`, `inter` |
 | `points` | an item's `points` is honoured: the code's outside calls are reported (`record`) and the k-th can be failed (`{fail:k}`) | `fault`, `inter` |
 | `fault` | a failed outside call surfaces in the code as the failure of that call, and the code's reply says what happened | `fault` |
-| `pause` | the code can be stopped at an outside call and resumed (interleavings) | `inter` |
+| `pause` | the code can be held before an outside call while another command runs, and resumed or given up (`start`, `resume`, `abort`) | `inter` |
 | `fingerprint` | the code's own state, as a text, can be asked for: it keeps two states apart that look alike from outside | optional |
 | `batch` | an adapter that serves `steps` with several items | optional; an adapter without it is sent one item at a time |
 | `variants` | the `variants` op: the real inputs behind one command | optional |
 | `decide` | reserved | |
 
 An adapter without `fingerprint` is run with the world as its only state, and the report says what that hides. An adapter without `variants` is run with each command alone.
-`inter` rows (interleavings) need `pause`; this version of the tool runs them on the JVM only, so a row of mode `inter` through an adapter is always reported not run (exit 2), with or without `pause`.
+`inter` rows (interleavings) need `snapshot`, `points` and `pause`: an adapter without `pause` gets the row reported not supported (exit 2, or skipped and exit 3 with `--skip-unsupported`), never run and never a pass.
 
 ### `open`
 
@@ -175,6 +184,7 @@ An **item** says: from this state, give the code this command, and tell me this 
 | `observe` | `false` when the world is not wanted after the command (absent: it is) |
 | `fingerprint` | `true` when the code's fingerprint after the command is wanted |
 | `keep` | `true` when the state after the command is to be kept: its handle comes back as `snap` |
+| `observeCalls` | `true` with `points: "record"`: each call of `calls` comes with `observe`, the world the code holds just before that call (see `pause`) |
 
 A `create` command makes an instance of a machine (`input` are its starting fields, `state` a start state other than the initial one); `send` is an event from outside the system, `env` an event from the environment (a timer, a
 callback, a message that arrives), and `advance` moves the clock to an instant.
@@ -184,7 +194,7 @@ A **result** is, in the order of the items, one object:
 | field | meaning |
 | --- | --- |
 | `reply` | what the code answered: `{"kind":"applied"}` the command took effect; `{"kind":"refused","why":...}` the code declined it and changed nothing; `{"kind":"aborted","why":...}` the code gave the command up; `{"kind":"crashed","why":...}` the code failed. In sequential replay a command the specification applies must be answered `applied`, and one it refuses `refused`; any other reply (`aborted`, `crashed`) is a difference, reported with its `why`. In fault replay the reply to the failed command is the code's own, except that `applied` claims the command took effect, and the world must then be the specification's |
-| `calls` | the outside calls it made, in order, `[{"label":"Port.method"}]`: present when the item asked for `points`. For a `{"fail":k}` item they are the calls up to and including the failed one |
+| `calls` | the outside calls it made, in order, `[{"label":"Port.method"}]`: present when the item asked for `points`. For a `{"fail":k}` item they are the calls up to and including the failed one. With `observeCalls` each carries `observe` (the world just before the call), and `"pausable":false` when the code cannot be held before it (see `pause`) |
 | `injected` | the label of the call that was made to fail, when the item had `{fail:k}` |
 | `observe` | the world after the command: present unless the item said `"observe":false` |
 | `fingerprint` | present when asked for |
@@ -228,10 +238,66 @@ Drops snapshot handles that are no longer needed. The adapter's memory is bounde
 
 Ends the session. The adapter replies and exits (see After `bye`).
 
-### Reserved: `start`, `resume`, `abort`, `decide`
+### `start`, `resume`, `abort`: a command held at an outside call (capability `pause`)
 
-The ops of interleaved rows and of decisions about outside calls are reserved for a later version. This version of the tool does not send them, and an adapter answers any of them, and any op it does not know,
-with an error of kind `unsupported`.
+An interleaved row runs two commands, A and B, with one preemption: A runs up to just before one of its outside calls and is **held** there, B runs to its end, and A goes on. The tool chooses the pairs, the call A
+is held before, the order of everything, the comparison of what is left with each serial order, and the verdict. The adapter starts A, holds it, runs B beside it, says what the code holds, and resumes or gives A up.
+
+```
+> {"id":8,"op":"steps","items":[{"from":3,"cmd":<A>,"variant":"","now":0,"points":"record","observe":false,"observeCalls":true}]}   the dry run of A: its calls, and the world before each
+> {"id":9,"op":"start","run":1,"from":3,"cmd":<A>,"variant":"","now":0,"park":2}
+< {"id":9,"run":1,"parked":{"label":"Port.b","call":2},"observe":{"rows":{...},"outbox":[...]}}
+> {"id":10,"op":"steps","items":[{"from":"current","cmd":<B>,"variant":"","now":0,"points":"none"}]}
+< {"id":10,"results":[{"reply":{...},"observe":{...}}]}
+> {"id":11,"op":"resume","run":1,"fingerprint":true,"keep":true}
+< {"id":11,"run":1,"finished":{"reply":{...},"observe":{...},"fingerprint":"...","snap":4}}
+```
+
+**`start`** (`run`, `from`, `cmd`, `variant`, `now`, `park`) restores the code to `from` (a handle, or `"current"`), sets the clock to `now`, and runs A on a thread, task or coroutine of its own until its `park`-th outside
+call (counting from 1) is reached. The reply is one of:
+
+- `{"run": n, "parked": {"label": "<the call's label>", "call": k}, "observe": <world>}`: A is **held before the k-th call**. The guarantees are these, and the tool checks the ones it can (see Trust):
+  the call has **not been made** and none of its effects is visible, in the code or in the world `observe` shows; the calls before it have been made, as in the dry run; A makes no progress and holds
+  whatever it holds (a lock, a transaction, a connection) until it is resumed or given up; `label` is the label the dry run reported for that call and `observe` is the world the dry run reported just before it.
+- `{"run": n, "finished": {"reply": <reply>, "calls": c}}`: A ended having made `c < k` calls, so it was never held. This is **an error of the run (exit 2)**: the same command from the same state made fewer calls than in the
+  dry run, so the code is not deterministic and the replay cannot say anything.
+- `{"hung": {"who": "A", "afterMs": t, "leaked": false}}`: A neither reached the call nor ended within the time the adapter waits (see Hung). The run is over.
+
+**While a run is held** the tool sends exactly: `steps` for B (one item with `"from":"current"`, `"points":"none"`, no `keep`; the code is in the state A's partial run left, with no restore), optionally `observe`, then
+exactly one `resume` or one `abort`. `reset`, `open` and a second `start` are `bad-request` while a run is held, as is a `steps` of anything but that one item. `release`, `variants` and `bye` may come
+(`bye` gives the run up first). **The tool alone decides the order**: the adapter never resumes, gives up or runs anything on its own, apart from unwinding after a `hung` reply and when the tool ends. At most one run is held.
+
+**B's reply** is the result of its item, with `observe` (the world while A is held: the *midpoint*), or `{"hung": {"who": "B", "afterMs": t, "leaked": false}}.` in place of `results`.
+
+**`resume`** (`run`, and `observe`, `fingerprint`, `keep` as an item has them) lets A make its call and go on to its end. The reply is `{"run": n, "finished": <result>}` with A's `reply` and what was asked of the world after A, or `{"hung": ...}`.
+The code is then in the state both commands left, and a kept state is a handle like any other (`from` of a later item).
+
+**`abort`** (`run`) gives a held run up: A leaves its call **without making it** (and without effects of what it was to do next), releases what it holds, and ends. The reply is `{"ok": true}`, with `"leaked": true`
+when a thread of the run could not be ended. The code is then in an unspecified state: the tool restores a handle (`from`) or sends `reset` before it runs anything else.
+
+**Order of resume and abort.** After `parked` and B's reply the tool sends one of them: `resume` for every run of a search (the pair is judged on what both commands left), `abort` when it ends the search with a finding it
+has already (a hung B) or has an error. An adapter holds A until it is told; it does not choose between them.
+
+**A finishes before the point.** The adapter says so in `start`'s reply (`finished`, above) and holds nothing. It does not hold A at the last call it made instead: the tool asked for the k-th.
+
+**Hung.** The adapter waits for a command to make progress for a time of its own (a few seconds; the tool's limit for a request is longer, see Time and size): a `start` waits for A to reach its call, a `steps` for B to end, a `resume`
+for A to end. **A command that does not make progress is a finding, never a hang of the tool or an error that hides it.** The most likely cause is B blocking on a lock A holds while it is held: a real deadlock of the pair
+at that point. The adapter answers `{"hung": {"who": "A" | "B", "afterMs": t, "leaked": false}}` in place of the reply of that request, **after** it has unwound the run: a held A is released from its call, by cancellation of the thread, task or
+coroutine in a way that cannot be caught as an ordinary failure of the command (it leaves the code's ports and its locks), then the threads are interrupted and joined, A before B. No thread of the run is left;
+`leaked: true` says that one could not be ended (the tool then says so in the report). The run is over; the tool reports the pair and the point (`HANG`, exit 1) and goes on with nothing held. An adapter that does not answer
+at all is ended by the tool when the request's time is out (exit 2, naming the step, the pair and the point).
+
+**Runtimes without threads.** An adapter that cannot stop a running command (a single-threaded runtime) can hold only the commands that wait at an asynchronous call. It declares `pause`, and answers `"pausable": false` on each call of
+a dry run (`observeCalls`) it cannot hold a command before. The tool does not run those points: it counts them, names them (`(N pruned, the adapter cannot hold a command before them: Port.label xN, ...)` in the counts line of the report)
+and never counts a pair at them as run. A row with no point left to run is exit 2: nothing was interleaved, so the row proves nothing.
+
+**What the tool checks** of a held run: the label and call of `parked` are the dry run's k-th; the world in `parked` equals the dry run's just before the k-th call; B's world and A's end world are observations of the right shape; a
+`finished` at `start` is an error; the code is as deterministic as the dry run said. **What the tool then does** with the two ends and the midpoint is its own: serial orders, replies, `stays`, the
+sequential search from the state the pair left, and the declared give-ups (`aborts`) of an env writer that lost the race, which it counts and names.
+
+### Reserved: `decide`
+
+An op of decisions about outside calls is reserved for a later version. This version of the tool does not send it, and an adapter answers it, and any op it does not know, with an error of kind `unsupported`.
 
 ## What the tool decides, and what the adapter does
 
@@ -241,6 +307,8 @@ with an error of kind `unsupported`.
 | which commands are tried, from which state, and in which order | tells what the code did, and nothing it did not do |
 | the shortest sequence to a difference | takes and restores snapshots |
 | which outside call fails, and when | fails it when told |
+| which pairs of commands are interleaved, and before which outside call | starts A, holds it before that call, runs B, resumes or gives A up |
+| what a pair that was interleaved must have left (serial orders, replies, `stays`, the give-ups declared) | says what the code holds at the point, after B, and after A |
 | what the world must be after a failure (`unchanged`, `retryable`), and the retry | |
 | the comparison, the report and the verdict (exit 0 conforms, 1 differs, 2 not decided) | |
 
@@ -256,7 +324,9 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 3. Keep one instance of the code under test. `reset` rebuilds it. A snapshot is any value from which the state can be restored (a copy, an id into a store, a database savepoint): hand out integers.
 4. For each item: restore `from` unless it is `"current"`; set the clock to `now`; run the command through the code's real entry point (the one a service's request would reach), with its outside ports wrapped so that
    each call reports its label and the k-th can fail inside the port; map the result to a `reply`; read the code's state back into `observe`.
-5. Keep the code deterministic: the same command from the same state gives the same reply, calls and world. The tool checks what it can, and ends with exit 2 where the code is not.
+5. For interleavings: wrap the outside ports so that the k-th call of the command being run **blocks before it is made** (a hand-over at that point, not a sleep), run A on a thread of its own, give B a thread, answer `hung`
+   when either makes no progress, and unwind a held A by cancelling it at its call (an `Error` that no `catch (e: Exception)` of the code converts into a reply), never by interrupting it alone.
+6. Keep the code deterministic: the same command from the same state gives the same reply, calls and world. The tool checks what it can, and ends with exit 2 where the code is not.
 
 ## A worked transcript
 
@@ -264,3 +334,5 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 first window of commands (kept, with fingerprints), the next windows, the replay of the shortest sequence that differs (`from: "current"`, without keeps), and `bye`.
 [docs/transcripts/fault-retryable.txt](transcripts/fault-retryable.txt) is a fault replay: for each state, a `steps` of dry runs (`"points":"record"`) reports each command's outside calls, then a `steps` of items with
 `{"fail":1}`, each followed by the same command again as `from: "current"` (the retry that `retryable` asks for).
+[docs/transcripts/inter-park.txt](transcripts/inter-park.txt) is an interleaved replay of a one-state program: the dry run of A with the worlds before its calls, `start` with A held before its first call, B's `steps` beside it, `resume`, and `bye`;
+[docs/transcripts/inter-hang.txt](transcripts/inter-hang.txt) is the same pair against an adapter whose B blocks on what A holds: the `hung` reply, and the run ended.

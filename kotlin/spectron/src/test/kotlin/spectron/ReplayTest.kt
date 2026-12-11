@@ -199,4 +199,27 @@ class ReplayTest {
         val t = text(r, "inter", null)
         assertTrue("product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206\n" in t, t)
     }
+
+    @Test fun aDeclaredGiveUpIsCountedAndOneThatNeverHappensIsNamed() {
+        val declared = setOf("to_awaiting_payment", "to_payment_started", "to_payment_received", "to_payment_settled", "to_confirmed", "to_shipped", "to_error")
+        val r = Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed-env-cas", true, EnvWriter.CONDITIONAL), emptyMap(), bounds, aborts = declared)
+        assertNull(r.interleaved())
+        val t = text(r, "inter", null)
+        val line = t.lines().first { it.startsWith("declared give-ups (check.cue aborts): ") }
+        assertTrue(line.contains("to_shipped x") && line.contains("to_error x") && "never seen" !in line, line)
+    }
+
+    @Test fun declaredGiveUpsThatNeverHappenAreReported() {
+        val r = Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed", true), emptyMap(), bounds, aborts = setOf("to_error", "to_shipped"))
+        assertNull(r.interleaved())
+        assertTrue("declared give-ups (check.cue aborts): none happened in this run (declared: to_error, to_shipped)\n" in text(r, "inter", null))
+    }
+
+    @Test fun anInterleavedRunWithNoPairAndNoPreemptionPointProvesNothingAndIsAnError() {
+        // depth 0: no command is enabled to be A, so no pair is made
+        val r = Replay(Program.load(Path.of("flows/cancel/cancel.json")), CancelAdapter("cancel-fixed", true), emptyMap(), ReplayBounds(depth = 99, prefix = 0, suffix = 2))
+        val e = kotlin.test.assertFailsWith<ReplayError> { r.interleaved() }
+        assertTrue(e.message!!.startsWith("no pair was interleaved: no command within the prefix depth 0 makes an outside call to stop at ("), e.message)
+        assertTrue(e.message!!.endsWith("so there is no pair and no preemption point, and the row proves nothing"), e.message)
+    }
 }

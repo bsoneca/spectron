@@ -45,14 +45,31 @@ package spectron
 	fingerprint?: true
 	// the state after the command is kept, and its handle returned as `snap`
 	keep?: true
+	// with `points: "record"`: each call comes with the world the code holds just before it (`observe`), for the checks of the interleavings
+	observeCalls?: true
 }
 #Steps: {id: int, op: "steps", items: [...#Item], release?: [...int], ...}
 #Release: {id: int, op: "release", snaps: [...int], ...}
 #Bye: {id: int, op: "bye", ...}
+// capability `pause`: a command is started and held before its k-th outside call, another runs (a #Steps of one item, from "current"), and the first is resumed or aborted
+#Start: {
+	id: int, op: "start"
+	// the tool's number of the run, the same in the `resume` or `abort` that ends it
+	run: int
+	from: int | "current"
+	cmd: #Cmd
+	variant: string
+	now: #Int
+	// the number of the outside call (counting from 1) the command is held before
+	park: int & >=1
+	...
+}
+#Resume: {id: int, op: "resume", run: int, observe?: false, fingerprint?: true, keep?: true, ...}
+#Abort: {id: int, op: "abort", run: int, ...}
 // reserved: an adapter answers an error of kind `unsupported`, as it does to an op it does not know
-#Reserved: {id: int, op: "start" | "resume" | "abort" | "decide", ...}
+#Reserved: {id: int, op: "decide", ...}
 
-#Request: #Hello | #Open | #Variants | #Reset | #Observe | #Steps | #Release | #Bye | #Reserved
+#Request: #Hello | #Open | #Variants | #Reset | #Observe | #Steps | #Release | #Bye | #Start | #Resume | #Abort | #Reserved
 
 // ---- replies
 
@@ -64,8 +81,9 @@ package spectron
 #Reply: {kind: "applied"} | {kind: "refused" | "aborted" | "crashed", why: string}
 
 #Result: {
-	reply:        #Reply
-	calls?:       [...{label: string, ...}]
+	reply: #Reply
+	// with `observeCalls`: `observe` is the world just before the call (the call has not been made); `pausable: false`: the code cannot be held before this call
+	calls?:       [...{label: string, observe?: #Observed, pausable?: bool, ...}]
 	injected?:    string
 	observe?:     #Observed
 	fingerprint?: string
@@ -96,6 +114,15 @@ package spectron
 #ResetReply: {id: int, snap: int, fingerprint: string, observe: #Observed, ...}
 #ObserveReply: {id: int, observe: #Observed, ...}
 #StepsReply: {id: int, results: [...#Result], ...}
+// a command made no progress for the time the adapter waited: the run is over and the adapter holds no thread of it (`leaked`: one it could not end)
+#Hung: {who: "A" | "B", afterMs: int & >=0, leaked: bool}
+#HungReply: {id: int, hung: #Hung, ...}
+// `start` is answered by one of these: the command is held before the call (`observe`: the world the code holds there), or it made fewer calls than park and ended, or #HungReply
+#StartParkedReply: {id: int, run: int, parked: {label: string, call: int & >=1, ...}, observe: #Observed, ...}
+#StartFinishedReply: {id: int, run: int, finished: {reply: #Reply, calls: int & >=0, ...}, ...}
+// `resume` is answered by this or #HungReply
+#ResumeReply: {id: int, run: int, finished: #Result, ...}
+#AbortReply: {id: int, ok: true, leaked?: bool, ...}
 // the kinds this version names are: bad-request (a request the adapter cannot read or that is out of range or out of order), unsupported (an op or a capability it has not),
 // not-found (a name or a handle it does not know), internal (its own failure); the tool reads any other kind as an error too, and prints it
 #ErrorReply: {id: int, error: {kind: string, message: string, ...}, ...}

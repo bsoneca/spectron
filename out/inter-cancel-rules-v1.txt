@@ -1,6 +1,7 @@
 Replay of cancel-v1 against cancel_rules, rules v1 (flows/cancel-rules/cancel-rules.json), interleaved (one preemption)
 bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, replay depth 3 prefix + 2 suffix
 product states visited: 27 in the prefix search + 14 in suffixes; commands replayed: 684; pairs run: 3120, as 4980 pair x point runs (none pruned); A steps with no outside call: 206
+declared give-ups (check.cue aborts): none happened in this run (declared: to_awaiting_payment, to_confirmed, to_error, to_payment_received, to_payment_settled, to_payment_started, to_shipped)
 
 Verdict: DIFFERS (interleaved)
 

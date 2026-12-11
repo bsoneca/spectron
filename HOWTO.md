@@ -62,7 +62,7 @@ check: #Check & {
 A row is one command and what its report must show: `check` is `spec` (check 1), `seq` / `inter` / `fault` (check 2: sequential, one preemption,
 injected failures), `trace` (check 3) or `gaps`; `exit` is 0 conforms, 1 differs or violates; `contains` are lines the report must hold verbatim,
 `matches` are regular expressions over the whole report (`.` matches a line break); `args` are passed on (`["--depth", "8"]`); `all: true`
-lists every distinct difference of an interleaved run. Write a row's expected text from the first green run, not from a guess, and say in `note`
+lists every distinct difference of an interleaved run. An interleaved row needs an adapter that declares `pause` (docs/adapter-protocol.md): one that holds a command before an outside call while another runs. A code whose calls cannot all be held before (a runtime with no threads) declares them `pausable: false` and the report names the points that were not run. Write a row's expected text from the first green run, not from a guess, and say in `note`
 why it is what it is.
 
 Then export the rows to JSON, which is what a service's test suite reads (it has no `cue`), and commit it. `run.sh` fails when it differs:

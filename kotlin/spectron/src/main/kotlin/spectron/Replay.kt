@@ -63,6 +63,7 @@ class Stats {
     var retries = 0L         // fault mode: commands run again after a failure
     var reactionPairs = 0L   // (A, B) pairs where B answers an effect of A
     var reactionRuns = 0L    // reaction pairs x points (only those where A's effect was already made)
+    val giveUps = HashMap<String, Long>() // inter: how often each declared give-up (an env writer's abort, check.cue `aborts`) happened
 }
 
 /** The replay of check 2: sequential and interleaved (one preemption). */
@@ -83,6 +84,7 @@ class Replay(
 ) {
     val kernel = Kernel(program)
     val stats = Stats()
+    val declaredAborts: Set<String> get() = aborts
 
     init { Exclusions.refuse(program, exclude) }
 
@@ -173,6 +175,9 @@ class Replay(
         // a run that finished conforming with reactions declared must have run a reaction pair; one that stopped at a difference need not have got there
         if (failure == null && reactions.isNotEmpty() && stats.reactionRuns == 0L)
             throw ReplayError("reactions are declared (${reactions.joinToString { "${it.event} answers ${it.effect}" }}) but no reaction pair ran: no command of this code made the effect, so the row proves nothing about them")
+        // a run that found no difference and interleaved no pair at no point tried nothing
+        if (failure == null && stats.runs == 0L)
+            throw ReplayError("no pair was interleaved: no command within the prefix depth ${bounds.prefix} makes an outside call to stop at (${stats.noCall} A steps made none), so there is no pair and no preemption point, and the row proves nothing")
         return failure
     }
 
@@ -320,14 +325,21 @@ class Replay(
             .let { (who, kind) -> "${(if (who == "A") a else b).cmd.describe()}: specification $kind, code ${(if (who == "A") ran.ra else ran.rb).kind()}" }
 
     /** Runs the pair once, parked at the k-th call of A; the result as the report needs it. */
-    class Ran2(val ra: Reply, val rb: Reply, val observed: Projection, val mid: Projection)
+    class Ran2(val ra: Reply, val rb: Reply, val observed: Projection, val mid: Projection, val giveUps: List<String> = emptyList())
 
     fun runPairOnce(snap: Any, now: Int, a: Act, b: Act, k: Int): Ran2 {
         adapter.restore(snap)
         var mid: Projection? = null
         val r = scheduler.interleave(k, { p -> adapter.apply(a.cmd, now, a.variant, p) }, { adapter.apply(b.cmd, now, b.variant, Points.NONE) }, { mid = adapter.observe().project(exclude) })
         if (r.parkedAt == null) throw ReplayError("A made fewer outside calls than in its dry run (it was not parked at its call $k of ${a.cmd.describe()}): the code is nondeterministic, so the replay cannot say anything")
-        return Ran2(judged(a, reply(r.a)), judged(b, reply(r.b)), adapter.observe().project(exclude), mid!!)
+        val ra = reply(r.a); val rb = reply(r.b)
+        return Ran2(judged(a, ra), judged(b, rb), adapter.observe().project(exclude), mid!!, listOfNotNull(giveUp(a, ra), giveUp(b, rb)))
+    }
+
+    /** The env event whose writer gave up and check.cue declares it may (`aborts`); null for any other reply. */
+    private fun giveUp(act: Act, reply: Reply): String? {
+        val c = act.cmd
+        return if (reply is Reply.Aborted && c is Cmd.Env && c.event in aborts) c.event else null
     }
 
     /** A row that sat in a `stays` state while A was parked (after B) and is in another at the end: "<property>: <ref> left <state> for <state>". */
@@ -344,6 +356,7 @@ class Replay(
         val ran = try { runPairOnce(snap, world.now.toInt(), a, b, k) } catch (h: SchedulerHang) {
             return InterFailure(PairKind.HANG, prefix, a, b, k, label, h.message ?: "hang", reaction = reaction)
         }
+        for (e in ran.giveUps) stats.giveUps.merge(e, 1L, Long::plus)
         val all = serials(world, a, b, ran.ra, ran.rb, ran.observed, causal = reaction != null)
         val conforming = all.firstOrNull { it.conforms }
         val worldIsSerial = ran.ra !is Reply.Crashed && ran.rb !is Reply.Crashed && all.any { it.world.project(exclude) == ran.observed }

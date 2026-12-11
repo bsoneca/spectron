@@ -7,9 +7,9 @@
 //                                                               (or, with --strict or --max-not-covered, steps that are not covered), 2 an error, a trace of no rows, or a capped world set
 //   spectron oracle <program.json> [--table <t.jsonl>] [--out <file>]
 //                                                               pronto's runtime asked every question of the table; exit 0 agree, 1 differ
-//   spectron replay --spec <program.json> --mode seq|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
-//                   [--depth n] [--prefix n] [--suffix n] [--adapter-timeout <ms>] [--skip-unsupported] [--permissions]
-//                                                               check 2, sequential or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
+//   spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
+//                   [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--skip-unsupported] [--permissions]
+//                                                               check 2, sequential, interleaved (one preemption) or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
 //                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run, 3 a row
 //                                                               the adapter cannot run and --skip-unsupported said to skip
 //   spectron --version
@@ -42,10 +42,10 @@ const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions
        spectron table <program.json> --out <file> [--permissions]
        spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--permissions]
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
-       spectron replay --spec <program.json> --mode seq|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
-                       [--depth n] [--prefix n] [--suffix n] [--adapter-timeout <ms>] [--skip-unsupported] [--permissions]
+       spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
+                       [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--skip-unsupported] [--permissions]
        spectron --version
-(interleaved rows, gaps and the oracle's JVM twin run on the JVM kernel today: see README.md)`;
+(gaps and the oracle's JVM twin run on the JVM kernel today: see README.md)`;
 
 class UsageError extends Error {}
 
@@ -175,7 +175,7 @@ async function replay(args: string[]): Promise<number> {
     giveUp("run", "read");
     if (options.has("--permissions")) console.error(permissionLine());
     const result = await runSession(session, {
-      program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: { transport }, timeoutMs, skipUnsupported: options.has("--skip-unsupported"),
+      program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: { transport }, timeoutMs, skipUnsupported: options.has("--skip-unsupported"), all: options.has("--all"),
     });
     for (const w of result.warnings) console.error(`warning: ${w}`);
     if (files) files.write(result.text); else if (parent) console.error(result.text.trimEnd());

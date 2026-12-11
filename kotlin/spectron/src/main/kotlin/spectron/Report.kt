@@ -18,6 +18,7 @@ object ReplayReport {
             ", replay depth ${when (mode) { "seq" -> rb.depth.toString(); "fault" -> "${rb.prefix} prefix"; else -> "${rb.prefix} prefix + ${rb.suffix} suffix" }}")
         if (r.excludes.isNotEmpty()) appendLine("not compared: ${r.excludes.entries.joinToString("; ") { (m, f) -> "$m.${f.joinToString(",")}" }}")
         appendLine(counts(r, mode))
+        if (mode == "inter" && r.declaredAborts.isNotEmpty()) appendLine(giveUps(r))
         appendLine()
         when (failure) {
             null -> appendLine("Verdict: CONFORMS (no difference within the bounds)")
@@ -41,6 +42,15 @@ object ReplayReport {
                 "pairs run: ${s.pairs}, as ${s.runs} pair x point runs (none pruned); A steps with no outside call: ${s.noCall}" +
                 (if (r.reactions.isEmpty()) "" else "; reaction pairs: ${s.reactionPairs}, as ${s.reactionRuns} runs")
         }
+    }
+
+    /** The give-ups check.cue declares (`aborts`), and which of them this run saw: a declaration nothing used is a claim nothing tested. */
+    private fun giveUps(r: Replay): String {
+        val seen = r.declaredAborts.sorted().filter { (r.stats.giveUps[it] ?: 0L) > 0L }
+        val never = r.declaredAborts.sorted().filter { (r.stats.giveUps[it] ?: 0L) == 0L }
+        val head = "declared give-ups (check.cue aborts): "
+        return if (seen.isEmpty()) head + "none happened in this run (declared: ${never.joinToString(", ")})"
+        else head + seen.joinToString("; ") { "$it x${r.stats.giveUps[it]}" } + if (never.isEmpty()) "" else "; declared and never seen: ${never.joinToString(", ")}"
     }
 
     private fun StringBuilder.fault(r: Replay, f: FaultFailure) {

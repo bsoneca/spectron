@@ -273,7 +273,7 @@ echo
 echo "== the binary against a scripted adapter: each way an adapter can go wrong is exit 2 naming the step, never a pass, never a hang, and no process is left"
 fake() { # <mode> <tag> [extra adapter args]: the command line that starts the scripted adapter
   local mode="$1" tag="$2"; shift 2
-  echo "$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --mode $mode --tag $tag $*"
+  echo "$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ${tprog:-ts/tests/programs/chain.json} --mode $mode --tag $tag $*"
 }
 for pair in "bad-version|the handshake (hello)|the major versions differ" "garbage|sequential replay|the channel carries protocol lines only" "wrong-id|sequential replay|the request waiting is" "die|sequential replay|ended its output before it answered steps" \
             "truncated|sequential replay|not JSON" "flaky|sequential replay|observe after reset is not what reset reported" "error-reply|sequential replay|refused steps" "hang|sequential replay|did not answer steps"; do
@@ -308,23 +308,26 @@ echo "ok   replay, once its adapter runs, may read nothing, write nothing and st
 echo
 echo "== the protocol: the worked transcripts are what the binary and the scripted adapter say today, and every line is what schema/adapter.cue says it is"
 # docs/transcripts/<name>.txt: each request (> ) with its reply (< ), as the binary and the scripted adapter exchanged them (a tee on each side of the adapter, the lines paired in order)
-transcript() { # <name> <the scripted adapter's extra arguments> -- <the replay's arguments>
-  local name="$1" extra="$2"; shift 3
+transcript() { # <name> <the scripted adapter's extra arguments> -- <the replay's arguments>; the program is $tprog (default: the chain)
+  local name="$1" extra="$2" prog="${tprog:-ts/tests/programs/chain.json}"; shift 3
   rm -f "$work/$name.in" "$work/$name.out"
-  "$spectron" replay --spec ts/tests/programs/chain.json --adapter fake --adapter-channel stdio --adapter-cmd "sh -c 'tee $work/$name.in | $(fake none "spectron-fake-$$-$name" $extra) | tee $work/$name.out'" --out "$work/$name.report.txt" "$@" >/dev/null 2>&1 || true
+  "$spectron" replay --spec "$prog" --adapter fake --adapter-channel stdio --adapter-cmd "sh -c 'tee $work/$name.in | $(fake "${tmode:-none}" "spectron-fake-$$-$name" $extra) | tee $work/$name.out'" --out "$work/$name.report.txt" "$@" >/dev/null 2>&1 || true
   paste -d'\n' <(sed 's/^/> /' "$work/$name.in") <(sed 's/^/< /' "$work/$name.out") >"$work/$name.transcript.txt"
   cmp -s "$work/$name.transcript.txt" "docs/transcripts/$name.txt" || { echo "FAIL: docs/transcripts/$name.txt is not what the binary and the scripted adapter exchange"; diff "docs/transcripts/$name.txt" "$work/$name.transcript.txt" | head -4 | cut -c1-200; exit 1; }
 }
 printf '%s\n' '{"replay":{"depth":2},"faults":{"Port.a":{"after":"retryable"}}}' >"$work/transcript-fault.check.json"
 transcript seq-defect "--refuse ack" -- --mode seq --depth 4
 transcript fault-retryable "--calls Port.a" -- --mode fault --check "$work/transcript-fault.check.json"
+pausing="--caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a"
+tprog=ts/tests/programs/race.json transcript inter-park "$pausing" -- --mode inter --depth 9 --prefix 0 --suffix 0
+tprog=ts/tests/programs/race.json tmode=deadlock transcript inter-hang "$pausing" -- --mode inter --depth 9 --prefix 0 --suffix 0
 echo "ok   docs/transcripts/*.txt are current"
-for f in seq-defect fault-retryable; do
+for f in seq-defect fault-retryable inter-park inter-hang; do
   jq -Rrn '[inputs] as $l | range(0; $l | length; 2) | ($l[.][2:] | fromjson | .op) as $op | ($l[. + 1][2:]) as $r
-    | (if ($r | fromjson | has("error")) then "ErrorReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
+    | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
   sed -n 's/^> //p' "docs/transcripts/$f.txt" >"$work/$f.requests.jsonl"
   cue vet -c -d '#Request' schema/adapter.cue "$work/$f.requests.jsonl"
-  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply ErrorReply; do
+  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply HungReply StartParkedReply StartFinishedReply ResumeReply AbortReply ErrorReply; do
     awk -F'\t' -v d="$def" '$1 == d { print $2 }' "$work/$f.replies.tsv" >"$work/$f.$def.jsonl"
     [[ -s "$work/$f.$def.jsonl" ]] && cue vet -c -d "#$def" schema/adapter.cue "$work/$f.$def.jsonl"
   done
@@ -525,8 +528,32 @@ printf '{"spec":"%s","covers":{"order":"all"}}\n' "$work/quote-spec.txt" >"$work
 { ! grep -q 'QUOTEDWORD' "$work/quote.err" && grep -q 'not JSON' "$work/quote.err"; } || { echo "FAIL: an error quotes the program a header points to"; cat "$work/quote.err"; exit 1; }
 echo "ok   an error does not quote the file a trace header points to"
 echo
+echo "== interleavings: a command that blocks on what a held one holds is a finding, and the adapters that lie about holding a command"
+# the code under one lock held across a whole command (cancel-fixed-locked): a pair at a point is a deadlock. In process and through the adapter protocol the row ends with exit 1, HANG, the pair and the point,
+# within the limit, with the same report; no process of the host is left, and the host has no thread of the run left (its own unit tests say that thread by thread)
+lock_tag="spectron-host-locked-$$"
+lock_cmd="$java -Xmx2g -Dspectron.tag=$lock_tag -jar $host_jar"
+jc=0; "$java" -cp "$CP" spectron.CliKt replay --adapter cancel-fixed-locked --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --out "$work/locked.jvm.txt" >/dev/null 2>"$work/locked.jvm.err" || jc=$?
+bc=0; "$spectron" replay --adapter cancel-fixed-locked --adapter-cmd "$lock_cmd" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --out "$work/locked.bin.txt" >/dev/null 2>"$work/locked.bin.err" || bc=$?
+[[ "$jc" == 1 && "$bc" == 1 ]] || { echo "FAIL: a pair that deadlocks: exit $jc in process and $bc through the adapter protocol, wanted 1"; tail -3 "$work/locked.jvm.err" "$work/locked.bin.err"; exit 1; }
+grep -qE '^HANG: B made no progress for [0-9]+ ms$' "$work/locked.bin.txt" || { echo "FAIL: the deadlock is not reported as a HANG naming B"; head -30 "$work/locked.bin.txt"; exit 1; }
+sed '/^Adapter: /d' "$work/locked.bin.txt" | cmp -s - "$work/locked.jvm.txt" || { echo "FAIL: the deadlock report differs between the two paths"; diff <(sed '/^Adapter: /d' "$work/locked.bin.txt") "$work/locked.jvm.txt" | head -6; exit 1; }
+! pgrep -f -- "spectron.tag=$lock_tag" >/dev/null || { echo "FAIL: the host of a deadlocked pair is still running"; pgrep -fl -- "spectron.tag=$lock_tag"; exit 1; }
+echo "ok   a pair that deadlocks (B blocks on the lock A holds): exit 1, $(grep -m1 '^HANG: ' "$work/locked.bin.txt"), the same report on both paths, no host process left"
+# the scripted adapter's lies about holding a command (docs/adapter-protocol.md, Trust): each is exit 2 or a difference where the tool can tell, and two cannot be told
+printf '%s\n' '{"replay":{"depth":9,"interleave":{"prefix":2,"suffix":2}},"reactions":[{"effect":"charge","event":"receipt"}],"aborts":["expire"]}' >"$work/race.check.json"
+for lie in "park-ran-call||2|is not the one its dry run held just before that call" "wrong-point||2|it did not stop where it was told to" "never-park||2|made fewer outside calls than in its dry run" \
+           "deadlock||1|HANG: B made no progress" "deadlock-silent||2|did not answer steps" "same-observation||1|matches no serial order" "b-before-park|--early-effects|1|matches no serial order" \
+           "resume-unasked|--early-effects|0|Verdict: CONFORMS"; do
+  IFS='|' read -r mode extra want text <<<"$lie"; tag="spectron-fake-$$-lie-$mode"; code=0
+  "$spectron" replay --adapter fake --adapter-cmd "$(tprog=ts/tests/programs/race.json fake "$mode" "$tag" --caps snapshot,points,pause,fault,fingerprint,batch,variants --calls Port.a,Port.b $extra)" --spec ts/tests/programs/race.json --mode inter --depth 9 --prefix 2 --adapter-timeout 4000 --check "$work/race.check.json" --out "$work/lie-$mode.txt" >/dev/null 2>"$work/lie-$mode.err" || code=$?
+  { [[ "$code" == "$want" ]] && grep -qF -- "$text" "$work/lie-$mode.txt" "$work/lie-$mode.err"; } || { echo "FAIL: the lie $mode: exit $code, wanted $want with: $text"; head -5 "$work/lie-$mode.err"; exit 1; }
+  ! pgrep -f -- "--tag $tag" >/dev/null || { echo "FAIL: the lie $mode: the adapter is still running"; exit 1; }
+  echo "ok   lie $mode: exit $code ($text), no process left"
+done
+echo
 echo "== 3. every row of the verdict table"
-table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0; sum_rjvm=0; sum_rbin=0; heavy_rjvm=0; heavy_rbin=0; heavy_name=""
+table=(); counts=(); failed=0; sum_jvm=0; sum_bin=0; sum_rjvm=0; sum_rbin=0; heavy_rjvm=0; heavy_rbin=0; heavy_name=""; sum_ijvm=0; sum_ibin=0; heavy_ijvm=0; heavy_ibin=0; heavy_iname=""; inter_rows=0
 for flow in "${flows[@]}"; do
   json="flows/$flow/check.json"   # the committed export (step 1 checked it is what `cue export` gives): the same file SpectronSuite reads
   for name in $(jq -r '.expect | keys_unsorted[]' "$json"); do
@@ -554,7 +581,7 @@ for flow in "${flows[@]}"; do
     secs="$(since "$t0" "$t1" 1)"
     problems=()
     bin_secs="-"
-    if [[ "$check" == seq || "$check" == fault ]]; then
+    if [[ "$check" == seq || "$check" == fault || "$check" == inter ]]; then
       # the same row through the adapter protocol: the binary decides (the model, the enumeration, the comparison, the verdict) and the JVM adapter host answers for the code under test.
       # The JVM kernel's in-process replay above is the reference: the binary's exit status and report are its, byte for byte, and the binary gives the same report on two more runs
       mkdir -p "$work/bin"; bout="$work/bin/$name.txt"; rm -f "$bout"
@@ -572,8 +599,14 @@ for flow in "${flows[@]}"; do
           cmp -s "$bout" "$work/bin/$name.$i.txt" || problems+=("binary through the adapter: run $i of the row gave a different report")
         done
       fi
-      sum_rjvm="$(jq -n --argjson a "$sum_rjvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_rbin="$(jq -n --argjson a "$sum_rbin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
-      if jq -en --argjson a "$secs" --argjson b "$heavy_rjvm" '$a > $b' >/dev/null; then heavy_rjvm="$secs"; heavy_rbin="$bin_secs"; heavy_name="$name"; fi
+      if [[ "$check" == inter ]]; then
+        inter_rows=$((inter_rows + 1))
+        sum_ijvm="$(jq -n --argjson a "$sum_ijvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_ibin="$(jq -n --argjson a "$sum_ibin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
+        if jq -en --argjson a "$secs" --argjson b "$heavy_ijvm" '$a > $b' >/dev/null; then heavy_ijvm="$secs"; heavy_ibin="$bin_secs"; heavy_iname="$name"; fi
+      else
+        sum_rjvm="$(jq -n --argjson a "$sum_rjvm" --argjson b "$secs" '(($a + $b) * 10 | round) / 10')"; sum_rbin="$(jq -n --argjson a "$sum_rbin" --argjson b "$bin_secs" '(($a + $b) * 10 | round) / 10')"
+        if jq -en --argjson a "$secs" --argjson b "$heavy_rjvm" '$a > $b' >/dev/null; then heavy_rjvm="$secs"; heavy_rbin="$bin_secs"; heavy_name="$name"; fi
+      fi
     fi
     if [[ "$check" == spec || "$check" == oracle || "$check" == trace ]]; then
       # the same row on the binary: its exit status and its report (text, and for a spec row the JSON beside it) are the JVM kernel's, byte for byte (but the lines named at port_normalize);
@@ -692,6 +725,7 @@ row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
 printf '%-30s | %-22s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary)"
 printf '%s\n' "${table[@]}"
 echo "spec, trace and oracle rows, which both implementations ran: the JVM kernel $sum_jvm s, the binary $sum_bin s"
+echo "$inter_rows inter rows, in process on the JVM and through the adapter protocol on the binary: $sum_ijvm s and $sum_ibin s; the heaviest, $heavy_iname: $heavy_ijvm s and $heavy_ibin s"
 echo "seq and fault rows, in process on the JVM and through the adapter protocol on the binary (each is its own start of the JVM): $sum_rjvm s and $sum_rbin s; the heaviest, $heavy_name: $heavy_rjvm s and $heavy_rbin s, $(jq -n --argjson a "$heavy_rjvm" --argjson b "$heavy_rbin" '($b / $a * 100 | round) / 100')x"
 jq -en --argjson a "$heavy_rjvm" --argjson b "$heavy_rbin" '$b <= $a * 1.5' >/dev/null || echo "note: the heaviest row through the adapter protocol takes more than 1.5x the in-process replay (the run was not alone on the machine, or the batch is too small)"
 echo
