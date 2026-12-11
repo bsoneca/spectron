@@ -101,7 +101,7 @@ class Scheduler(private val waitMs: Long = 2000) {
         } finally {
             // a parked A is cancelled first: it leaves its port with Cancelled and lets go of what it holds, so that a B waiting for it can go on and end;
             // then the threads are interrupted, A before B, and joined
-            if (parked.get()) { cancelled.set(true); toA.offer(false, waitMs, TimeUnit.MILLISECONDS) }
+            if (parked.get()) { cancelled.set(true); toA.offer(false, waitMs, TimeUnit.MILLISECONDS); thread.join(waitMs) } // a cancelled A ends on its own before any interrupt (see HeldRun.unwind)
             for (t in listOf(thread) + bThreads) endThread(t, waitMs)
             if ((bThreads + thread).any { it.isAlive } || kept.get()) throw KeptRunning("a command went on running after the run was given up")
         }

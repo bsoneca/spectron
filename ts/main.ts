@@ -12,6 +12,8 @@
 //                                                               check 2, sequential, interleaved (one preemption) or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
 //                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run, 3 a row
 //                                                               the adapter cannot run and --skip-unsupported said to skip
+//   spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]
+//                                                               the conformance kit: a scripted session checks the adapter's protocol behaviour, one line a check; exit 0 all pass, 1 a failure, 2 not run
 //   spectron --version
 //
 // `--permissions` (on spec, table, trace, oracle and replay) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read, write or start a process.
@@ -36,6 +38,7 @@ import { CheckError, parseCheck } from "./flowcheck.ts";
 import { connectAdapter, MODES, openSession, ReplayError, runSession } from "./replaycmd.ts";
 import type { Mode } from "./replaycmd.ts";
 import { check3 } from "./tracereport.ts";
+import { adapterTest, BUILT_IN_PROGRAM } from "./adaptertest.ts";
 import { dirname, normalize, relative, resolve, sep } from "node:path";
 
 const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions]
@@ -44,6 +47,7 @@ const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
        spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
                        [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--permissions]
+       spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]
        spectron --version
 (gaps and the oracle's JVM twin run on the JVM kernel today: see README.md)`;
 
@@ -116,6 +120,30 @@ async function trace(args: string[]): Promise<number> {
     files?.fail(e instanceof Error ? e.message : String(e));
     throw e;
   }
+}
+
+/** The conformance kit: a scripted session against an adapter, one line a check (docs/adapters.md). Exit 0 every check passed, 1 one failed, 2 the kit could not run. */
+async function adapterTestVerb(args: string[]): Promise<number> {
+  const { options } = parse(args, ["--adapter-cmd", "--adapter", "--program", "--adapter-channel", "--adapter-timeout", "--hang-ms", "--only"], [], 0);
+  const cmd = options.get("--adapter-cmd");
+  if (cmd === undefined) throw new UsageError("adapter-test needs --adapter-cmd \"<command>\": the adapter to test");
+  const number = (name: string, dflt: number): number => {
+    const v = options.get(name);
+    if (v === undefined) return dflt;
+    if (!/^[0-9]+$/.test(v) || Number(v) === 0) throw new UsageError(`${name} needs a number of milliseconds above 0, not ${v}`);
+    return Number(v);
+  };
+  const channel = options.get("--adapter-channel") ?? "pipes";
+  if (channel !== "pipes" && channel !== "stdio") throw new UsageError(`--adapter-channel is pipes or stdio, not ${channel}`);
+  const programPath = options.get("--program");
+  let programText = BUILT_IN_PROGRAM;
+  if (programPath !== undefined) {
+    try { programText = Deno.readTextFileSync(programPath); } catch (e) { throw new ProgramError(`${programPath}: cannot read the program: ${e instanceof Error ? e.message : e}`); }
+  }
+  return await adapterTest({
+    adapterCmd: cmd, adapter: options.get("--adapter") ?? null, channel, programText, programName: programPath ?? "the built-in program (machine m)",
+    timeoutMs: number("--adapter-timeout", 10000), hangMs: number("--hang-ms", 2000), only: (options.get("--only") ?? "").split(",").filter((x) => x !== ""),
+  }, (line) => say(line + "\n"));
 }
 
 /** Check 2, one row: the code behind an adapter, run on every command sequence (or with each declared outside call failing). The adapter is the only process this one starts. */
@@ -203,7 +231,7 @@ async function main(args: string[]): Promise<number> {
     return 0;
   }
   // only `replay` starts a process, and it is the adapter: every other verb gives that right up before it does anything
-  if (verb !== "replay") giveUp("run");
+  if (verb !== "replay" && verb !== "adapter-test") giveUp("run");
   if (verb === "_rules-sidecar") {
     giveUp("write");
     await serve();
@@ -259,10 +287,17 @@ async function main(args: string[]): Promise<number> {
   }
   if (verb === "trace") return await trace(rest);
   if (verb === "replay") return await replay(rest);
+  if (verb === "adapter-test") {
+    // exit 2 is "the kit could not run": a command line it cannot use is that too
+    try { return await adapterTestVerb(rest); } catch (e) {
+      if (e instanceof UsageError) { console.error(`error: ${e.message}`); return 2; }
+      throw e;
+    }
+  }
   if (verb === "gaps") {
     throw new UsageError(`${verb} is not a verb of this binary: it runs on the JVM kernel today (README.md says which checks run where)`);
   }
-  if (["check", "explain", "affected", "spec-diff", "gen", "equiv", "adapter-test", "lower"].includes(verb)) {
+  if (["check", "explain", "affected", "spec-diff", "gen", "equiv", "lower"].includes(verb)) {
     throw new UsageError(`${verb} is not available in this version`);
   }
   throw new UsageError(`unknown verb ${verb}`);

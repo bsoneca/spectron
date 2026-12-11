@@ -138,6 +138,9 @@ class HeldRun(private val waitMs: Long, private val observe: () -> World) {
         // a held A is cancelled first: it unwinds at its port and lets go of what it holds, so that a B waiting for it can go on and end
         val held = parked
         if (held) { cancelled.set(true); toA.offer(false, waitMs, TimeUnit.MILLISECONDS) }
+        // a cancelled A ends on its own: the call it was held at may be on another thread (a suspend port that resumed on the storage's thread), and an interrupt sent
+        // while A waits for that thread would reach the command as an ordinary failure, which it may turn into a reply; it is interrupted only if it does not end
+        if (held && a != null) a.join(waitMs)
         if (a != null) endThread(a, waitMs)
         if (b != null) endThread(b, waitMs)
         val left = listOfNotNull(a, b).any { it.isAlive } || kept.get()

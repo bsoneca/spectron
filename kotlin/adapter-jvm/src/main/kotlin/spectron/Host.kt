@@ -79,7 +79,7 @@ class Host(
         while (true) {
             val line = reader.readLine() ?: return 0
             if (line.isBlank()) continue
-            var id: Long = -1
+            var id: Long? = null
             val reply = ByteArrayOutputStream(512)
             try {
                 val req = try { mapper.readTree(line) } catch (e: Exception) { throw BadRequest("not JSON: ${e.message}") }
@@ -96,7 +96,7 @@ class Host(
                     "variants" -> variants(req, gen)
                     "reset" -> { noRun("reset"); reset(gen) }
                     "steps" -> steps(req, gen)
-                    "release" -> { release(req["snaps"]); gen.writeBooleanField("ok", true) }
+                    "release" -> { release(req["snaps"] ?: throw BadRequest("release has snaps, a list")); gen.writeBooleanField("ok", true) }
                     "observe" -> { val w = current().observe(); if (held == null) lastObs = w; gen.writeFieldName("observe"); observe(gen, w) }
                     "start" -> start(req, gen)
                     "resume" -> resume(req, gen)
@@ -116,10 +116,12 @@ class Host(
         }
     }
 
-    private fun errorReply(id: Long, kind: String, message: String): ByteArrayOutputStream {
+    /** `id` is null for a line that is no request with an integer id: the reply cannot name a request, and says so. */
+    private fun errorReply(id: Long?, kind: String, message: String): ByteArrayOutputStream {
         val b = ByteArrayOutputStream()
         val g = json.createGenerator(b)
-        g.writeStartObject(); g.writeNumberField("id", id)
+        g.writeStartObject()
+        if (id == null) g.writeNullField("id") else g.writeNumberField("id", id)
         g.writeObjectFieldStart("error"); g.writeStringField("kind", kind); g.writeStringField("message", message); g.writeEndObject()
         g.writeEndObject(); g.close()
         return b
@@ -187,6 +189,7 @@ class Host(
 
     /** A handle the host does not hold is ignored: a release is of a handle the tool does not need; the handle a held run was started from is not released. */
     private fun release(snaps: JsonNode?) {
+        if (snaps != null && !snaps.isArray) throw BadRequest("snaps is a list of handles")
         snaps?.forEach {
             val h = it.asLong()
             if (held != null && h == heldFrom) throw BadRequest("the handle $h is the one the held run was started from: it is not released while the run is held")
@@ -196,7 +199,7 @@ class Host(
 
     private fun steps(req: JsonNode, g: JsonGenerator) {
         val a = current()
-        val items = req["items"] ?: throw BadRequest("steps has items")
+        val items = req["items"]?.takeIf { it.isArray } ?: throw BadRequest("steps has items, a list")
         val run = held
         if (run != null) { sideItem(a, run, items, g); release(req["release"]); return }
         g.writeArrayFieldStart("results")

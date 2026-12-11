@@ -55,11 +55,14 @@ as though it had. An adapter that skips a command, replays a recording, or repor
 - A request that fails is answered `{"id": n, "error": {"kind": "<kind>", "message": "<text>"}}`. The kinds are `bad-request` (a request the adapter cannot read, or whose values are out of range, or
   that comes out of order: an `observe` before `open`), `unsupported` (an op the adapter does not know or that is reserved, or a capability it does not declare), `not-found` (a name or a handle it
   does not hold) and `internal` (its own failure). The tool reads any other kind as an error too, and prints it. Any error reply ends the run with exit status 2, naming the step, the op and the message.
+  A line the adapter cannot read as a request (not JSON, not an object, or an object with no integer `id`) is answered `{"id": null, "error": {"kind": "bad-request", "message": "<text>"}}`: the reply cannot
+  name a request, so its `id` is `null`, and the adapter goes on. Before `hello` every op but `hello` is `bad-request`. A request whose `id` is not an integer within ±2^53 − 1 is the same.
 - **Unknown names.** A receiver ignores what it does not know: an adapter ignores a field of a request it does not know, and the tool ignores a field of a reply it does not know and a capability
   it does not know. An op the adapter does not know is answered with an error of kind `unsupported`; it does not end the adapter. (A later minor version may add fields and capabilities; a reader that ignores
   them keeps working.)
 - **Versions.** The protocol is named `spectron-adapter/<major>` or `spectron-adapter/<major>.<minor>`. The tool sends `spectron-adapter/1`. An adapter replies `spectron-adapter/1` or `spectron-adapter/1.<n>`; the
-  tool accepts both, and refuses any other major version (exit 2 at the handshake). An adapter accepts `spectron-adapter/1` and `spectron-adapter/1.<n>` from the tool.
+  tool accepts both, and refuses any other major version (exit 2 at the handshake). An adapter accepts `spectron-adapter/1` and `spectron-adapter/1.<n>` from the tool; a `hello` that asks for another
+  major version is answered with an error of kind `bad-request` (the adapter goes on: a later `hello` of a version it speaks is answered).
 - **Values.** Every number in a message is an integer in ±2^53 − 1 written without a fraction or an exponent (`7`, never `7.0`, `7e0`, `"7"`). A field's or a payload's value is an integer or a boolean,
   and nothing else: a string where an integer is observed is not equal to it, and is an error. An absent value (`int?`, `bool?`) is **left out** of `fields` and `payload`, never written as `null`; a `null` there
   is an error. Names (a row's `m/1`, a state, an effect, a label) are strings, compared exactly.
@@ -124,7 +127,7 @@ An adapter declares what it can do; a row is run only when the adapter declares 
 | `points` | an item's `points` is honoured: the code's outside calls are reported (`record`) and the k-th can be failed (`{fail:k}`) | `fault`, `inter` |
 | `fault` | a failed outside call surfaces in the code as the failure of that call, and the code's reply says what happened | `fault` |
 | `pause` | the code can be held before an outside call while another command runs, and resumed or given up (`start`, `resume`, `abort`) | `inter` |
-| `changes` | an item may ask `"observe":"changes"`: the result carries what differs from the world the item started from, and the digest of the whole world (see The digest of a world) | optional; an adapter without it is sent `observe: true` |
+| `changes` | an item may ask `"observe":"changes"`: the result carries what differs from the world the item started from, and the digest of the whole world (see The digest of a world) | optional; an adapter without it is never sent `observe: "changes"`: the tool leaves `observe` out and the result carries the whole world |
 | `fingerprint` | the code's own state, as a text, can be asked for: it keeps two states apart that look alike from outside | optional |
 | `batch` | an adapter that serves `steps` with several items | optional; an adapter without it is sent one item at a time |
 | `variants` | the `variants` op: the real inputs behind one command | optional |
@@ -141,7 +144,7 @@ An adapter without `changes` is asked for the whole world each time. An adapter 
 ```
 
 Selects the adapter of the session, and the code mutant if any. The adapter builds a fresh instance of the code under test. An adapter or a mutant it does not serve is an error of kind `not-found`.
-`observe`, `reset`, `steps` and `variants` before `open` are errors of kind `bad-request`. Another `open` replaces the instance and drops its handles.
+`observe`, `reset`, `steps`, `variants`, `start`, `resume` and `abort` before `open` are errors of kind `bad-request`. Another `open` replaces the instance and drops its handles.
 
 ### `reset`
 
@@ -192,7 +195,7 @@ An **item** says: from this state, give the code this command, and tell me this 
 | `from` | a snapshot handle: restore the code to it before the command; or `"current"`: the state the previous item of this request left |
 | `cmd` | the command: `{"create":{"machine","key","input","state"?}}`, `{"send":{"machine","key","event","payload"}}`, `{"env":{"machine","key","event"}}` or `{"advance":<instant>}` |
 | `variant` | the variant of `variants`, `""` when none |
-| `now` | the instant of the specification's clock when the command is given (before it: an `advance` carries its target in `cmd`): the code's clock reads it. An integer from 0 to 2^31 − 1; another is `bad-request` |
+| `now` | the instant of the specification's clock when the command is given (before it: an `advance` carries its target in `cmd`): the code's clock reads it. An integer from 0 to 2^31 − 1; another is `bad-request`. Every item and every `start` carries it, so an adapter never needs to know the instant a fresh instance starts at (the program's `bounds.clock[0]`, else 0) |
 | `points` | `"none"`: run it. `"record"`: run it and report the outside calls it makes, in order. `{"fail":k}`: the k-th outside call (counting from 1) fails **before it reaches the outside**, and the command runs on from there as the code does |
 | `observe` | `false` when the world is not wanted after the command; `"changes"` when only what differs from the world the item started from is wanted, with the digest of the whole world (capability `changes`; see The digest of a world); absent: the whole world is |
 | `fingerprint` | `true` when the code's fingerprint after the command is wanted |
@@ -285,7 +288,8 @@ digest  970baf354f3b5da1cccdfb077a4a313d29042e12690476921e763878da752d84
 < {"id":7,"ok":true}
 ```
 
-Drops snapshot handles that are no longer needed. The adapter's memory is bounded by the handles the tool still holds.
+Drops snapshot handles that are no longer needed. The adapter's memory is bounded by the handles the tool still holds. A handle that is not held (never given, or already released) is ignored: the reply
+is `{"ok": true}`. An item that names a released handle in `from` is `not-found`.
 
 ### `bye`
 
@@ -334,7 +338,7 @@ any command. **No failure is injected into a held run**: neither `start` nor B's
 **While a run is held** the tool sends: `steps` for B (one item with `"from":"current"`, `"points":"none"`, no `keep`, `observe` `false` or absent; the code is in the state A's partial run left, with no restore), optionally
 `observe` (it must show the world `parked` showed), then exactly one `resume` or one `abort`. `reset`, `open` and a second `start` are `bad-request` while a run is held, as is a `steps` of anything but that one item,
 and a `release` of the handle the held run was started from (`from`), which the run's state may still need: the adapter keeps it and answers `bad-request`. `release` of another handle, `variants` and `bye` may come
-(`bye` gives the run up first). **The tool alone decides the order**: the adapter never resumes, gives up or runs anything on its own, apart from unwinding after a `hung` reply and when the tool ends. At most one run is held.
+(`bye` gives the run up first). **The tool alone decides the order**: the adapter never resumes, gives up or runs anything on its own, apart from unwinding after a `hung` reply and when the tool ends. At most one run is held. A `resume` or `abort` that names a run that is not held (never started, finished, or given up) is `not-found`.
 
 **B's reply** is one of: `{"results": [<result>]}`, B's item run to its end, with `observe` (the world while A is held: the *midpoint*), or `{"blocked": {"afterMs": t}}`: B made no progress for `hangMs` while A was held. A command
 that waits for a lock, a row or a connection A holds is not hung: it is **blocked**, and is left waiting. The tool then sends `resume` (never `abort`); see below. A `hung` is never B's reply to a `steps`.
@@ -401,8 +405,11 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 
 ## Writing an adapter
 
+[docs/adapters.md](adapters.md) walks through one, the Python adapter in [adapters/python](../adapters/python), step by step. In short:
+
 1. Open the files named by `SPECTRON_ADAPTER_REQUESTS` (read) and `SPECTRON_ADAPTER_REPLIES` (write) if they are set, else use stdin and stdout. Read a line, answer it with one line, flush after each.
-   Print nothing else on the channel; the code under test may log to stderr, and to stdout on pipes. End when the tool does (watch your parent), and within two seconds of `bye`.
+   Print nothing else on the channel; the code under test may log to stderr, and to stdout on pipes (on stdio, point the process's stdout at stderr once the protocol has its own copy of the descriptor).
+   End when the tool does (watch your parent: a thread that polls it works even while the code under test blocks the rest of the process), and within two seconds of `bye`.
 2. Answer `hello` with `protocol: "spectron-adapter/1"` and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
    `itemTimeoutMs` if you have limits. Declare only what you do: `snapshot` and `points` and `fault` for sequential and fault rows.
 3. Keep one instance of the code under test. `reset` rebuilds it. A snapshot is any value from which the state can be restored (a copy, an id into a store, a database savepoint): hand out integers.
@@ -411,6 +418,28 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 5. For interleavings: wrap the outside ports so that the k-th call of the command being run **blocks before it is made** (a hand-over at that point, not a sleep), run A on a thread of its own, give B a thread, answer `hung`
    when either makes no progress, and unwind a held A by cancelling it at its call (an `Error` that no `catch (e: Exception)` of the code converts into a reply), never by interrupting it alone.
 6. Keep the code deterministic: the same command from the same state gives the same reply, calls and world. The tool checks what it can, and ends with exit 2 where the code is not.
+
+A runtime that can hold a command only at some of its outside calls (an event loop holds a command at an `await`, never inside a synchronous call) reports the others with `"pausable": false` in `observeCalls`; the
+row then declares them `unpausable` in `check.cue`, and the report says so. A command that blocks a single-threaded runtime in a synchronous call cannot be answered `hung` by that runtime: the parent watch
+ends the adapter, and the run is exit 2.
+
+## The conformance kit
+
+`spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>]` runs a scripted session against the adapter
+and prints one line per check: `ok`, `FAIL` with the message that was wrong, `n/a` for a capability the adapter does not declare, `warn` for what this document calls a warning. Exit 0: every check passed (an `n/a` is not a
+failure, and not a pass). Exit 1: a check failed. Exit 2: the kit could not run (no command, a program it cannot read, an adapter it cannot start). Without `--program` the commands come from a small built-in
+program (one machine of four states); with it, from that program's own initial world, so the code behind the adapter is the one the program is about.
+
+It checks the handshake and the versions; that the capabilities declared are honest (what is not declared is answered `unsupported`); reset determinism; that every observation is typed (integers within 2^53 − 1 written
+without a fraction or an exponent, booleans, no `null`, no string); that `changes` applied to the world an item started from make the whole world, and that the `digest` is the SHA-256 of that world (the kit has
+the test vectors of The digest of a world); `steps` batching (up to `maxItems`), `keep`, `release` and `from: "current"`; the `calls` of a dry run and of a `{fail:k}` run (the first k, `injected` the k-th, the
+command's world after it); the held run (`start`, `observe`, B's `steps`, `resume` with `observeCalls`, `abort`, the errors while a run is held); the error kinds of bad requests; that the adapter ends after `bye`,
+when its input closes, and when the process that started it is killed; and that nothing but protocol lines is on the channel.
+
+**What the kit cannot establish.** It talks to the adapter and compares the adapter with itself. It cannot see the code under test, so it cannot tell that the adapter really calls that code: an adapter that
+answers from a recording, skips a command, or reports a dry run's calls for a failed run is consistent with itself, and passes (see Trust). It cannot tell that what the adapter observes is the code's state, that a
+held command is really held at an outside call, or that a `blocked`, a `hung` or a leak is told when it happens: it checks that the replies are consistent with each other. The adapter stays trusted code,
+reviewed and pinned like the specification. A pass says the adapter speaks the protocol; it says nothing about the code. The reference adapters, the JVM host and the Python adapter, pass it on every run of `run.sh`.
 
 ## A worked transcript
 
