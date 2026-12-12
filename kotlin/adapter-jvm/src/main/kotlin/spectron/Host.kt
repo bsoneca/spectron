@@ -22,7 +22,7 @@ import kotlin.system.exitProcess
  * Serves the adapters of this library over `spectron-adapter/1` (docs/adapter-protocol.md): one JSON object a line on `input`, one reply a line on `output`.
  * `adapters` maps a name to the code-mutant flags it declares; `make` builds a fresh adapter by name (and the flag to flip, or null), or null when it knows none.
  *
- * The host serves sequential replay, fault injection and interleavings (capabilities snapshot, points, fault, lose, pause, fingerprint, batch, variants).
+ * The host serves sequential replay, fault injection and interleavings (capabilities snapshot, points, fault, lose, late, stall for the adapters that can hold a call, pause, fingerprint, batch, variants).
  * It ends when its input ends, or after `bye`, or when its parent process ends (see `exitWithParent`). `sources` names the files it is made of with their SHA-256.
  */
 class Host(

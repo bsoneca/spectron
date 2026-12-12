@@ -11,5 +11,5 @@ world after the prefix: t=0  signup/1 opened {contact=7, trusted=false}
 
 command: send signup/1 check_contact
 its 4th outside call (VerificationPort.dispatchCode) never answered (injected: the call stalled)
-STALL: the code did not give up on the call within 500 ms (--hang-ms): it sets no deadline on it, or one longer than that, so a caller waits for as long as the outside does not answer
+STALL: the code did not give up on the call within 500 ms (--hang-ms): it sets no deadline on it, or one longer than that (or it gave the call up and kept the command running past that time), so a caller waits for as long as the outside does not answer
 must hold (check.cue faults): stall (the code gives up on a call that never answers by a deadline of its own)

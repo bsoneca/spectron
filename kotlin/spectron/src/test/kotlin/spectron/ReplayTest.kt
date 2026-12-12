@@ -243,6 +243,31 @@ class ReplayTest {
         assertTrue("Difference: outbox contact_check/1 send_code: specification 1, code 0" in t, t)
     }
 
+    /** A code whose own deadline cancels the stalled call and makes it again, and that call succeeds: the command takes effect whole and the reply is applied. */
+    private class Retrying(private val inner: SignupAdapter) : Adapter by inner {
+        override fun apply(cmd: Cmd, now: Int, variant: String, points: Points): Reply {
+            if (points !is StallAt) return inner.apply(cmd, now, variant, points)
+            val labels = ArrayList<String>()
+            val snap = inner.snapshot()
+            inner.apply(cmd, now, variant) { labels += it }
+            inner.restore(snap)
+            // hold the k-th call in a thread of its own, and cancel it as the code's deadline does
+            val held = Thread { try { for (l in labels) points.point(l) } catch (e: StallCancelled) { } }
+            held.start()
+            while (points.stalled == null && held.isAlive) Thread.sleep(1)
+            held.interrupt()
+            held.join()
+            return inner.apply(cmd, now, variant, Points.NONE)
+        }
+    }
+
+    @Test fun aDeadlineThatRetriesTheStalledCallAndSucceedsConformsAndIsNotRetriedAgain() {
+        val rule = mapOf("VerificationPort.dispatchCode" to FaultRule(FaultRule.After.RETRYABLE, stall = true))
+        val r = replay(Retrying(SignupAdapter("signup-fixed3", Rules.V2_FIXED3)), v2, faults = rule, hangMs = 500)
+        assertNull(r.faults())
+        assertTrue(r.stats.stalls > 0)
+    }
+
     @Test fun aSendDeadlineThatTakesTheClaimBackConformsAndTheStallsAreCountedApart() {
         val r = replay(SignupAdapter("signup-fixed4", Rules.V2_FIXED4), v2, faults = startStalls, hangMs = 500)
         assertNull(r.faults())

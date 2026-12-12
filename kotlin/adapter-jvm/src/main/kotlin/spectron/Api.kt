@@ -158,7 +158,7 @@ class StallAt(private val k: Int, private val boundMs: Long, private val seen: (
             held = Thread.currentThread()
         }
         try {
-            val answered = try { release.await(boundMs, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { synchronized(lock) { if (ended == null) ended = Ended.CANCELLED }; false }
+            val answered = try { release.await(boundMs, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { synchronized(lock) { if (ended != Ended.HUNG) ended = Ended.CANCELLED }; false }
             synchronized(lock) {
                 if (ended == null) ended = if (answered) Ended.ABANDONED else Ended.HUNG
             }
@@ -174,12 +174,11 @@ class StallAt(private val k: Int, private val boundMs: Long, private val seen: (
 
     /** After the command returned: releases a call still held (ABANDONED: it throws StallEnded), then waits up to the bound for its thread to leave the port (else leaked). */
     fun end() {
-        // an interrupt the held thread has already taken (Future.cancel(true) just ran) is being turned into CANCELLED there: let it, before judging by the interrupt flag
-        if (stalled != null && !refused && ended == null) left.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)
         val t = synchronized(lock) {
             if (stalled == null || refused) return
             if (ended == null) {
-                // a pending interrupt of the held thread is the code's cancellation (Future.cancel(true) sets it before it returns)
+                // a pending interrupt of the held thread is the code's cancellation (Future.cancel(true) sets it before it returns); one the thread has already taken
+                // (the flag is cleared, the exception is on its way) reads as ABANDONED here, and the thread then records CANCELLED itself, which is final once it left the port
                 ended = if (held?.isInterrupted == true) Ended.CANCELLED else Ended.ABANDONED
                 release.countDown()
             }

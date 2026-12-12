@@ -427,7 +427,7 @@ What cannot be expressed:
 - **A verdict keyed by verification id.** The specification's `verify` is keyed by request, so the stand-in's lookup by
   verification id is only reached through the reaction pair.
 - **A lost race as a specified outcome.** It is a declared give-up of one env writer; what the writer does after losing is not modelled.
-- **A late effect at another moment**: it lands once the command returned, before anything else; landing during the command, after the retry, or after the clock moved is not tried. **A stalled call that lands after the code gave up** is not tried (`late` covers a landing, with an injected timeout); a stall is judged on wall time: the code's deadline must be well under `--hang-ms`, and a longer one is reported as none.
+- **A late effect at another moment**: it lands once the command returned, before anything else; landing during the command, after the retry, or after the clock moved is not tried. **A stalled call that lands after the code gave up** is not tried (`late` covers a landing, with an injected timeout); a stall is judged on wall time: the code's deadline must be well under `--hang-ms`, and a longer one is reported as none. A call the code gave up while its command kept running past `--hang-ms` is reported the same way (`hung`, STALL). `leaked` is what the adapter can see: the JVM host waits for the held thread to leave the port, so what that thread writes after leaving it is not watched; the Python host waits for the command's task.
 - **A lost answer retried later**: the retry is the same command at the same instant, right after; a retry after other commands, or after the clock moved, is not tried.
 - **Arithmetic** in guards.
 

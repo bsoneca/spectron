@@ -57,7 +57,7 @@ check: #Check & {
 		"fault-signup-fixed4": {
 			check: "fault", adapter: "signup-fixed4", program: "flows/signup/v2.json", args: ["--hang-ms", "500"], exit: 0
 			contains: ["Verdict: CONFORMS", "product states visited: 187; commands replayed: 1579; faults injected: 332; lost responses injected: 332; late effects injected: 332; stalls injected: 332; retries: 1328"]
-			note: "signup-fixed4 sends with the request as an idempotency key and gives the send up after a deadline of its own (20 ms), taking the claim back: the retry claims again and sends once."
+			note: "signup-fixed4 sends with the request as an idempotency key and gives the send up after a deadline of its own (100 ms), taking the claim back: the retry claims again and sends once."
 		}
 	}
 }

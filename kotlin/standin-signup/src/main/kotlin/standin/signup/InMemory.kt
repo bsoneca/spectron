@@ -94,22 +94,24 @@ class InMemoryContactCheckRepository(
 class InMemoryVerificationPort : VerificationPort {
     data class Call(val contact: String, val reference: String, val verificationId: String, val idempotencyKey: String? = null)
 
+    // a send the code gave up on may finish on a thread of its own while the host observes: every access is under the lock
+    private val lock = Any()
     private var sent = ArrayList<Call>()
 
-    /** Every call made, in order. */
-    val calls: List<Call> get() = sent
+    /** Every call made, in order (a copy: calls made later are not in it). */
+    val calls: List<Call> get() = synchronized(lock) { ArrayList(sent) }
 
-    override fun dispatchCode(contact: String, reference: String, idempotencyKey: String?): String {
+    override fun dispatchCode(contact: String, reference: String, idempotencyKey: String?): String = synchronized(lock) {
         // a key the provider has seen sends nothing again (the keys live in the calls, so a snapshot keeps them)
-        if (idempotencyKey != null) sent.firstOrNull { it.idempotencyKey == idempotencyKey }?.let { return it.verificationId }
+        if (idempotencyKey != null) sent.firstOrNull { it.idempotencyKey == idempotencyKey }?.let { return@synchronized it.verificationId }
         val id = "v${sent.size + 1}"
         sent.add(Call(contact, reference, id, idempotencyKey))
-        return id
+        id
     }
 
-    override fun findByReference(reference: String): String? = sent.lastOrNull { it.reference == reference }?.verificationId
+    override fun findByReference(reference: String): String? = synchronized(lock) { sent.lastOrNull { it.reference == reference }?.verificationId }
 
-    fun snapshot(): Any = ArrayList(sent)
+    fun snapshot(): Any = synchronized(lock) { ArrayList(sent) }
     @Suppress("UNCHECKED_CAST")
-    fun restore(s: Any) { sent = ArrayList(s as List<Call>) }
+    fun restore(s: Any) { synchronized(lock) { sent = ArrayList(s as List<Call>) } }
 }

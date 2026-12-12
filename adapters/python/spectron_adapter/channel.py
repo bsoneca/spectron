@@ -19,6 +19,8 @@ def _die(code=0):
 class Channel:
     def __init__(self):
         self._parent = os.getppid()
+        # the tool's own process id, when it handed it over (SPECTRON_TOOL_PID): a tool that was killed before this line ran left a parent that is already not it
+        self._tool = int(os.environ.get("SPECTRON_TOOL_PID", "0") or 0)
         self._in = None
         self._out = None
         self.mode = None
@@ -41,13 +43,25 @@ class Channel:
 
     def watch_parent(self):
         """Exit when the parent process ends, even while the code under test is running or hung."""
-        parent = self._parent
+        parent, tool = self._parent, self._tool
+
+        def gone():
+            if os.getppid() != parent:
+                return True
+            if tool > 0:
+                try:
+                    os.kill(tool, 0)
+                except ProcessLookupError:
+                    return True
+                except OSError:
+                    pass
+            return False
 
         def watch():
             while True:
-                time.sleep(0.1)
-                if os.getppid() != parent:
+                if gone():
                     _die(0)
+                time.sleep(0.1)
 
         threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 

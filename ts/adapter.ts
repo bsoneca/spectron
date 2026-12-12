@@ -10,6 +10,8 @@ export const PROTOCOL = "spectron-adapter/1";
 /** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
 export const ENV_REQUESTS = "SPECTRON_ADAPTER_REQUESTS";
 export const ENV_REPLIES = "SPECTRON_ADAPTER_REPLIES";
+/** The process id of the tool, handed to every adapter it starts: an adapter that was started and then lost its parent before it could record it still finds out. */
+export const ENV_TOOL_PID = "SPECTRON_TOOL_PID";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 /** The longest line either side writes: 64 MiB. */
 export const MAX_LINE = 64 * 1024 * 1024;
@@ -247,7 +249,7 @@ export class ChildTransport implements Transport {
     if (argv.length === 0) throw new AdapterError("the adapter command is empty");
     let child: Deno.ChildProcess;
     try {
-      child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "piped", stdout: "piped", stderr: "piped" }).spawn();
+      child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "piped", stdout: "piped", stderr: "piped", env: { [ENV_TOOL_PID]: String(Deno.pid) } }).spawn();
     } catch (e) {
       throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
     }
@@ -272,7 +274,7 @@ export class ChildTransport implements Transport {
       files.push(await Deno.open(requests, { read: true, write: true }), await Deno.open(replies, { read: true, write: true }));
       let child: Deno.ChildProcess;
       try {
-        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies } }).spawn();
+        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies, [ENV_TOOL_PID]: String(Deno.pid) } }).spawn();
       } catch (e) {
         throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
       }

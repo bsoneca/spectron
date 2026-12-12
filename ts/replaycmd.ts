@@ -44,6 +44,9 @@ export type ReplayRequest = {
 export type ReplayOutcome = { exit: number; text: string; warnings: string[] };
 
 /** What a mode needs of an adapter: capability names. */
+/** What a stalled call's item may take besides the time it is held (twice: held, then waited for to leave): the command's own work. */
+const STALL_COMMAND_MS = 500;
+
 const NEEDS: Record<Mode, string[]> = { seq: ["snapshot"], fault: ["snapshot", "points", "fault"], inter: ["snapshot", "points", "pause"] };
 
 /** Starts the adapter, or takes the process that started the tool for it. Needs the right to write (the named pipes of the channel) and to run. */
@@ -114,9 +117,9 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
     }
     client.changes = info.capabilities.has("changes");
     if (req.hangMs !== undefined) client.hangMs = req.hangMs;
-    if (stalling && client.hangMs * 2 >= client.timeoutMs) {
+    if (stalling && client.hangMs * 2 + STALL_COMMAND_MS >= client.timeoutMs) {
       await client.abandon();
-      throw new ReplayError(`the time a stalled call is held (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a stalled call waits that long and is then unwound, so twice the first must be less than the second`);
+      throw new ReplayError(`the time a stalled call is held (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a stalled call waits that long and is then unwound, and the adapter may wait that long again for the code's thread to leave, so twice the first and ${STALL_COMMAND_MS} ms for the command itself must be less than the second`);
     }
     if (req.mode === "inter" && client.hangMs * 2 >= client.timeoutMs) {
       await client.abandon();

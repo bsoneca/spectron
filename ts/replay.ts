@@ -635,6 +635,8 @@ export class Replay {
       if (r.reply.kind === "applied" && (!out.applied || !observed.same(specAfter))) {
         return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true, ...extra };
       }
+      // after a stalled call the code's own deadline may retry the call and succeed: told applied (and the world matches), the caller does not retry either
+      if (stall !== undefined && r.reply.kind === "applied") return null;
       this.stats.retries++;
       const rr = await retry();
       this.stats.commands++;
@@ -894,7 +896,7 @@ async function faultText(out: string[], r: Replay, f: FaultFailure) {
   out.push(`command: ${describeCmd(f.act.cmd)}${variantText(f.act)}`);
   if (f.stall === "hung") {
     out.push(`its ${ordinal(f.call)} outside call (${f.label}) never answered (injected: the call stalled)`);
-    out.push(`STALL: the code did not give up on the call within ${f.bound} ms (--hang-ms): it sets no deadline on it, or one longer than that, so a caller waits for as long as the outside does not answer`);
+    out.push(`STALL: the code did not give up on the call within ${f.bound} ms (--hang-ms): it sets no deadline on it, or one longer than that (or it gave the call up and kept the command running past that time), so a caller waits for as long as the outside does not answer`);
     out.push("must hold (check.cue faults): stall (the code gives up on a call that never answers by a deadline of its own)");
     return;
   }
