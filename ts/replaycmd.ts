@@ -8,6 +8,7 @@ import { Replay, ReplayError, replayText } from "./replay.ts";
 import { InterReplay, interOptions, interText } from "./interleave.ts";
 import type { ReplayBounds } from "./replay.ts";
 import type { Program } from "./program.ts";
+import type { ReportOptions } from "./reportopts.ts";
 import { VERSION } from "./version.ts";
 
 export type Mode = "seq" | "inter" | "fault";
@@ -39,6 +40,8 @@ export type ReplayRequest = {
   skipUnsupported?: boolean;
   /** Interleaved rows: do not stop at the first world difference; list every distinct one with its count. */
   all?: boolean;
+  /** What the report is asked to add (`--where`). */
+  report?: ReportOptions;
 };
 
 export type ReplayOutcome = { exit: number; text: string; warnings: string[] };
@@ -116,6 +119,13 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       return await skipped(what);
     }
     client.changes = info.capabilities.has("changes");
+    client.code = info.code;
+    // what a report with --where can ask of the adapter: sites and lines are the adapter's word, and are asked for only when it declares them and the files they name (code)
+    let report = req.report;
+    if (report !== undefined && report.where) {
+      for (const c of ["sites", "lines"]) if (info.capabilities.has(c) && info.code.size === 0) warnings.push(`the adapter declares ${c} and no code (the files of the code under test): ${c} is not asked for`);
+      report = { ...report, sites: info.capabilities.has("sites") && info.capabilities.has("points") && info.code.size > 0, lines: info.capabilities.has("lines") && info.code.size > 0 };
+    }
     if (req.hangMs !== undefined) client.hangMs = req.hangMs;
     if (stalling && client.hangMs * 2 + STALL_COMMAND_MS >= client.timeoutMs) {
       await client.abandon();
@@ -135,6 +145,7 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       const inter = new InterReplay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, {
         batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
       }, interOptions(req.check, req.all ?? false));
+      if (report !== undefined) inter.report = report;
       failure = await inter.interleaved();
       text = await interText(inter, req.specPath, failure, identity);
     } else {
@@ -144,9 +155,11 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
         late: req.mode === "fault" ? req.check?.late : undefined,
         stall: req.mode === "fault" ? req.check?.stall : undefined,
       });
+      if (report !== undefined) replay.report = report;
       failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
       text = await replayText(replay, req.mode, req.specPath, failure, identity);
     }
+    warnings.push(...client.notes);
     const w = await client.bye();
     if (w !== null) warnings.push(w);
     return { exit: failure === null ? 0 : 1, text, warnings };

@@ -1,0 +1,73 @@
+Replay of cancel-v1 against cancel, rules v1 (flows/cancel/cancel.json), interleaved (one preemption)
+bounds: 1 instances, contacts [], clock [0], values {shipped_at=[1], canceled_at=[0, 1, 2]}, replay depth 3 prefix + 2 suffix
+product states visited: 2 in the prefix search + 2 in suffixes; commands replayed: 46; pairs run: 5, as 10 pair x point runs (none pruned); A steps with no outside call: 24
+declared give-ups (check.cue aborts): none happened in this run (declared: to_awaiting_payment, to_confirmed, to_error, to_payment_received, to_payment_settled, to_payment_started, to_shipped)
+
+Verdict: DIFFERS (interleaved)
+
+prefix: 1 commands, each conforming
+  1. create order/1 {} in pending
+       code: applied; specification: applied
+       @code lines not reported (the adapter does not declare lines)
+world after the prefix: t=0  order/1 pending
+
+A: send order/1 cancel {permanent=false}
+B: send order/1 cancel {permanent=true}
+A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
+@code call OrderRepository.findById  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:111 handle
+@code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:100 persist
+@code lines not reported (the adapter does not declare lines)
+code replies: A applied; B applied
+
+serial order A;B predicts: A applied, B applied
+@spec A order/1 order.pending.cancel#0 isPermanent fails: $event.permanent=false  flows/cancel/cancel.cue:14
+@spec A order/1 order.pending.cancel#1 taken -> canceling  flows/cancel/shared.cue:20
+@spec B order/1 order.canceling.cancel#0 isPermanent holds: $event.permanent=true  flows/cancel/cancel.cue:14
+@spec B order/1 order.canceling.cancel#0 taken -> canceled  flows/cancel/shared.cue:25
+    predicted                | observed
+  ! order/1 canceled {id=1}  | order/1 canceling {id=1}
+
+serial order B;A predicts: B applied, A refused
+@spec B order/1 order.pending.cancel#0 isPermanent holds: $event.permanent=true  flows/cancel/cancel.cue:14
+@spec B order/1 order.pending.cancel#0 taken -> canceled  flows/cancel/shared.cue:20
+@spec A order/1 order.canceled.cancel ignored  flows/cancel/shared.cue:30
+    predicted                | observed
+  ! order/1 canceled {id=1}  | order/1 canceling {id=1}
+
+The observed outcome matches no serial order.
+Difference: order/1.state: specification canceled, code canceling
+
+Also, found earlier in the search, a difference in replies alone (the world is some serial order's):
+
+prefix: 1 commands, each conforming
+  1. create order/1 {} in pending
+       code: applied; specification: applied
+       @code lines not reported (the adapter does not declare lines)
+world after the prefix: t=0  order/1 pending
+
+A: send order/1 cancel {permanent=false}
+B: send order/1 cancel {permanent=false}
+A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
+@code call OrderRepository.findById  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:111 handle
+@code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:100 persist
+@code lines not reported (the adapter does not declare lines)
+code replies: A applied; B applied
+
+serial order A;B predicts: A applied, B refused
+@spec A order/1 order.pending.cancel#0 isPermanent fails: $event.permanent=false  flows/cancel/cancel.cue:14
+@spec A order/1 order.pending.cancel#1 taken -> canceling  flows/cancel/shared.cue:20
+@spec B order/1 order.canceling.cancel#0 isPermanent fails: $event.permanent=false  flows/cancel/cancel.cue:14
+@spec B order/1 order.canceling: no arrow of cancel holds  flows/cancel/shared.cue:25
+    predicted                 | observed
+    order/1 canceling {id=1}  | order/1 canceling {id=1}
+
+serial order B;A predicts: B applied, A refused
+@spec B order/1 order.pending.cancel#0 isPermanent fails: $event.permanent=false  flows/cancel/cancel.cue:14
+@spec B order/1 order.pending.cancel#1 taken -> canceling  flows/cancel/shared.cue:20
+@spec A order/1 order.canceling.cancel#0 isPermanent fails: $event.permanent=false  flows/cancel/cancel.cue:14
+@spec A order/1 order.canceling: no arrow of cancel holds  flows/cancel/shared.cue:25
+    predicted                 | observed
+    order/1 canceling {id=1}  | order/1 canceling {id=1}
+
+The observed world is a serial order's, but its replies are not.
+Difference: B: specification refused, code applied

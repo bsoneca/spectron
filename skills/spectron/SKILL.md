@@ -101,6 +101,8 @@ spectron replay --spec $F/<flow>.json --check $F/check.json --mode inter --adapt
   `retryable`); without one it is exit 2, not a pass. `inter` needs an adapter that declares
   `snapshot`, `points` and `pause` (`replay.interleave` is optional: prefix 3, suffix 2).
 
+- To see why the rules predict what they do, add `--where` to `trace` or `replay`: `@spec` lines name the guard, the values it read and the `file:line` in the flow's CUE (needs the `<name>.pos.json` beside the program: `spectron where --program <flow>.json --out <flow>.pos.json --complete <the flow's .cue files>`); an adapter that declares `sites` adds `@code` lines with where in the code each call was made. Strip them with `sed '/^ *@spec /d; /^ *@code /d'`. `--html <file>` writes the same evidence as one self-contained page (a human reads it; it points, it does not judge which side is wrong).
+
 Exit codes: **0** conforms/holds, **1** a difference or violation (the report shows the shortest command
 sequence, what the rules predict and what the code did), **2** not decided or an error, **3** skipped on
 request. Only 0 is a pass.

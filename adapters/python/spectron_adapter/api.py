@@ -51,8 +51,9 @@ class Adapter:
 class Served:
     """A name the process serves: how to build it (with an optional mutant flag), what it can do."""
 
-    def __init__(self, name, factory, capabilities, mutants=()):
+    def __init__(self, name, factory, capabilities, mutants=(), code=()):
         self.name = name
         self.factory = factory
         self.capabilities = list(capabilities)
         self.mutants = list(mutants)
+        self.code = list(code)  # the files of the code under test (absolute paths): what `sites` and `lines` name

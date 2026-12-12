@@ -1,0 +1,315 @@
+[
+ {
+  "name": "a cancel that is not permanent, from pending: its guard fails and the second arrow is taken",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "pending"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.pending.cancel#0 isPermanent fails: $event.permanent=false  flows/cancel/cancel.cue:14",
+   "@spec order/1 order.pending.cancel#1 taken -> canceling  flows/cancel/shared.cue:20"
+  ]
+ },
+ {
+  "name": "a permanent cancel from canceling: its guard holds and its arrow is taken",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "canceling"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": true
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.canceling.cancel#0 isPermanent holds: $event.permanent=true  flows/cancel/cancel.cue:14",
+   "@spec order/1 order.canceling.cancel#0 taken -> canceled  flows/cancel/shared.cue:25"
+  ]
+ },
+ {
+  "name": "a cancel of a canceled order is ignored, at the ignore's line",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "canceled"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.canceled.cancel ignored  flows/cancel/shared.cue:30"
+  ]
+ },
+ {
+  "name": "a cancel before the shipment: isLate fails with its operands and no arrow holds",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false,
+     "canceled_at": 0
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.shipped.cancel#0 isLate fails: $event.canceled_at=0 >= shipped_at=1  flows/cancel/cancel.cue:15",
+   "@spec order/1 order.shipped: no arrow of cancel holds  flows/cancel/shared.cue:29"
+  ]
+ },
+ {
+  "name": "a cancel at the shipment: isLate holds and the late arrow is taken",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false,
+     "canceled_at": 1
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.shipped.cancel#0 isLate holds: $event.canceled_at=1 >= shipped_at=1  flows/cancel/cancel.cue:15",
+   "@spec order/1 order.shipped.cancel#0 taken -> canceled_after_shipment  flows/cancel/shared.cue:29"
+  ]
+ },
+ {
+  "name": "an env event a state has no arrow for says so",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "canceled"
+    }
+   }
+  ],
+  "cmd": {
+   "env": {
+    "machine": "order",
+    "key": 1,
+    "event": "to_error"
+   }
+  },
+  "expect": [
+   "@spec order/1 order.canceled: no arrow of to_error  flows/cancel/shared.cue:30"
+  ]
+ },
+ {
+  "name": "the rule spelling says what the rule was handed: the event fields it reads and the whole context",
+  "kind": "why",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {},
+     "state": "pending"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.pending.cancel#0 isPermanent fails: rule(event.permanent=false; context id=1, shipped_at=absent, canceled_late_at=absent)  flows/cancel-rules/rules.js:7",
+   "@spec order/1 order.pending.cancel#1 taken -> canceling  flows/cancel/shared.cue:20"
+  ]
+ },
+ {
+  "name": "the rule spelling, a late cancel: the guard's line is the rules file's",
+  "kind": "why",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "order",
+     "key": 1,
+     "input": {
+      "shipped_at": 1
+     },
+     "state": "shipped"
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "order",
+    "key": 1,
+    "event": "cancel",
+    "payload": {
+     "permanent": false,
+     "canceled_at": 2
+    }
+   }
+  },
+  "expect": [
+   "@spec order/1 order.shipped.cancel#0 isLate holds: rule(event.canceled_at=2; context id=1, shipped_at=1, canceled_late_at=absent)  flows/cancel-rules/rules.js:9",
+   "@spec order/1 order.shipped.cancel#0 taken -> canceled_after_shipment  flows/cancel/shared.cue:29"
+  ]
+ },
+ {
+  "name": "a send that spawns another machine and sends it an event: each delivery is told, the spawn with no position",
+  "kind": "why",
+  "program": "flows/signup/v2.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "signup",
+     "key": 1,
+     "input": {
+      "contact": 7,
+      "trusted": false
+     }
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "signup",
+    "key": 1,
+    "event": "check_contact",
+    "payload": {}
+   }
+  },
+  "expect": [
+   "@spec signup/1 signup.opened.check_contact#0 taken -> checking  flows/signup/shared.cue:18",
+   "@spec contact_check/1 spawned in new",
+   "@spec contact_check/1 contact_check.new.start#0 taken -> code_sent  flows/signup/v2.cue:16"
+  ]
+ },
+ {
+  "name": "a data guard that is a field and an exists read, with their values",
+  "kind": "why",
+  "program": "flows/signup/v1.json",
+  "steps": [
+   {
+    "create": {
+     "machine": "signup",
+     "key": 1,
+     "input": {
+      "contact": 7,
+      "trusted": false
+     }
+    }
+   }
+  ],
+  "cmd": {
+   "send": {
+    "machine": "signup",
+    "key": 1,
+    "event": "check_contact",
+    "payload": {}
+   }
+  },
+  "expect": [
+   "@spec signup/1 signup.opened.check_contact#0 taken -> checking  flows/signup/shared.cue:18",
+   "@spec contact_check/1 spawned in new",
+   "@spec contact_check/1 contact_check.new.start#0 skippedTrusted fails: trusted=false  flows/signup/v1-keyed.cue:66",
+   "@spec contact_check/1 contact_check.new.start#1 reusable fails: exists recent_completed (0 found)  flows/signup/v1-keyed.cue:67",
+   "@spec contact_check/1 contact_check.new.start#2 taken -> code_sent  flows/signup/v1-keyed.cue:20"
+  ]
+ },
+ {
+  "name": "a create makes no lines to point at",
+  "kind": "why",
+  "program": "flows/cancel/cancel.json",
+  "steps": [],
+  "cmd": {
+   "create": {
+    "machine": "order",
+    "key": 1,
+    "input": {},
+    "state": "pending"
+   }
+  },
+  "expect": []
+ }
+]

@@ -12,6 +12,9 @@ import type { Program } from "./program.ts";
 import { difference, ordinal, project, projectObserved, ReplayError, Replay, replyDifference, sentence, sequentialText, showReply, sideBySide, stepLines, variantText } from "./replay.ts";
 import type { Act, Failure, InterFailure, Projection, ReplayBounds } from "./replay.ts";
 import type { PairKind } from "./replay.ts";
+import { specLines } from "./why.ts";
+import { linesText, siteText } from "./reportopts.ts";
+import type { CodeLines, Site } from "./adapter.ts";
 
 /** A command made no progress while the adapter waited for it: a finding (HANG), with the words the JVM replay uses. */
 class HangSignal extends Error {}
@@ -32,7 +35,7 @@ export const interOptions = (check: FlowCheck | null, all: boolean): InterOption
 type Handle = number;
 type Serial = { name: string; replies: [string, string][]; world: World; conforms: boolean };
 /** What the dry run of A (from a state) said: its outside calls, the world just before each, and which of them A can be held before. */
-type Dry = { labels: string[]; worlds: Observed[]; pausable: boolean[] };
+type Dry = { labels: string[]; worlds: Observed[]; pausable: boolean[]; /** with `sites`: where each call is made */ sites?: (Site | null)[] };
 type Ran = {
   ra: Reply; rb: Reply; observed: Projection; giveUps: string[];
   /** What the code held while A was parked, after B; null when B was blocked (it ended after A). */
@@ -41,6 +44,10 @@ type Ran = {
   blocked: boolean;
   /** The state the pair left, kept, and its fingerprint: where the sequential suffix goes on from. */
   endSnap: Handle; endFp: string;
+  /** What the code said of itself in a report's rerun (`--where`): the calls A made before it was parked, where it was parked, and the calls after it was resumed. */
+  /** The lines of the code files each part of the pair ran (`--where` with an adapter that declares `lines`): A up to the park, B, A after it was resumed. */
+  ranLines?: { a1: CodeLines; b: CodeLines; a2: CodeLines };
+  code?: { before: { label: string; site: Site | null }[]; parked: Site | null; after: { label: string; site: Site | null }[] };
 };
 type Judged = { all: Serial[]; conforming: Serial | undefined; worldIsSerial: boolean; stays: string | null; kind: "STAYS" | "CONFORMS" | "REPLIES_ONLY" | "NO_SERIAL_ORDER" };
 
@@ -211,10 +218,10 @@ export class InterReplay extends Replay {
   /**
    * The dry run of A from a state: its outside calls and the world before each. (The search has them already; a report asks again.)
    */
-  async dryRun(snap: Handle, a: Act, now: number, step: string): Promise<Dry> {
+  async dryRun(snap: Handle, a: Act, now: number, step: string, sites = false): Promise<Dry> {
     const wire = jsonCompact(cmdJson(a.cmd));
-    const [r] = await this.run([{ ...this.item(snap, wire, a.variant, now, "record", false, false), observeCalls: true }], `${step}, dry run`);
-    return { labels: r.calls!, worlds: r.callWorlds!, pausable: r.callPausable! };
+    const [r] = await this.run([{ ...this.item(snap, wire, a.variant, now, "record", false, false), observeCalls: true, ...(sites ? { sites: true } : {}) }], `${step}, dry run`);
+    return { labels: r.calls!, worlds: r.callWorlds!, pausable: r.callPausable!, sites: r.callSites };
   }
 
   /**
@@ -222,12 +229,12 @@ export class InterReplay extends Replay {
    * checks what it says it holds: the call A is held before is the dry run's k-th, and the world it holds there is the one the dry run held just before that call (the call has
    * not been made, and no effect of it is seen). A command that makes no progress is a HANG.
    */
-  async runPairOnce(snap: Handle, now: number, a: Act, b: Act, k: number, dry?: Dry): Promise<Ran> {
+  async runPairOnce(snap: Handle, now: number, a: Act, b: Act, k: number, dry?: Dry, opts?: { sites?: boolean; lines?: boolean }): Promise<Ran> {
     const step = `interleaved replay, A held before its call ${k}`;
-    const d = dry ?? await this.dryRun(snap, a, now, step);
+    const d = dry ?? await this.dryRun(snap, a, now, step, opts?.sites ?? false);
     const label = d.labels[k - 1];
     const wireA = jsonCompact(cmdJson(a.cmd)), wireB = jsonCompact(cmdJson(b.cmd));
-    const st = await this.client.start({ from: snap, cmd: wireA, variant: a.variant, now }, k, step);
+    const st = await this.client.start({ from: snap, cmd: wireA, variant: a.variant, now }, k, step, opts?.lines ?? false);
     if (st.k === "hung") this.over(st.hung, "start", k, label, a, b);
     if (st.k === "finished") {
       await this.client.abandon();
@@ -251,10 +258,10 @@ export class InterReplay extends Replay {
       await this.client.abandon();
       throw also === null || !(e instanceof Error) ? e : new AdapterError(`${e.message}; also, ${also}`);
     }
-    const side = await this.client.side({ cmd: wireB, variant: b.variant, now, observe: true }, step);
+    const side = await this.client.side({ cmd: wireB, variant: b.variant, now, observe: true, ...(opts?.lines ? { lines: true } : {}) }, step);
     const blocked = side.k === "blocked";
     const mid = side.k === "done" ? projectObserved(side.result.observe!, this.exclude, step) : null;
-    const res = await this.client.resume({ observe: true, fingerprint: this.caps.fingerprint, keep: true }, step);
+    const res = await this.client.resume({ observe: true, fingerprint: this.caps.fingerprint, keep: true, ...(opts?.sites ? { sites: true } : {}), ...(opts?.lines ? { lines: true } : {}) }, step);
     if (res.k === "hung") this.over(res.hung, res.hung.who === "B" ? "side" : "resume", k, label, a, b);
     const x = res.result;
     // the calls A made from the one it was held before: the first is that one, and the world before it is the one B left (A's own, with B not run, when B was blocked)
@@ -276,6 +283,12 @@ export class InterReplay extends Replay {
     return {
       ra, rb, observed: projectObserved(x.observe!, this.exclude, step), mid, blocked, giveUps: [this.giveUp(a, x.reply), this.giveUp(b, rbRaw)].filter((g): g is string => g !== null),
       endSnap: x.snap!, endFp: this.fingerprintOf(x, step),
+      ...(opts?.lines ? { ranLines: { a1: st.lines ?? {}, b: (side.k === "done" ? side.result.lines : res.b?.lines) ?? {}, a2: x.lines ?? {} } } : {}),
+      ...(opts?.sites ? { code: {
+        before: d.labels.slice(0, k - 1).map((label, i) => ({ label, site: d.sites?.[i] ?? null })),
+        parked: d.sites?.[k - 1] ?? null,
+        after: first.labels.slice(1).map((label, i) => ({ label, site: first.sites?.[i + 1] ?? null })),
+      } } : {}),
     };
   }
 
@@ -435,24 +448,69 @@ function giveUpsLine(r: InterReplay): string {
   return head + seen.map((e) => `${e} x${r.stats.giveUps.get(e)}`).join("; ") + (never.length === 0 ? "" : `; declared and never seen: ${never.join(", ")}`);
 }
 
+/** `--where`: what the specification decided for each command of a serial order, run from the world after the prefix; A or B leads each line. */
+function orderLines(r: InterReplay, world: World, s: Serial, a: Act, b: Act): string[] {
+  if (!r.report.where) return [];
+  const out: string[] = [];
+  let w = world;
+  for (const [who] of s.replies) {
+    const act = who === "A" ? a : b;
+    out.push(...specLines(r.program, r.report.pos, w, act.cmd, who));
+    w = r.kernel.commit(w, act.cmd).world;
+  }
+  return out;
+}
+
+/** A's part of a pair, as a report with `--where` tells it: the calls before the park, where it was parked, then what it did after it resumed. */
+function pairCodeLines(r: InterReplay, f: InterFailure, ran: Ran): string[] {
+  const out: string[] = [];
+  const at = (c: { label: string; site: Site | null }) => `@code call ${c.label}${c.site === null ? "" : `  ${siteText(c.site)}`}`;
+  if (!r.report.sites || ran.code === undefined) out.push("@code call sites not reported (the adapter does not declare sites)");
+  else {
+    for (const c of ran.code.before) out.push(at(c));
+    out.push(`@code A parked before ${f.parkedAt}${ran.code.parked === null ? "" : `  ${siteText(ran.code.parked)}`}`);
+    for (const c of ran.code.after) out.push(at(c));
+  }
+  if (!r.report.lines || ran.ranLines === undefined) out.push("@code lines not reported (the adapter does not declare lines)");
+  else {
+    out.push(`@code A ran to the park: ${linesText(ran.ranLines.a1)}`);
+    out.push(`@code B ran: ${linesText(ran.ranLines.b)}`);
+    out.push(`@code A ran after resuming: ${linesText(ran.ranLines.a2)}`);
+  }
+  return out;
+}
+
+/** The parked site of a hung pair: where A is held, from a dry run of A with sites. */
+async function parkedLines(r: InterReplay, pre: Awaited<ReturnType<InterReplay["trace"]>>, f: InterFailure): Promise<string[]> {
+  const d = await r.dryRun(pre.snap!, f.a, pre.world.now, "the report's replay", true);
+  const site = d.sites?.[f.callNo - 1] ?? null;
+  return [`@code A parked before ${f.parkedAt}${site === null ? "" : `  ${siteText(site)}`}`];
+}
+
 async function body(out: string[], r: InterReplay, f: InterFailure) {
   const pre = await r.trace(f.prefix, "the report's replay", undefined, true);
   if (f.prefix.length === 0) out.push("prefix: none (the empty world)");
-  else { out.push(`prefix: ${f.prefix.length} commands, each conforming`); stepLines(out, pre, 0); }
+  else { out.push(`prefix: ${f.prefix.length} commands, each conforming`); stepLines(out, pre, 0, r); }
   out.push(`world after the prefix: ${worldLine(r.program, pre.world)}`);
   out.push("");
   out.push(`A: ${describeCmd(f.a.cmd)}${variantText(f.a)}`);
   out.push(`B: ${describeCmd(f.b.cmd)}${variantText(f.b)}`);
   out.push(`A was parked before its ${ordinal(f.callNo)} outside call (${f.parkedAt})` + (f.kind === "HANG" ? "." : f.blocked ? "; B made no progress while A was held, so A resumed first and B ended after it (only the order A;B is serial)." : "; B ran to completion; then A resumed."));
   if (f.reaction !== null) out.push(`B answers A's effect ${f.reaction}, so only the order A;B is serial.`);
-  if (f.kind === "HANG") { out.push(`HANG: ${f.detail}`); return; }
-  const ranAgain = await r.runPairOnce(pre.snap!, pre.world.now, f.a, f.b, f.callNo);
+  if (f.kind === "HANG") {
+    out.push(`HANG: ${f.detail}`);
+    // the parked site only: a report-only dry run of A, with sites
+    if (r.report.where) out.push(...(r.report.sites ? await parkedLines(r, pre, f) : ["@code call sites not reported (the adapter does not declare sites)"]));
+    return;
+  }
+  const ranAgain = await r.runPairOnce(pre.snap!, pre.world.now, f.a, f.b, f.callNo, undefined, { sites: r.report.sites, lines: r.report.lines });
   // what the code did when the pair was found, and what it does when it is run again for this report, must be the same kind of outcome: else it is not deterministic
   const j = r.judge(pre.world, f.a, f.b, ranAgain, f.reaction);
   const wanted = f.kind === "SUFFIX" ? "CONFORMS" : f.kind;
   if (j.kind !== wanted || (f.kind === "STAYS" && j.stays !== f.detail)) {
     throw new AdapterError("the pair that differs was run again for the report and did not give the same outcome: the code behind the adapter is not deterministic");
   }
+  if (r.report.where) out.push(...pairCodeLines(r, f, ranAgain));
   out.push(`code replies: A ${showReply(ranAgain.ra)}; B ${showReply(ranAgain.rb)}`);
   out.push("");
   const serials = j.all;
@@ -462,6 +520,7 @@ async function body(out: string[], r: InterReplay, f: InterFailure) {
     out.push("");
     for (const s of serials) {
       out.push(`serial order ${s.name} predicts: ${predicts(s)}` + (s.conforms ? " (the pair conforms to it)" : project(s.world, r.exclude).same(ranAgain.observed) ? " (the same world, other replies)" : ""));
+      out.push(...orderLines(r, pre.world, s, f.a, f.b));
     }
     out.push("");
     out.push("The end world is a serial order's, but a row left a state it must stay in while A was parked.");
@@ -474,7 +533,7 @@ async function body(out: string[], r: InterReplay, f: InterFailure) {
     out.push(`Continuing sequentially from there, the code differs; shortest sequence after the pair: ${f.suffix.length} commands`);
     out.push("");
     const t = await r.trace(f.suffix, "the report's replay", { world: s.world, snap: ranAgain.endSnap });
-    stepLines(out, t, f.prefix.length + 2);
+    stepLines(out, t, f.prefix.length + 2, r);
     out.push("");
     sideBySide(out, "expected (specification)", t.expected, "observed (code)", t.observed);
     const last = replyDifference(t, t.steps.length - 1);
@@ -487,6 +546,7 @@ async function body(out: string[], r: InterReplay, f: InterFailure) {
   ]]);
   for (const [s] of diffsBy) {
     out.push(`serial order ${s.name} predicts: ${predicts(s)}`);
+    out.push(...orderLines(r, pre.world, s, f.a, f.b));
     sideBySide(out, "predicted", project(s.world, r.exclude), "observed", ranAgain.observed);
     out.push("");
   }

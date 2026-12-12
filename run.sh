@@ -80,7 +80,7 @@ discover() {
     recorded+=("$json"); echo "$json|${files[*]}"
   done
   for json in "$root"/flows/*/*.json; do
-    [[ -e "$json" && "$(basename "$json")" != check.json ]] || continue
+    [[ -e "$json" && "$(basename "$json")" != check.json && "$json" != *.pos.json ]] || continue   # a `<name>.pos.json` is a program's positions (spectron where), not a program
     [[ " ${recorded[*]-} " == *" $json "* ]] || { echo "FAIL: $json has no source: every program is generated from a flow's CUE (flows/README.md)" >&2; return 1; }
   done
 }
@@ -288,8 +288,8 @@ fi
 "${isolated[@]}" "$spectron" spec flows/cancel-rules/cancel-rules.json --out "$iso/reports/spec.txt" >/dev/null 2>"$iso/err" || { grep -v -e '^SES ' -e '^  Removing' -e '^  Tolerating' "$iso/err" | tail; echo "FAIL: the binary does not run isolated"; exit 1; }
 "${isolated[@]}" "$spectron" table flows/cancel-rules/cancel-rules.json --out "$iso/reports/table.jsonl" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (table)"; exit 1; }
 "${isolated[@]}" "$spectron" oracle flows/cancel-rules/cancel-rules.json --out "$iso/reports/oracle.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (oracle)"; exit 1; }
-"${isolated[@]}" "$spectron" trace flows/cancel/traces/late-boundary.jsonl --spec flows/cancel-rules/cancel-rules.json --out "$iso/reports/trace.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (trace)"; exit 1; }
-[[ "$(cd "$iso/reports" && find . -type f | sort | paste -sd' ' -)" == "./oracle.txt ./spec.txt ./spec.txt.json ./table.jsonl ./trace.txt ./trace.txt.json" ]] || { echo "FAIL: the binary wrote other files than its reports: $(cd "$iso/reports" && find . | sort | paste -sd' ' -)"; exit 1; }
+"${isolated[@]}" "$spectron" trace flows/cancel/traces/late-boundary.jsonl --spec flows/cancel-rules/cancel-rules.json --where --html "$iso/reports/trace.html" --out "$iso/reports/trace.txt" >/dev/null 2>>"$iso/err" || { tail "$iso/err"; echo "FAIL: the binary does not run isolated (trace)"; exit 1; }
+[[ "$(cd "$iso/reports" && find . -type f | sort | paste -sd' ' -)" == "./oracle.txt ./spec.txt ./spec.txt.json ./table.jsonl ./trace.html ./trace.txt ./trace.txt.json" ]] || { echo "FAIL: the binary wrote other files than its reports: $(cd "$iso/reports" && find . | sort | paste -sd' ' -)"; exit 1; }
 [[ -z "$(find "$iso/home" -mindepth 1)" ]] || { echo "FAIL: the binary wrote into its HOME or DENO_DIR: $(find "$iso/home" -mindepth 1 | paste -sd' ' -)"; exit 1; }
 [[ -z "$(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*")" ]] || { echo "FAIL: the binary wrote into the repository: $(find "$here" -newer "$stamp" -type f -not -path "$here/.git/*" | head -3 | paste -sd' ' -)"; exit 1; }
 echo "ok   the binary runs with an empty HOME and DENO_DIR and wrote only its reports ($confined)"
@@ -417,8 +417,10 @@ pausing="--caps snapshot,points,pause,fault,fingerprint,batch,variants --calls P
 tprog=ts/tests/programs/race.json transcript inter-park "$pausing" -- --mode inter --depth 9 --prefix 0 --suffix 0
 tprog=ts/tests/programs/race.json tmode=deadlock transcript inter-hang "$pausing --lock" -- --mode inter --depth 9 --prefix 0 --suffix 0 --hang-ms 100
 transcript seq-changes "--caps snapshot,points,fingerprint,batch,variants,changes" -- --mode seq --depth 2
+# a report with --where asks the code for the place of each call and the lines that ran, in its rerun of the failing path: the 1.2 messages, in a seq difference
+transcript seq-where "--refuse ack --caps snapshot,points,fingerprint,batch,variants,sites,lines --calls Port.a" -- --mode seq --depth 4 --where
 echo "ok   docs/transcripts/*.txt are current"
-for f in seq-defect fault-retryable fault-lost fault-late fault-stall inter-park inter-hang seq-changes; do
+for f in seq-defect fault-retryable fault-lost fault-late fault-stall inter-park inter-hang seq-changes seq-where; do
   jq -Rrn '[inputs] as $l | range(0; $l | length; 2) | ($l[.][2:] | fromjson | .op) as $op | ($l[. + 1][2:]) as $r
     | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("blocked")) then "BlockedReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
   sed -n 's/^> //p' "docs/transcripts/$f.txt" >"$work/$f.requests.jsonl"
@@ -448,7 +450,7 @@ if [[ -n "${JAVA_HOME:-}" ]]; then java="$JAVA_HOME/bin/java"; else java="$(comm
 mkdir -p out
 host_jar="$here/kotlin/adapter-jvm/build/libs/spectron-host.jar"
 [[ -f "$host_jar" ]] || { echo "FAIL: the JVM adapter host was not built ($host_jar)"; exit 1; }
-adapter_cmd="$java -Xmx2g -jar $host_jar"
+adapter_cmd="$java -Xmx2g -Dspectron.code=kotlin/standin-cancel/src/main/kotlin:kotlin/standin-signup/src/main/kotlin -jar $host_jar"   # the code under test is the stand-ins' source: the host declares it, and a report with --where names its lines
 # the lines in which the binary's report may differ from the JVM kernel's, and why: every other byte of every report, text and JSON, is the same.
 #   spec-cancel-rules and spec-cancel-app, the "Guards:" line, and the "Actions:" line of the second: they say where a rule's questions go. The JVM kernel puts them to a sidecar process ("put to its sidecar"); the binary runs
 #     pronto's runtime in its own process ("put to the runtime"). Same counts, one phrase.
@@ -928,6 +930,109 @@ kill -9 "$orphan_pid"; wait "$orphan_pid" 2>/dev/null || true
 for _ in $(seq 1 50); do pgrep -f -- "--tag $py_tag" >/dev/null || break; sleep 0.1; done
 ! pgrep -f -- "--tag $py_tag" >/dev/null || { echo "FAIL: a Python adapter outlived the tool that started it (SIGKILL):"; pgrep -fl -- "--tag $py_tag"; exit 1; }
 echo "ok   the tool killed with the Python adapter running: no adapter process of tag $py_tag is left"
+echo
+echo "== where: reports that point at source lines"
+# `spectron where` writes, beside each program, `<name>.pos.json`: the file and line of every arrow, guard, state, ignore, action, read and property, found in the CUE it was lowered from
+# (and the rules files it names). It is committed like the program, and is held to what the reader makes of the files today; `--complete` fails when a name of the program is not placed.
+mkdir -p "$work/where"
+while IFS='|' read -r json list; do
+  [[ -n "$json" ]] || continue
+  json="${json#./}"; read -r -a files <<<"$list"; files=("${files[@]#./}")
+  "$spectron" where --program "$json" --out "$work/where/pos.json" --complete "${files[@]}" >/dev/null 2>"$work/where/err" || { cat "$work/where/err"; echo "FAIL: spectron where does not place every name of $json"; exit 1; }
+  cmp -s "$work/where/pos.json" "${json%.json}.pos.json" || { diff "${json%.json}.pos.json" "$work/where/pos.json" | head -6; echo "FAIL: ${json%.json}.pos.json drifted from its files; regenerate: spectron where --program $json --out ${json%.json}.pos.json --complete ${files[*]}"; exit 1; }
+done <<<"$programs"
+echo "ok   every program's sidecar (<name>.pos.json) is what spectron where makes of its files, and places every name: $(wc -l <<<"$programs" | tr -d ' ') programs"
+# a sidecar whose file changed is refused, never a wrong line: the same sidecar over a copy of cancel.cue with a comment line added is exit 2 and says it is stale; over an unchanged copy it is used
+stale="$work/where/stale"; mkdir -p "$stale"
+cp flows/cancel/cancel.json "$stale/cancel.json"
+for variant in same changed; do
+  cp flows/cancel/cancel.cue "$stale/cancel.cue"; [[ "$variant" == changed ]] && echo "// a line more" >>"$stale/cancel.cue"
+  jq --arg f "$stale/cancel.cue" '.files = {($f): .files["flows/cancel/cancel.cue"]}' flows/cancel/cancel.pos.json >"$stale/cancel.pos.json"
+  # the sidecar now names the copy, whose digest is the original's: only the changed copy no longer matches
+  sc=0; "$spectron" trace flows/cancel/traces/good.jsonl --spec "$stale/cancel.json" --where --out "$stale/$variant.txt" >/dev/null 2>"$stale/$variant.err" || sc=$?
+  if [[ "$variant" == same ]]; then [[ "$sc" == 0 ]] || { cat "$stale/$variant.err"; echo "FAIL: a sidecar over an unchanged file is refused (exit $sc)"; exit 1; }
+  else [[ "$sc" == 2 ]] && grep -q 'is stale: .*cancel.cue changed since it was made; regenerate it: spectron where' "$stale/$variant.err" || { cat "$stale/$variant.err"; echo "FAIL: a sidecar whose file changed is not exit 2 saying it is stale (exit $sc)"; exit 1; }; fi
+done
+echo "ok   a sidecar over a changed file is exit 2 and says it is stale; over an unchanged one it is used"
+# the reports: --where adds lines that start @spec (and @code), after the lines they annotate; the same run without it is the report the rows pinned (byte for byte, text and JSON)
+where_fail=0
+where_check() { # <label> <golden> <actual>
+  if [[ ! -f "$2" ]]; then echo "FAIL: $1: no golden $2"; where_fail=$((where_fail + 1)); return; fi
+  cmp -s "$2" "$3" || { echo "FAIL: $1: the --where report differs from $2"; diff "$2" "$3" | head -8; where_fail=$((where_fail + 1)); }
+}
+where_trace() { # <name> <trace> <program>
+  local name="$1" trace="$2" program="$3" i
+  "$spectron" trace "$trace" --spec "$program" --where --out "$work/where/$name.txt" >/dev/null 2>"$work/where/$name.err" || true
+  where_check "trace $name --where" "ts/tests/where/$name.txt" "$work/where/$name.txt"
+  for i in 2 3; do "$spectron" trace "$trace" --spec "$program" --where --out "$work/where/$name.$i.txt" >/dev/null 2>&1 || true; cmp -s "$work/where/$name.txt" "$work/where/$name.$i.txt" || { echo "FAIL: trace $name --where: run $i gave a different report"; where_fail=$((where_fail + 1)); }; done
+  # without the flag: the text and the JSON of the row, which the rows loop pinned against the JVM kernel
+  "$spectron" trace "$trace" --spec "$program" --out "$work/where/$name.plain.txt" >/dev/null 2>&1 || true
+  sed '/^ *@spec /d' "$work/where/$name.txt" | cmp -s - "$work/where/$name.plain.txt" || { echo "FAIL: trace $name: --where changes a line it does not annotate"; where_fail=$((where_fail + 1)); }
+  # its json is unchanged by --where
+  cmp -s "$work/where/$name.txt.json" "$work/where/$name.plain.txt.json" || { echo "FAIL: trace $name: --where changes the JSON report"; where_fail=$((where_fail + 1)); }
+}
+where_trace trace-cancel-bad flows/cancel/traces/bad.jsonl flows/cancel/cancel.json
+cmp -s "$work/where/trace-cancel-bad.plain.txt" out/trace-cancel-bad.txt || { echo "FAIL: the trace of flows/cancel/traces/bad.jsonl is not the committed report out/trace-cancel-bad.txt"; where_fail=$((where_fail + 1)); }
+where_trace trace-cancel-rules-bad flows/cancel/traces/bad.jsonl flows/cancel-rules/cancel-rules.json
+grep -q '@spec property cancel_final  flows/cancel/shared.cue:77' "$work/where/trace-cancel-bad.txt" || { echo "FAIL: the trace report does not point the violated property at flows/cancel/shared.cue:77"; where_fail=$((where_fail + 1)); }
+# replay with --where: the report of the row, plus @spec lines (and, from an adapter that declares call sites and lines, @code lines). Every run is made three times (the same bytes), and the run without the flag is
+# the report with its @spec and @code lines taken out (the line that says which adapter answered is the adapter's own: a golden does not pin it, as the rows loop does not compare it)
+where_replay() { # <name> <host: jvm|py> <adapter> <program> <mode> <check> <wanted exit>
+  local name="$1" host="$2" adapter="$3" program="$4" mode="$5" check="$6" want="$7" cmd i rc=0 out="$work/where/$1.$2.txt"
+  if [[ "$host" == jvm ]]; then cmd="$adapter_cmd"; else cmd="$py_cmd"; fi
+  "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --where --out "$out" >/dev/null 2>"$work/where/$name.$host.err" || rc=$?
+  [[ "$rc" == "$want" ]] || { tail -4 "$work/where/$name.$host.err"; echo "FAIL: $name --where on the $host adapter: exit $rc, wanted $want"; where_fail=$((where_fail + 1)); return; }
+  for i in 2 3; do "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --where --out "$work/where/$name.$host.$i.txt" >/dev/null 2>&1 || true
+    cmp -s "$out" "$work/where/$name.$host.$i.txt" || { echo "FAIL: $name --where on the $host adapter: run $i gave a different report"; where_fail=$((where_fail + 1)); }; done
+  "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --out "$work/where/$name.$host.plain.txt" >/dev/null 2>&1 || true
+  sed -e '/^ *@spec /d' -e '/^ *@code /d' "$out" | cmp -s - "$work/where/$name.$host.plain.txt" || { echo "FAIL: $name --where on the $host adapter changes a line it does not annotate"; where_fail=$((where_fail + 1)); }
+}
+where_replay inter-cancel-v1 jvm cancel-v1 flows/cancel/cancel.json inter flows/cancel/check.json 1
+where_replay inter-cancel-v1 py cancel-v1 flows/cancel/cancel.json inter flows/cancel/check.json 1
+where_replay inter-cancel-rules-v1 jvm cancel-v1 flows/cancel-rules/cancel-rules.json inter flows/cancel-rules/check.json 1
+where_replay seq-signup-v1-v2 jvm signup-v1 flows/signup/v2.json seq flows/signup/check.json 1
+for g in inter-cancel-v1 inter-cancel-rules-v1 seq-signup-v1-v2; do
+  sed '/^Adapter: /d' "$work/where/$g.jvm.txt" >"$work/where/$g.jvm.golden"
+  where_check "$g --where on the JVM adapter" "ts/tests/where/$g.jvm.txt" "$work/where/$g.jvm.golden"
+done
+# the specification's side is the same whoever answers for the code: the Python adapter's report, less its @code lines and the adapter line, is the JVM adapter's, less the same
+cmp -s <(sed -e '/^ *@code /d' -e '/^Adapter: /d' "$work/where/inter-cancel-v1.py.txt") <(sed -e '/^ *@code /d' -e '/^Adapter: /d' "$work/where/inter-cancel-v1.jvm.txt") || { echo "FAIL: inter-cancel-v1 --where: the @spec lines differ between the Python and the JVM adapter"; where_fail=$((where_fail + 1)); }
+# the places the code says: the line of the stand-in's write, found in its own source, is where A was parked (and the JVM names its method, the Python adapter its function)
+jvm_update="$(grep -n 'repository.update(order.id, OrderStatus.CANCELING)' kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt | head -1 | cut -d: -f1)"
+py_update="$(grep -n 'self.repository.update(order.id, CANCELING)' adapters/python/standin_cancel/service.py | head -1 | cut -d: -f1)"
+[[ -n "$jvm_update" && -n "$py_update" ]] || { echo "FAIL: the stand-ins' write lines are not found"; where_fail=$((where_fail + 1)); }
+grep -qF "@code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:$jvm_update " "$work/where/inter-cancel-v1.jvm.txt" || { echo "FAIL: inter-cancel-v1 --where on the JVM adapter does not say A was parked at Cancel.kt:$jvm_update"; where_fail=$((where_fail + 1)); }
+grep -qF "@code A parked before OrderRepository.update  adapters/python/standin_cancel/service.py:$py_update _persist" "$work/where/inter-cancel-v1.py.txt" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter does not say A was parked at service.py:$py_update"; where_fail=$((where_fail + 1)); }
+# the Python adapter declares lines: A's part after the resume ran the write, and its part before the park did not run what is after it (the lines are a set per part, and not byte-pinned: line events vary with the Python version)
+covered() { # <report> <label> <line>: the line is inside a range of that @code line
+  awk -v want="$2" -v n="$3" 'index($0, "@code " want ": ") { sub(/^.*service.py /, ""); k = split($0, r, ", "); for (i = 1; i <= k; i++) { split(r[i], ab, "-"); lo = ab[1] + 0; hi = (ab[2] == "" ? lo : ab[2] + 0); if (n >= lo && n <= hi) f = 1 } } END { exit f ? 0 : 1 }' "$1"
+}
+covered "$work/where/inter-cancel-v1.py.txt" "A ran after resuming" "$py_update" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter: A's lines after the resume do not include service.py:$py_update"; where_fail=$((where_fail + 1)); }
+grep -qF "@code B ran: adapters/python/standin_cancel/service.py " "$work/where/inter-cancel-v1.py.txt" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter: no lines for B"; where_fail=$((where_fail + 1)); }
+grep -qF "@code lines not reported (the adapter does not declare lines)" "$work/where/inter-cancel-v1.jvm.txt" || { echo "FAIL: inter-cancel-v1 --where on the JVM adapter does not say it reports no lines"; where_fail=$((where_fail + 1)); }
+# --html: one page, the same bytes each time, nothing loaded from outside, and the evidence it carries is the report's
+mkdir -p "$work/html"
+html_check() { # <name> <program> <replay or trace arguments...>
+  local name="$1"; shift
+  for i in 1 2; do "$spectron" "$@" --where --out "$work/html/$name.$i.txt" --html "$work/html/$name.$i.html" >/dev/null 2>&1 || true; done
+  cmp -s "$work/html/$name.1.html" "$work/html/$name.2.html" || { echo "FAIL: $name --html: two runs gave different pages"; where_fail=$((where_fail + 1)); }
+  grep -qE '(src|href)="(https?:)?//' "$work/html/$name.1.html" && { echo "FAIL: $name --html loads something from outside the page"; where_fail=$((where_fail + 1)); }
+  grep -q 'Content-Security-Policy' "$work/html/$name.1.html" || { echo "FAIL: $name --html has no content security policy"; where_fail=$((where_fail + 1)); }
+  sed -n 's/^<script type="application\/json" id="evidence">\(.*\)<\/script>$/\1/p' "$work/html/$name.1.html" | sed 's/<\\\//<\//g' >"$work/html/$name.evidence.json"
+  jq -e . "$work/html/$name.evidence.json" >/dev/null || { echo "FAIL: $name --html: the evidence is not JSON"; where_fail=$((where_fail + 1)); }
+}
+html_check inter-cancel-v1-py replay --adapter cancel-v1 --adapter-cmd "$py_cmd" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json
+jq -e --argjson n "$py_update" '([.steps[].id] | contains(["A", "B", "A2"]))
+  and ([.steps[] | select(.id == "A2") | .lines[].ranges[] | select(.[0] <= $n and $n <= .[1])] | length > 0)
+  and ([.steps[] | select(.id == "A") | .spec[].decisions[] | select(.guard == "isPermanent" and .file == "flows/cancel/cancel.cue" and .line == 14)] | length > 0)
+  and ([.files[] | select(.role == "code" and .text != null)] | length > 0) and ([.files[] | select(.path == "flows/cancel/cancel.cue" and .text != null)] | length == 1)' "$work/html/inter-cancel-v1-py.evidence.json" >/dev/null || { echo "FAIL: inter-cancel-v1 --html: the evidence lacks A, B and A2, the write line in A's lines after the resume, or A's isPermanent decision at cancel.cue:14"; where_fail=$((where_fail + 1)); }
+html_check trace-cancel-bad trace flows/cancel/traces/bad.jsonl --spec flows/cancel/cancel.json
+jq -e '[.steps[].spec[].decisions[] | select(.file == "flows/cancel/shared.cue" and .line == 30)] | length > 0' "$work/html/trace-cancel-bad.evidence.json" >/dev/null || { echo "FAIL: trace-cancel-bad --html: the evidence does not point at flows/cancel/shared.cue:30"; where_fail=$((where_fail + 1)); }
+# a run without --html writes no page, and --html does not change the text report beyond --where
+cmp -s <(sed -e '/^ *@spec /d' -e '/^ *@code /d' "$work/html/inter-cancel-v1-py.1.txt") <(sed -e '/^ *@spec /d' -e '/^ *@code /d' "$work/where/inter-cancel-v1.py.txt") || { echo "FAIL: --html changes the text report beyond the @spec and @code lines"; where_fail=$((where_fail + 1)); }
+((where_fail == 0)) || { echo "FAIL: $where_fail check(s) of --where"; exit 1; }
+echo "ok   --where on trace: the violation points at the specification's lines; the report without it is the committed one"
+echo "ok   --where on replay: @spec and @code lines pinned on the JVM adapter, grepped on the Python adapter (A parked at service.py:$py_update, its part after the resume ran it), the same bytes each time; --html: one page, two runs the same, nothing from outside, the evidence points at cancel.cue:14 and shared.cue:30"
 echo "== 4. the table"
 row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
 printf '%-30s | %-22s | %s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary, JVM adapter)" "seconds (binary, Python adapter)"

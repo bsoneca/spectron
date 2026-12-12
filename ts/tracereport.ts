@@ -11,6 +11,8 @@ import type { SnapshotResult } from "./snapshot.ts";
 import { checkSnapshot, snapshotExit, snapshotRow } from "./snapshot.ts";
 import { checkTrace } from "./tracecheck.ts";
 import type { Program } from "./program.ts";
+import type { Positions } from "./positions.ts";
+import { decisions, decisionLine, explain } from "./why.ts";
 
 /** The steps a report lists: the ones that are not plainly allowed (every step with --verbose); at most LISTED_MAX of them, the rest are counted. */
 export const LISTED_MAX = 1000;
@@ -55,7 +57,31 @@ export function traceBody(r: TraceSummary, listed: Listed): string {
   return out;
 }
 
-export function traceTail(r: TraceSummary): string {
+/**
+ * `--where`: for a violation, where the specification decides what it allows from the world before the step (one `@spec` line per distinct decision, in the order of the list
+ * of commands, with the number of commands that make it when more than one); for a property broken, the property's line.
+ */
+export function whereBlock(r: TraceSummary, pos: Positions): string {
+  const p = r.problem;
+  if (p === null) return "";
+  const lines: string[] = [];
+  const property = (name: string) => `@spec property ${name}${pos.properties[name] === undefined ? "" : `  ${pos.properties[name]}`}`;
+  if (p.verdict === "VIOLATION") {
+    if (p.property !== null) lines.push(property(p.property));
+    if (r.allowedAt !== null) {
+      const seen = new Map<string, number>();
+      for (const c of r.allowedAt.cmds) {
+        const own = new Set(decisions(r.program, pos, explain(r.program, r.allowedAt.world, c)).map((d) => decisionLine(d)));
+        for (const l of own) seen.set(l, (seen.get(l) ?? 0) + 1);
+      }
+      for (const [l, n] of seen) lines.push(n > 1 ? `${l}  (${n} commands)` : l);
+    }
+  } else for (const b of p.broken) lines.push(property(b.property));
+  if (lines.length === 0) return "";
+  return "  @spec where the specification decides this:\n" + lines.map((l) => `    ${l}\n`).join("");
+}
+
+export function traceTail(r: TraceSummary, pos: Positions | null = null): string {
   let out = "\n";
   const p = r.problem;
   const capNote = (what: string) => (r.capped ? ` (the world set was capped: this may be a false ${what}; exit 2)` : "");
@@ -65,10 +91,12 @@ export function traceTail(r: TraceSummary): string {
     out += `  ${p.reason}\n`;
     out += "  What the specification allows from the worlds before this step:\n";
     for (const l of r.allowedFrom) out += `    ${l}\n`;
+    if (pos !== null) out += whereBlock(r, pos);
   } else if (p !== null) {
     out += `Verdict: PROPERTY BROKEN at step ${p.n} (${p.broken.map((b) => b.property).join(", ")})${capNote("finding")}\n`;
     for (const x of p.broken) out += `  ${x.property}: ${x.detail}\n`;
     out += "  The step is allowed by the rules, and the property is broken in every world the trace so far leaves.\n";
+    if (pos !== null) out += whereBlock(r, pos);
   } else if (r.capped) {
     out += `Verdict: not decided: a world set was capped at ${r.options.cap} worlds, so the trace is neither accepted nor refused (exit 2)\n`;
   } else {
@@ -168,7 +196,7 @@ export const verdictLine = (text: string): string => text.split("\n").find((l) =
  * Check 3 on a file: a snapshot when the header says so, else a trace, and the report written to `out`. The exit status is returned; an error is thrown, and nothing is written.
  * A trace is read once, line by line, never whole; the report lists the steps that are not plainly allowed (all of them with `verbose`), so it does not grow with the trace.
  */
-export function check3(program: Program, file: TraceFile, specShown: string, out: Out, options: TraceOptions = defaultOptions, verbose = false): number {
+export function check3(program: Program, file: TraceFile, specShown: string, out: Out, options: TraceOptions = defaultOptions, verbose = false, pos: Positions | null = null): number {
   const header = file.header();
   const name = file.path;
   if (isSnapshot(header)) {
@@ -188,7 +216,7 @@ export function check3(program: Program, file: TraceFile, specShown: string, out
     if (verbose || listed.steps.length < LISTED_MAX) listed.steps.push(s);
     else listed.omitted++;
   }, options);
-  const tail = traceTail(summary);
+  const tail = traceTail(summary, pos);
   out.addText(traceHead(name, specShown, summary, header) + traceBody(summary, listed) + tail);
   out.addJson(traceJson(name, summary, listed));
   out.verdict(verdictLine(tail));

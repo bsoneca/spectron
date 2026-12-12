@@ -2,19 +2,23 @@
 //
 //   spectron spec <program.json> [--out <file>]                 check 1; exit 0 every chart check passes and every property holds, 1 one does not
 //   spectron table <program.json> --out <file>                  the table of single-instance arrows (JSON lines); exit 0
-//   spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose]
+//   spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--where] [--html <file>]
 //                                                               check 3: recorded history (or a table read once) against the specification; exit 0 no violation, 1 a violation
 //                                                               (or, with --strict or --max-not-covered, steps that are not covered), 2 an error, a trace of no rows, or a capped world set
 //   spectron oracle <program.json> [--table <t.jsonl>] [--out <file>]
 //                                                               pronto's runtime asked every question of the table; exit 0 agree, 1 differ
 //   spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
-//                   [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--permissions]
+//                   [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--where] [--html <file>] [--permissions]
 //                                                               check 2, sequential, interleaved (one preemption) or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
 //                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run, 3 a row
 //                                                               the adapter cannot run and --skip-unsupported said to skip
 //   spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
 //                                                               the conformance kit: a scripted session checks the adapter's protocol behaviour, one line a check; exit 0 all pass, 1 a failure, 2 not run
 //                                                               (--only runs the checks named, by the ids it prints, and hello, open, reset and steps always; an id it does not have is exit 2)
+//   spectron where --program <program.json> --out <program.pos.json> [--complete] <file.cue>...
+//                                                               the positions of the program's arrows, guards, states, ignores, actions, reads and properties in the CUE files it was lowered from (and the
+//                                                               rules files it names), written to the sidecar `--where` reads; exit 0 written, 1 --complete and something is not placed, 2 an input could
+//                                                               not be read, or a path is absolute or holds ".." (the sidecar and the reports name their files as the command line typed them)
 //   spectron --version
 //
 // `--permissions` (on spec, table, trace, oracle and replay) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read, write or start a process.
@@ -28,6 +32,9 @@ import { serve } from "./engine.ts";
 import { explore, specExit } from "./explorer.ts";
 import { ProgramError, loadProgram } from "./program.ts";
 import { giveUp, permissionLine } from "./permissions.ts";
+import { checkEvidence, evidenceOf, fileEvidence } from "./evidence.ts";
+import type { FileEvidence } from "./evidence.ts";
+import { failPage, renderHtml } from "./html.ts";
 import { makeParent, removeStale, ReportFiles, ReportSink, specJson, specText } from "./report.ts";
 import { RulesError, withRules } from "./rules.ts";
 import { buildTable, toJsonLines } from "./table.ts";
@@ -40,22 +47,26 @@ import { connectAdapter, MODES, openSession, ReplayError, runSession } from "./r
 import type { Mode } from "./replaycmd.ts";
 import { check3 } from "./tracereport.ts";
 import { adapterTest, BUILT_IN_PROGRAM } from "./adaptertest.ts";
-import { dirname, normalize, relative, resolve, sep } from "node:path";
+import { expected, loadPositions, scan, sidecarText } from "./positions.ts";
+import type { Positions } from "./positions.ts";
+import type { ReportOptions } from "./reportopts.ts";
+import { dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions]
        spectron table <program.json> --out <file> [--permissions]
-       spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--permissions]
+       spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--where] [--html <file>] [--permissions]
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
        spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
-                       [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--permissions]
+                       [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--where] [--html <file>] [--permissions]
        spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
+       spectron where --program <program.json> --out <program.pos.json> [--complete] <file.cue>...
        spectron --version
 (gaps and the oracle's JVM twin run on the JVM kernel today: see docs/reference.md)`;
 
 class UsageError extends Error {}
 
 /** The options of a verb: `--name value` pairs and the `flags` that take no value, after its one positional argument. */
-function parse(args: string[], known: string[], flags: string[] = [], positionals = 1): { positional: string; options: Map<string, string> } {
+function parse(args: string[], known: string[], flags: string[] = [], positionals = 1): { positional: string; all: string[]; options: Map<string, string> } {
   const options = new Map<string, string>();
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -68,8 +79,9 @@ function parse(args: string[], known: string[], flags: string[] = [], positional
       options.set(a, args[++i]);
     } else positional.push(a);
   }
-  if (positional.length !== positionals) throw new UsageError(positionals === 0 ? `this verb takes no argument besides its options, got ${positional.join(" ")}` : `expected one program or trace file, got ${positional.length}`);
-  return { positional: positional[0], options };
+  // positionals -1: one or more
+  if (positionals === -1 ? positional.length === 0 : positional.length !== positionals) throw new UsageError(positionals === 0 ? `this verb takes no argument besides its options, got ${positional.join(" ")}` : positionals === -1 ? "expected one or more files, got none" : `expected one program or trace file, got ${positional.length}`);
+  return { positional: positional[0], all: positional, options };
 }
 
 async function say(text: string) {
@@ -84,11 +96,35 @@ function shownPath(p: string): string {
   return abs === cwd ? "" : abs.startsWith(cwd + sep) ? relative(cwd, abs) : abs;
 }
 
+/** A report sink that keeps the text it is given: the page is made of the report the run printed. */
+class Tee {
+  text = "";
+  constructor(private readonly inner: ReportSink) {}
+  addText(s: string) { this.text += s; this.inner.addText(s); }
+  addJson(s: string) { this.inner.addJson(s); }
+  verdict(line: string) { this.inner.verdict(line); }
+  verdictText(): string { return this.text.split("\n").find((l) => l.startsWith("Verdict: ")) ?? ""; }
+}
+
+function writeHtml(file: Deno.FsFile, e: ReturnType<typeof evidenceOf>) {
+  const bytes = new TextEncoder().encode(renderHtml(e));
+  for (let off = 0; off < bytes.length;) off += file.writeSync(bytes.subarray(off));
+  file.close();
+}
+
+/** The run failed: the page says so (it was opened before the process gave up writing, and cannot be removed now). */
+function failHtml(file: Deno.FsFile, e: unknown) {
+  try { file.writeSync(new TextEncoder().encode(failPage(e instanceof Error ? e.message : String(e)))); } catch { /* closed already */ }
+  try { file.close(); } catch { /* closed already */ }
+}
+
 /** Check 3: a trace, or a snapshot (a table read once), against a program. The trace is a regular file, read once, line by line; the report lists the steps that are not plainly allowed. */
 async function trace(args: string[]): Promise<number> {
-  const { positional, options } = parse(args, ["--spec", "--out", "--max-not-covered"], ["--permissions", "--strict", "--verbose", "--allow-empty"]);
+  const { positional, options } = parse(args, ["--spec", "--out", "--max-not-covered", "--html"], ["--permissions", "--strict", "--verbose", "--allow-empty", "--where"]);
   const out = options.get("--out");
   if (out) { removeStale(out); makeParent(out); }
+  const htmlPath = options.get("--html");
+  if (htmlPath) { try { Deno.removeSync(htmlPath); } catch (e) { if (!(e instanceof Deno.errors.NotFound)) throw e; } makeParent(htmlPath); }
   const max = options.get("--max-not-covered");
   if (max !== undefined && !/^[0-9]+$/.test(max)) throw new UsageError(`--max-not-covered needs a number of steps (0 or more), not ${max}`);
   const opts = { cap: 1000, strict: options.has("--strict"), maxNotCovered: max === undefined ? null : Number(max), allowEmpty: options.has("--allow-empty") };
@@ -106,17 +142,30 @@ async function trace(args: string[]): Promise<number> {
   const specAbs = given !== undefined ? resolve(given) : normalize(resolve(dirname(resolve(positional)), header.spec!));
   const specShown = shownPath(specAbs);
   const loaded = loadProgram(given ?? specAbs);
+  // with --where the positions beside the program are read now, while the process may still read: a stale sidecar is an error, an absent one is names only
+  let positions: Positions | null = null;
+  let specTexts = new Map<string, string>();
+  if (options.has("--where") || htmlPath !== undefined) {
+    const p = loadPositions(given ?? specAbs, Deno.readFileSync(given ?? specAbs), Deno.cwd());
+    if (p.warning !== null) console.error(`warning: ${p.warning}`);
+    positions = p.pos;
+    specTexts = p.texts;
+  }
   const files = out ? ReportFiles.open(out, true) : null;
+  const htmlFile = htmlPath ? Deno.openSync(htmlPath, { write: true, create: true, truncate: true }) : null;
   giveUp("write");
   try {
     const program = await withRules(loaded);
     giveUp("read");
     if (options.has("--permissions")) console.error(permissionLine());
     const sink = files ? files.stream() : new ReportSink(null, null);
-    const code = check3(program, file, specShown, sink, opts, options.has("--verbose"));
+    const tee = new Tee(sink);
+    const code = check3(program, file, specShown, tee, opts, options.has("--verbose"), positions);
     sink.close();
+    if (htmlFile !== null) writeHtml(htmlFile, checkEvidence(evidenceOf("trace", `Trace check of ${positional}`, tee.verdictText(), tee.text, fileEvidence(specTexts, new Map()))));
     return code;
   } catch (e) {
+    if (htmlFile !== null) failHtml(htmlFile, e);
     // the report files are open and cannot be removed any more: they say that the run failed, so that no report of an earlier run, and no empty file, stands for this one
     files?.fail(e instanceof Error ? e.message : String(e));
     throw e;
@@ -149,7 +198,7 @@ async function adapterTestVerb(args: string[]): Promise<number> {
 
 /** Check 2, one row: the code behind an adapter, run on every command sequence (or with each declared outside call failing). The adapter is the only process this one starts. */
 async function replay(args: string[]): Promise<number> {
-  const { options } = parse(args, ["--adapter", "--adapter-cmd", "--adapter-channel", "--spec", "--mode", "--check", "--out", "--depth", "--prefix", "--suffix", "--adapter-timeout", "--hang-ms"], ["--adapter-parent", "--all", "--skip-unsupported", "--permissions"], 0);
+  const { options } = parse(args, ["--adapter", "--adapter-cmd", "--adapter-channel", "--spec", "--mode", "--check", "--out", "--depth", "--prefix", "--suffix", "--adapter-timeout", "--hang-ms", "--html"], ["--adapter-parent", "--all", "--skip-unsupported", "--permissions", "--where"], 0);
   const need = (name: string): string => {
     const v = options.get(name);
     if (v === undefined) throw new UsageError(`replay needs ${name}`);
@@ -184,10 +233,22 @@ async function replay(args: string[]): Promise<number> {
   if (hangMs !== undefined && hangMs === 0) throw new UsageError("--hang-ms needs a number of milliseconds above 0");
   const out = options.get("--out");
   if (out) { removeStale(out); makeParent(out); }
+  const htmlPath = options.get("--html");
+  if (htmlPath) { try { Deno.removeSync(htmlPath); } catch (e) { if (!(e instanceof Deno.errors.NotFound)) throw e; } makeParent(htmlPath); }
   let bytes: Uint8Array;
   try { bytes = Deno.readFileSync(specPath); } catch (e) { throw new ProgramError(`${specPath}: cannot read the program: ${e instanceof Error ? e.message : e}`); }
   const loaded = loadProgram(specPath);
+  // with --where the positions beside the program are read now, while the process may still read
+  let report: ReportOptions | undefined;
+  let specTexts = new Map<string, string>();
+  if (options.has("--where") || htmlPath !== undefined) {
+    const p = loadPositions(specPath, bytes, Deno.cwd());
+    if (p.warning !== null) console.error(`warning: ${p.warning}`);
+    report = { where: true, pos: p.pos, sites: false, lines: false };
+    specTexts = p.texts;
+  }
   const files = out ? ReportFiles.open(out, false) : null;
+  const htmlFile = htmlPath ? Deno.openSync(htmlPath, { write: true, create: true, truncate: true }) : null;
   const programSha = sha256Hex(bytes);
   const base = adapter.split("~")[0];
   const mutant = adapter.includes("~") ? adapter.slice(adapter.indexOf("~") + 1) : null;
@@ -200,15 +261,29 @@ async function replay(args: string[]): Promise<number> {
     const transport = await connectAdapter(parent ? { parent: true } : { cmd: cmd!, channel }, timeoutMs);
     session = await openSession(transport, programSha, timeoutMs);
     session.client.cleanup();
+    // the code files the page shows are read now, while the process may still read: the ones the adapter declared, held to the digest it declared
+    const codeTexts = new Map<string, string | { note: string }>();
+    if (htmlFile !== null) {
+      for (const [f, sha] of session.hello.adapters.get(base)?.code ?? []) {
+        try {
+          const body = Deno.readFileSync(f);
+          codeTexts.set(f, sha256Hex(body) !== sha ? { note: "changed since the adapter started" } : new TextDecoder().decode(body));
+        } catch { codeTexts.set(f, { note: "not readable from the directory the tool runs in" }); }
+      }
+    }
     giveUp("write");
     const program = await withRules(loaded);
     // the adapter is running: this process starts nothing else, and reads nothing more
     giveUp("run", "read");
     if (options.has("--permissions")) console.error(permissionLine());
     const result = await runSession(session, {
-      program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: { transport }, timeoutMs, hangMs, skipUnsupported: options.has("--skip-unsupported"), all: options.has("--all"),
+      program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: { transport }, timeoutMs, hangMs, skipUnsupported: options.has("--skip-unsupported"), all: options.has("--all"), report,
     });
     for (const w of result.warnings) console.error(`warning: ${w}`);
+    if (htmlFile !== null && result.exit !== 2) {
+      const first = result.text.split("\n")[0];
+      writeHtml(htmlFile, checkEvidence(evidenceOf(mode as "seq" | "inter" | "fault", first, result.text.split("\n").find((l) => l.startsWith("Verdict: ")) ?? "", result.text, fileEvidence(specTexts, codeTexts))));
+    } else if (htmlFile !== null) failHtml(htmlFile, new Error(result.text.trim()));
     if (files) files.write(result.text); else if (parent) console.error(result.text.trimEnd());
     if (result.exit === 2) console.error(result.text.trimEnd());
     else if (!parent) await say(result.text);
@@ -216,8 +291,54 @@ async function replay(args: string[]): Promise<number> {
   } catch (e) {
     await session?.client.abandon();
     files?.fail(e instanceof Error ? e.message : String(e));
+    if (htmlFile !== null) failHtml(htmlFile, e);
     throw e;
   }
+}
+
+/** The positions of a program's names in the CUE it was lowered from: the sidecar `--where` reads. It gives up starting a process first, reads its inputs, opens its one output, gives up writing, and writes. */
+async function where(args: string[]): Promise<number> {
+  const { all, options } = parse(args, ["--program", "--out"], ["--complete"], -1);
+  const programPath = options.get("--program");
+  const out = options.get("--out");
+  if (programPath === undefined) throw new UsageError("where needs --program <program.json>");
+  if (out === undefined) throw new UsageError("where needs --out <file>");
+  let bytes: Uint8Array;
+  try { bytes = Deno.readFileSync(programPath); } catch (e) { throw new ProgramError(`${programPath}: cannot read the program: ${e instanceof Error ? e.message : e}`); }
+  const program = loadProgram(programPath);
+  // the sidecar holds its files, and the reports name them, as the command line typed them: a machine path (absolute, or with `..`) never lands in a committed file
+  const sidePath = (path: string): string => {
+    const rel = path.replace(/^\.\//, "");
+    if (isAbsolute(path) || rel.split("/").includes("..")) throw new UsageError(`where: ${path} is not a path relative to the working directory: the sidecar and the reports name their files as the command line typed them, so an absolute path or one with ".." is refused`);
+    return rel;
+  };
+  const files = all.map((path) => {
+    const rel = sidePath(path);
+    try { return { path: rel, text: Deno.readTextFileSync(path) }; } catch (e) { throw new ProgramError(`${path}: cannot read the file: ${e instanceof Error ? e.message : e}`); }
+  });
+  const rules = new Map<string, string>();
+  for (const m of program.machines.values()) {
+    if (m.rules === null || rules.has(m.rules)) continue;
+    const rel = sidePath(m.rules);
+    try { rules.set(rel, Deno.readTextFileSync(m.rules)); } catch (e) { throw new ProgramError(`${m.rules}: cannot read the rules file ${programPath} names: ${e instanceof Error ? e.message : e}`); }
+  }
+  const { pos, unplaced } = scan([...files, ...[...rules].map(([path, text]) => ({ path, text }))], program, rules);
+  removeStale(out); makeParent(out);
+  const file = Deno.openSync(out, { write: true, create: true, truncate: true });
+  giveUp("write");
+  // the order the files were given: the positionals first, then the machines' rules files, each named once (a rules file may also be a positional)
+  const given = [...files, ...[...rules].map(([path, text]) => ({ path, text }))];
+  const bytesOut = new TextEncoder().encode(sidecarText(sha256Hex(bytes), given, pos));
+  for (let off = 0; off < bytesOut.length;) off += file.writeSync(bytesOut.subarray(off));
+  file.close();
+  const total = Object.values(expected(program)).reduce((n, l) => n + l.length, 0);
+  await say(`positions of ${program.name}: ${total - unplaced.length} of ${total} placed\n`);
+  if (unplaced.length > 0) {
+    console.error(`${unplaced.length} not placed in ${all.join(", ")}:`);
+    for (const u of unplaced) console.error(`  ${u}`);
+    if (options.has("--complete")) return 1;
+  }
+  return 0;
 }
 
 async function main(args: string[]): Promise<number> {
@@ -286,6 +407,7 @@ async function main(args: string[]): Promise<number> {
     if (files) files.write(report); else await say(report);
     return exit;
   }
+  if (verb === "where") return await where(rest);
   if (verb === "trace") return await trace(rest);
   if (verb === "replay") return await replay(rest);
   if (verb === "adapter-test") {

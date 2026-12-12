@@ -25,9 +25,14 @@ import type { V } from "../fmt.ts";
 import { AdapterError, splitCommand } from "../adapter.ts";
 import { CheckError, parseCheck } from "../flowcheck.ts";
 import { replayRow } from "../replaycmd.ts";
+import { checkEvidence, evidenceOf, fileEvidence } from "../evidence.ts";
+import type { Evidence } from "../evidence.ts";
+import { failPage, renderHtml } from "../html.ts";
 import { canonText, digestOf } from "../canon.ts";
 import { ReplayError } from "../replay.ts";
 import { adapterTest, BUILT_IN_PROGRAM } from "../adaptertest.ts";
+import { emptyPositions, expected, loadPositions, scan, sidecarText } from "../positions.ts";
+import { decisionLine, decisions, explain } from "../why.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -271,6 +276,47 @@ const kinds: Record<string, Run> = {
     }
   },
 
+  /**
+   * The page of `--html` (ts/html.ts, ts/evidence.ts) on evidence made here: the embedded JSON parses back to the evidence (`report` holds the strings the page must survive),
+   * and the evidence checked against its files (`check`) drops the places past the end of a code file the page shows, with the note lines `notes`, the file notes
+   * `fileNotes` and the steps `steps` left.
+   */
+  html(c) {
+    const specTexts = new Map<string, string>();
+    const codeTexts = new Map<string, string>();
+    for (const f of c.specFiles ?? []) specTexts.set(f.path, f.text);
+    for (const f of c.codeFiles ?? []) codeTexts.set(f.path, f.text);
+    const ev: Evidence = evidenceOf("seq", c.title ?? "a run", "Verdict: DIFFERS", c.report ?? "", fileEvidence(specTexts, codeTexts));
+    const page = renderHtml(ev);
+    const tag = `<script type="application/json" id="evidence">`;
+    const start = page.indexOf(tag);
+    assert.ok(start >= 0, "the page has the embedded evidence");
+    const json = page.slice(start + tag.length, page.indexOf("</script>", start));
+    assert.ok(!json.includes("</script") && !json.includes("<!--"), `the embedded JSON holds a script end or an HTML comment: ${json.slice(0, 200)}`);
+    assert.deepEqual(JSON.parse(json), JSON.parse(JSON.stringify(ev)), "the embedded JSON parses back to the evidence");
+    if (c.check !== undefined) {
+      const checked = checkEvidence(ev);
+      assert.deepEqual(checked.text.split("\n").filter((l) => l.includes("past the end of the file")), c.check.notes ?? [], "the note lines");
+      for (const f of c.check.fileNotes ?? []) assert.ok(checked.files.find((x) => x.path === f.path)?.note?.includes(f.note), `the note of ${f.path}: ${JSON.stringify(checked.files)}`);
+      for (const s of c.check.steps ?? []) {
+        const got = checked.steps.find((x) => x.label === s.label);
+        assert.ok(got, `no step ${s.label} in the checked evidence`);
+        assert.deepEqual(got.lines, s.lines, `the lines of ${s.label}`);
+        assert.deepEqual(got.calls.map((x) => [x.label, x.file ?? null, x.line ?? null]), s.calls, `the calls of ${s.label}`);
+      }
+    }
+  },
+
+  /** The page of `--html` for a failed run: the message is escaped, the CSP is there, nothing is loaded from outside. */
+  failPage(c) {
+    const page = failPage(c.message ?? "");
+    assert.ok(page.startsWith("<!DOCTYPE html>"), "a doctype");
+    assert.ok(page.includes(`http-equiv="Content-Security-Policy"`), "the CSP");
+    assert.ok(!page.includes("<script"), `a raw script element: ${page}`);
+    assert.ok(!/(src|href)=/.test(page), "nothing loaded from outside");
+    for (const want of c.contains ?? []) assert.ok(page.includes(want), `the page lacks ${want}: ${page}`);
+  },
+
   /** A fake in place of the rules: what the kernel asks of it, and what it does with the answers. */
   rulesFake(c) {
     const program = load(c.program);
@@ -493,8 +539,9 @@ const kinds: Record<string, Run> = {
 
   /**
    * The replay of a program against the scripted adapter (ts/tests/fake_adapter.ts, started as its own process), with the defects and misbehaviours `adapter` asks for.
-   * `expect` is the outcome: an exit and what the report has and lacks, or an error (its class and words). The adapter process is gone afterwards: no process of this
-   * case's tag is left (pgrep on a tag that only this case's command line carries).
+   * `expect` is the outcome: an exit and what the report has and lacks, or an error (its class and words). `cwd` is the directory the row runs in (the code files the
+   * page shows are read from it, as `--html` does). The adapter process is gone afterwards: no process of this case's tag is left (pgrep on a tag that only this case's
+   * command line carries).
    */
   async replay(c) {
     const program = await loadWithRules(c.program);
@@ -509,14 +556,19 @@ const kinds: Record<string, Run> = {
     const bounds = { depth: c.depth ?? 9, prefix: c.prefix ?? 3, suffix: 2 };
     let outcome: { exit: number; text: string; warnings: string[] } | null = null;
     let failed: unknown = null;
+    const cwd = Deno.cwd();
     try {
+      if (c.cwd !== undefined) Deno.chdir(c.cwd);
       outcome = await replayRow({
         program, programSha: "0".repeat(64), specPath: "spec.json", mode: c.mode ?? "seq", adapter: c.adapterName ?? "fake", mutant: c.mutant ?? null, check, bounds,
         connect: { cmd, channel: c.channel ?? "pipes" }, timeoutMs: c.timeout === 0 ? undefined : c.timeout ?? 8000, skipUnsupported: c.skip ?? false, all: c.all ?? false,
         hangMs: c.hangMs ?? 100,
+        ...(c.report ? { report: { where: true, pos: emptyPositions(), sites: false, lines: false } } : {}),
       });
     } catch (e) {
       failed = e;
+    } finally {
+      if (c.cwd !== undefined) Deno.chdir(cwd);
     }
     const e = c.expect;
     if (e.error !== undefined) {
@@ -585,6 +637,141 @@ const kinds: Record<string, Run> = {
     for (const s of c.has) assert.ok(line.includes(s), `"${line}" lacks "${s}"`);
   },
 };
+
+// ---- where the specification says it (positions.ts, why.ts)
+
+/** A source of a `positions` case: a path, or `{file, text: [[from, to]]}` (the file with each `from` replaced by `to`, as a program's text is edited). */
+function sourceOf(x: Json): { path: string; text: string } {
+  if (typeof x === "string") return { path: x, text: Deno.readTextFileSync(x) };
+  let text = Deno.readTextFileSync(x.file);
+  for (const [from, to] of x.text ?? []) {
+    assert.ok(text.includes(from), `${x.file} has no ${from} to replace`);
+    text = text.replaceAll(from, to);
+  }
+  return { path: x.file, text };
+}
+
+const kindsWhere: Record<string, Run> = {
+  /** The positions the reader finds in the CUE files a program was lowered from: each named key is at the file and line given, and what is listed is not placed. */
+  positions(c) {
+    const program = load(c.program);
+    const files = c.files.map(sourceOf);
+    const rules = new Map<string, string>();
+    for (const m of program.machines.values()) if (m.rules !== null && !rules.has(m.rules)) rules.set(m.rules, Deno.readTextFileSync(m.rules));
+    const given = [...files, ...[...rules].map(([path, text]) => ({ path, text }))];
+    const { pos, unplaced } = scan(given, program, rules);
+    for (const [kind, want] of Object.entries<Record<string, string | null>>(c.expect ?? {})) {
+      for (const [k, at] of Object.entries(want)) assert.equal((pos as Json)[kind][k] ?? null, at, `${kind} ${k}`);
+    }
+    assert.deepEqual(unplaced, c.unplaced ?? [], "what is not placed");
+    // a sidecar made twice is the same bytes
+    const again = scan(given, program, rules);
+    assert.equal(sidecarText("x", given, pos), sidecarText("x", given, again.pos));
+  },
+
+  /** The committed sidecar of a program is what the reader makes of its files, and every name the program has is in it. */
+  positionsSidecar(c) {
+    const program = load(c.program);
+    const files = c.files.map(sourceOf);
+    const rules = new Map<string, string>();
+    for (const m of program.machines.values()) if (m.rules !== null && !rules.has(m.rules)) rules.set(m.rules, Deno.readTextFileSync(m.rules));
+    const given = [...files, ...[...rules].map(([path, text]) => ({ path, text }))];
+    const { pos, unplaced } = scan(given, program, rules);
+    assert.deepEqual(unplaced, [], "every name is placed");
+    const want = expected(program);
+    for (const kind of Object.keys(want) as (keyof typeof pos)[]) assert.deepEqual(Object.keys(pos[kind]).sort(), want[kind].slice().sort(), kind);
+    const bytes = Deno.readFileSync(c.program);
+    const committed = Deno.readTextFileSync(c.program.replace(/\.json$/, ".pos.json"));
+    assert.equal(committed, sidecarText(JSON.parse(committed).program, given, pos), "the committed sidecar is what the reader makes");
+    assert.equal(loadPositions(c.program, bytes).found, true);
+  },
+
+  /**
+   * `spectron where` on paths it must refuse: `abs` names files given absolute or with ".." (the sidecar and the reports name their files as the command line typed them).
+   * Exit 2, and the message says why.
+   */
+  positionsWhere(c) {
+    const args = [Deno.execPath(), "run", "--frozen", "--config", "ts/deno.json", "--allow-import=raw.githubusercontent.com", "--allow-env=LOCKDOWN_*", "--allow-read", "--allow-write", "ts/main.ts", "where",
+      "--program", "flows/cancel/cancel.json", "--out", `${Deno.makeTempDirSync()}/pos.json`, ...(c.abs ?? [])];
+    const proc = new Deno.Command(args[0], { args: args.slice(1), stdout: "piped", stderr: "piped" }).outputSync();
+    assert.equal(proc.code, 2, `exit ${proc.code}: ${new TextDecoder().decode(proc.stderr)}`);
+    const err = new TextDecoder().decode(proc.stderr);
+    for (const w of c.error) assert.ok(err.includes(w), `"${err}" lacks "${w}"`);
+  },
+
+  /**
+   * A sidecar whose file cannot be read from the directory the tool runs in (the case runs from `cwd`, a directory without the file): the error says the file cannot be
+   * read from there and says to run from the directory the sidecar was made in; it is not called stale.
+   */
+  positionsUnreadable(c) {
+    const root = Deno.cwd();
+    const bytes = Deno.readFileSync(c.program);
+    // the sidecar is found beside the program, wherever the tool runs; its files are read from the working directory
+    const program = `${root}/${c.program}`;
+    let err = "";
+    try {
+      Deno.chdir(c.cwd);
+      loadPositions(program, bytes, Deno.cwd());
+    } catch (e) {
+      assert.ok(e instanceof ProgramError, String(e));
+      err = e.message;
+    } finally {
+      Deno.chdir(root);
+    }
+    assert.notEqual(err, "", "the sidecar was accepted");
+    for (const w of c.error) assert.ok(err.includes(w), `"${err}" lacks "${w}"`);
+    assert.ok(!err.includes("is stale"), `"${err}" calls it stale`);
+  },
+
+  /** A sidecar that no longer matches the program or a file it was made from is refused, saying which; an absent one is names only. */
+  positionsStale(c) {
+    const dir = Deno.makeTempDirSync();
+    try {
+      const prog = `${dir}/p.json`;
+      const bytes = Deno.readFileSync(c.program);
+      Deno.writeFileSync(prog, bytes);
+      if (c.sidecar === false) {
+        const l = loadPositions(prog, bytes);
+        assert.equal(l.found, false);
+        assert.ok(l.warning!.includes("names only"), l.warning ?? "");
+        return;
+      }
+      Deno.copyFileSync(c.program.replace(/\.json$/, ".pos.json"), `${dir}/p.pos.json`);
+      const side = JSON.parse(Deno.readTextFileSync(`${dir}/p.pos.json`));
+      if (c.change === "program") {
+        const l = loadPositions(prog, new TextEncoder().encode(new TextDecoder().decode(bytes) + " "));
+        void l;
+      } else {
+        // the file the sidecar names is not what it was: copy it with a line added, and name the copy
+        const name = Object.keys(side.files)[0];
+        const copy = `${dir}/copy.cue`;
+        Deno.writeTextFileSync(copy, Deno.readTextFileSync(name) + "// a line more\n");
+        side.files = { [copy]: side.files[name] };
+        Deno.writeTextFileSync(`${dir}/p.pos.json`, JSON.stringify(side));
+        loadPositions(prog, bytes);
+      }
+    } catch (e) {
+      assert.ok(c.error !== undefined, `unexpected: ${e}`);
+      assert.ok(e instanceof ProgramError, String(e));
+      for (const w of c.error) assert.ok(e.message.includes(w), `"${e.message}" lacks "${w}"`);
+      return;
+    } finally {
+      Deno.removeSync(dir, { recursive: true });
+    }
+    assert.equal(c.error, undefined, "the sidecar was accepted");
+  },
+
+  /** The decisions of one command: which arrow, which guard with its operands, and where the specification says it (the sidecar beside the program). */
+  async why(c) {
+    const program = await loadWithRules(c.program);
+    const k = new Kernel(program);
+    const { world } = drive(k, c.steps ?? []);
+    const pos = loadPositions(programFile(c.program), Deno.readFileSync(programFile(c.program))).pos;
+    const lines = decisions(program, pos, explain(program, world, cmdOf(c.cmd))).map((d) => decisionLine(d));
+    assert.deepEqual(lines, c.expect);
+  },
+};
+Object.assign(kinds, kindsWhere);
 
 // ---- the files
 

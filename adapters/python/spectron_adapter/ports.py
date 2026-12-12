@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import inspect
+import os
+import sys
 
 _active = contextvars.ContextVar("spectron_run", default=None)
 
@@ -44,7 +46,7 @@ class CannotHold(BaseException):
 class Run:
     """What one command being run needs to know about its outside calls."""
 
-    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None, late=None, stall=None, hang=0.0):
+    def __init__(self, world, record=False, observe_calls=False, fail=None, park=None, lose=None, late=None, stall=None, hang=0.0, sites=None):
         self.world = world  # callable: the committed world, as a normalized observation
         self.record = record
         self.observe_calls = observe_calls
@@ -52,6 +54,7 @@ class Run:
         self.park = park
         self.lose = lose
         self.late = late
+        self.sites = sites  # None: sites are not asked for; else {absolute path: the path the tool is told}
         self.stall = stall  # the k-th call never answers
         self.hang = hang  # the longest it is held, in seconds
         self.stalled = None  # the label of the call held
@@ -64,6 +67,7 @@ class Run:
         self.calls = []
         self.injected = None
         self.parked = None  # (label, call, world) once held
+        self.parked_site = None
         self.parked_future = None
         self.resume_future = None
         self._stopped = False
@@ -72,11 +76,13 @@ class Run:
             self.parked_future = loop.create_future()
             self.resume_future = loop.create_future()
 
-    def _enter(self, label, pausable):
+    def _enter(self, label, pausable, site=None):
         self.count += 1
         k = self.count
         if self.record and not self._stopped:
             entry = {"label": label}
+            if site is not None:
+                entry["site"] = site
             if self.observe_calls:
                 entry["observe"] = self.world()
                 if not pausable:
@@ -94,8 +100,22 @@ class Run:
             raise CannotStall(label)
         return k
 
-    def before_sync(self, label):
-        return self._enter(label, False)
+    def before_sync(self, label, site=None):
+        return self._enter(label, False, site)
+
+    def site_of(self, frame):
+        """The place in the code under test a call was made from: the innermost frame, from `frame` outwards, in a file the adapter declared."""
+        if not self.sites:
+            return None
+        while frame is not None:
+            name = frame.f_code.co_filename
+            rel = self.sites.get(name)
+            if rel is None and name not in self.sites:
+                rel = self.sites[name] = self.sites.get(os.path.realpath(name))  # a path spelled another way (with `..`): looked up once
+            if rel is not None:
+                return {"file": rel, "line": frame.f_lineno, "function": frame.f_code.co_name}
+            frame = frame.f_back
+        return None
 
     def returned(self, label, k):
         """Told after the k-th call returned (its effect has landed): True when its answer is to be lost."""
@@ -161,10 +181,11 @@ class Run:
         if self.ended is None:
             self.ended = "abandoned"
 
-    async def before(self, label):
-        k = self._enter(label, True)
+    async def before(self, label, site=None):
+        k = self._enter(label, True, site)
         if self.park == k:
             self.parked = (label, self.count, self.world())
+            self.parked_site = site
             self.parked_future.set_result(None)
             await self.resume_future
         return k
@@ -204,9 +225,9 @@ class _Wrapped:
             return member
         label = "%s.%s" % (self._name, attr)
         if inspect.iscoroutinefunction(member):
-            async def call(*args, **kwargs):
+            async def go(site, args, kwargs):
                 run = _active.get()
-                k = await run.before(label) if run is not None else 0
+                k = await run.before(label, site) if run is not None else 0
                 if run is not None and run.stall == k:
                     await run.hold(label, k)
                 if run is not None and run.defers(label, k, lambda: member(*args, **kwargs)):
@@ -215,10 +236,15 @@ class _Wrapped:
                 if run is not None and run.returned(label, k):
                     raise self._answer_lost(label)
                 return result
+
+            def call(*args, **kwargs):
+                # the frame that makes the call is the one asking here, not the one that later drives the coroutine
+                run = _active.get()
+                return go(run.site_of(sys._getframe(1)) if run is not None else None, args, kwargs)
         else:
             def call(*args, **kwargs):
                 run = _active.get()
-                k = run.before_sync(label) if run is not None else 0
+                k = run.before_sync(label, run.site_of(sys._getframe(1))) if run is not None else 0
                 if run is not None and run.defers(label, k, lambda: member(*args, **kwargs)):
                     raise self._timed_out(label)
                 result = member(*args, **kwargs)

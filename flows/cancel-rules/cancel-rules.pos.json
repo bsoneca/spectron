@@ -1,0 +1,69 @@
+{
+  "program" : "d52cf25c60b37ebc32e79c87f972a847d29d72182173ef4f8c9c419e280305a4",
+  "files" : {
+    "flows/cancel-rules/cancel-rules.cue" : "22915cf78766e12558d73eb5fb8ff20f703ca9197dd413c2c1d40268c37a0992",
+    "flows/cancel-rules/rules.js" : "a12ecabb245f53aff4a5b02959b427ff4ec04a591165a61c3cf12a38e91b3de6",
+    "flows/cancel/shared.cue" : "bc77bf477276a7fbf9e6d2f0170f403731fb28397ca8628731f868c56018ed10"
+  },
+  "order" : [ "flows/cancel/shared.cue", "flows/cancel-rules/cancel-rules.cue", "flows/cancel-rules/rules.js" ],
+  "arrows" : {
+    "order.awaiting_payment.cancel#0" : "flows/cancel/shared.cue:20",
+    "order.awaiting_payment.cancel#1" : "flows/cancel/shared.cue:20",
+    "order.awaiting_payment.to_error#0" : "flows/cancel/shared.cue:42",
+    "order.awaiting_payment.to_payment_started#0" : "flows/cancel/shared.cue:36",
+    "order.canceling.cancel#0" : "flows/cancel/shared.cue:25",
+    "order.confirmed.cancel#0" : "flows/cancel/shared.cue:20",
+    "order.confirmed.cancel#1" : "flows/cancel/shared.cue:20",
+    "order.confirmed.to_error#0" : "flows/cancel/shared.cue:42",
+    "order.confirmed.to_shipped#0" : "flows/cancel/shared.cue:40",
+    "order.error.cancel#0" : "flows/cancel/shared.cue:25",
+    "order.failed.cancel#0" : "flows/cancel/shared.cue:25",
+    "order.payment_received.cancel#0" : "flows/cancel/shared.cue:20",
+    "order.payment_received.cancel#1" : "flows/cancel/shared.cue:20",
+    "order.payment_received.to_error#0" : "flows/cancel/shared.cue:42",
+    "order.payment_received.to_payment_settled#0" : "flows/cancel/shared.cue:38",
+    "order.payment_settled.cancel#0" : "flows/cancel/shared.cue:20",
+    "order.payment_settled.cancel#1" : "flows/cancel/shared.cue:20",
+    "order.payment_settled.to_confirmed#0" : "flows/cancel/shared.cue:39",
+    "order.payment_settled.to_error#0" : "flows/cancel/shared.cue:42",
+    "order.payment_started.cancel#0" : "flows/cancel/shared.cue:20",
+    "order.payment_started.cancel#1" : "flows/cancel/shared.cue:20",
+    "order.payment_started.to_error#0" : "flows/cancel/shared.cue:42",
+    "order.payment_started.to_payment_received#0" : "flows/cancel/shared.cue:37",
+    "order.pending.cancel#0" : "flows/cancel/shared.cue:20",
+    "order.pending.cancel#1" : "flows/cancel/shared.cue:20",
+    "order.pending.to_awaiting_payment#0" : "flows/cancel/shared.cue:35",
+    "order.pending.to_error#0" : "flows/cancel/shared.cue:42",
+    "order.shipped.cancel#0" : "flows/cancel/shared.cue:29",
+    "order.shipped.to_error#0" : "flows/cancel/shared.cue:42"
+  },
+  "guards" : {
+    "order.isLate" : "flows/cancel-rules/rules.js:9",
+    "order.isPermanent" : "flows/cancel-rules/rules.js:7"
+  },
+  "states" : {
+    "order.awaiting_payment" : "flows/cancel/shared.cue:20",
+    "order.canceled" : "flows/cancel/shared.cue:30",
+    "order.canceled_after_shipment" : "flows/cancel/shared.cue:31",
+    "order.canceling" : "flows/cancel/shared.cue:25",
+    "order.confirmed" : "flows/cancel/shared.cue:20",
+    "order.error" : "flows/cancel/shared.cue:25",
+    "order.failed" : "flows/cancel/shared.cue:25",
+    "order.payment_received" : "flows/cancel/shared.cue:20",
+    "order.payment_settled" : "flows/cancel/shared.cue:20",
+    "order.payment_started" : "flows/cancel/shared.cue:20",
+    "order.pending" : "flows/cancel/shared.cue:20",
+    "order.shipped" : "flows/cancel/shared.cue:29"
+  },
+  "ignores" : {
+    "order.canceled.cancel" : "flows/cancel/shared.cue:30",
+    "order.canceled_after_shipment.cancel" : "flows/cancel/shared.cue:31"
+  },
+  "actions" : {
+    "order.recordLate" : "flows/cancel-rules/cancel-rules.cue:21"
+  },
+  "reads" : { },
+  "properties" : {
+    "cancel_final" : "flows/cancel/shared.cue:77"
+  }
+}

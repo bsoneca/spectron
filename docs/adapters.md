@@ -113,12 +113,22 @@ While a run is held `reset`, `open`, a second `start`, a `steps` of anything but
 | --- | --- |
 | `spectron_adapter/host.py` | the protocol loop: the ops, the validation of each request, the handle store, the held run, the changes between two worlds |
 | `spectron_adapter/ports.py` | `wrap`: the label of each call, the k-th call's failure, the hold of the k-th call |
+| `spectron_adapter/lines.py` | the lines of the declared files that ran while a command was answered (`sys.settrace`, per task, per part of a held run) |
 | `spectron_adapter/canon.py` | the canonical text of a world and its SHA-256 (the `digest` of `observe: "changes"`) |
 | `spectron_adapter/channel.py` | the pipes or stdio, the reader thread, the parent watch |
 | `spectron_adapter/api.py` | `Adapter`, `Served`, `ProtocolError` |
 
 The optional capabilities are `fingerprint` (a text that tells two states apart, so the tool does not revisit them), `batch`, `variants` (several ways to give the same command) and `changes` (the answer to
 `observe: "changes"` is what differs from the world the item started from, with the digest of the whole world; the library computes both from `world`).
+
+## Pointing a report at the code: `code`, `sites`, `lines`
+
+A report run with `--where` or `--html` can say where in the code under test each outside call was made, and which of its lines ran. An adapter opts in by naming the files of the code under test and declaring the capabilities:
+`Served(name, factory, capabilities + ["sites", "lines"], mutants, code=[<absolute path of service.py>])`. The library computes the paths relative to the directory the tool runs in (the adapter's working directory), hashes the files for
+`hello`, and replies `spectron-adapter/1.2`; a file outside that directory is not declared (one line on stderr), and with no `code` the capabilities are left out of `hello`. `sites`: `wrap` reads the frame that made the call
+(the innermost frame in a declared file, and its function) when the item asks with `"sites": true`. `lines`: `spectron_adapter/lines.py` follows the declared files with `sys.settrace` while a command runs, when the item,
+`start`, B's step or `resume` asks with `"lines": true`, and keeps a held run's lines in separate parts (up to the park, after the resume, and B's). It uses nothing but the standard library, and it is off unless asked for.
+The files are read by the tool, which checks them against the hash the adapter declared, so a page never shows code that is not the code that ran.
 
 ## Check it: `spectron adapter-test`
 

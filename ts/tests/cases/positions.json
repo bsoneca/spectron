@@ -1,0 +1,301 @@
+[
+ {
+  "name": "the cancel flow's guards, arrows, ignores, actions and property are placed at their lines",
+  "kind": "positions",
+  "program": "flows/cancel/cancel.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel/cancel.cue"
+  ],
+  "expect": {
+   "guards": {
+    "order.isPermanent": "flows/cancel/cancel.cue:14",
+    "order.isLate": "flows/cancel/cancel.cue:15"
+   },
+   "arrows": {
+    "order.pending.cancel#0": "flows/cancel/shared.cue:20",
+    "order.pending.cancel#1": "flows/cancel/shared.cue:20",
+    "order.canceling.cancel#0": "flows/cancel/shared.cue:25",
+    "order.shipped.cancel#0": "flows/cancel/shared.cue:29",
+    "order.pending.to_error#0": "flows/cancel/shared.cue:42"
+   },
+   "ignores": {
+    "order.canceled.cancel": "flows/cancel/shared.cue:30",
+    "order.canceled_after_shipment.cancel": "flows/cancel/shared.cue:31"
+   },
+   "states": {
+    "order.canceled": "flows/cancel/shared.cue:30",
+    "order.pending": "flows/cancel/shared.cue:20"
+   },
+   "actions": {
+    "order.recordLate": "flows/cancel/cancel.cue:18"
+   },
+   "properties": {
+    "cancel_final": "flows/cancel/shared.cue:77"
+   }
+  }
+ },
+ {
+  "name": "a state written by a comprehension over a literal list is placed at the comprehension's field, and its arrows at their elements",
+  "kind": "positions",
+  "program": "flows/cancel/cancel.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel/cancel.cue"
+  ],
+  "expect": {
+   "arrows": {
+    "order.payment_settled.cancel#1": "flows/cancel/shared.cue:20",
+    "order.failed.cancel#0": "flows/cancel/shared.cue:25"
+   },
+   "states": {
+    "order.failed": "flows/cancel/shared.cue:25"
+   }
+  }
+ },
+ {
+  "name": "the rule spelling of the cancel flow places its guards at the rules file's functions",
+  "kind": "positions",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel-rules/cancel-rules.cue"
+  ],
+  "expect": {
+   "guards": {
+    "order.isPermanent": "flows/cancel-rules/rules.js:7",
+    "order.isLate": "flows/cancel-rules/rules.js:9"
+   },
+   "actions": {
+    "order.recordLate": "flows/cancel-rules/cancel-rules.cue:21"
+   }
+  }
+ },
+ {
+  "name": "a reducer action is placed at its function in the rules file",
+  "kind": "positions",
+  "program": "flows/cancel-app/cancel-app.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel-app/cancel-app.cue"
+  ],
+  "expect": {
+   "actions": {
+    "order.recordLate": "flows/cancel-app/rules.js:12"
+   },
+   "guards": {
+    "order.isLate": "flows/cancel-app/rules.js:10"
+   }
+  }
+ },
+ {
+  "name": "signup v2: a list written over several lines places each arrow at its own element, a guard at the overlay and a spawning action at the shared file",
+  "kind": "positions",
+  "program": "flows/signup/v2.json",
+  "files": [
+   "flows/signup/shared.cue",
+   "flows/signup/v2.cue"
+  ],
+  "expect": {
+   "arrows": {
+    "contact_check.code_sent.verify#0": "flows/signup/v2.cue:21",
+    "contact_check.code_sent.verify#1": "flows/signup/v2.cue:22",
+    "signup.opened.check_contact#0": "flows/signup/shared.cue:18"
+   },
+   "guards": {
+    "contact_check.approved": "flows/signup/v2.cue:52"
+   },
+   "actions": {
+    "signup.startCheck": "flows/signup/shared.cue:48"
+   },
+   "ignores": {
+    "contact_check.new.verify": "flows/signup/v2.cue:17"
+   }
+  }
+ },
+ {
+  "name": "a patch is read after its source: a read the source defines is placed in the source, not the patch",
+  "kind": "positions",
+  "program": "flows/signup/v1.json",
+  "files": [
+   "flows/signup/shared.cue",
+   "flows/signup/v1-keyed.cue",
+   "flows/signup/v1.patch.cue"
+  ],
+  "expect": {
+   "reads": {
+    "contact_check.recent_completed": "flows/signup/v1-keyed.cue:58"
+   },
+   "arrows": {
+    "contact_check.new.start#2": "flows/signup/v1-keyed.cue:20"
+   }
+  }
+ },
+ {
+  "name": "a comprehension over a list that is not a literal leaves its arrows and states unplaced, never at a wrong line",
+  "kind": "positions",
+  "program": "flows/cancel/cancel.json",
+  "files": [
+   {
+    "file": "flows/cancel/shared.cue",
+    "text": [
+     [
+      "for s in [\"pending\", \"awaiting_payment\", \"payment_started\", \"payment_received\", \"payment_settled\", \"confirmed\"] {",
+      "for s in #notLiteral {"
+     ]
+    ]
+   },
+   "flows/cancel/cancel.cue"
+  ],
+  "expect": {
+   "arrows": {
+    "order.pending.cancel#0": null,
+    "order.pending.cancel#1": null,
+    "order.confirmed.cancel#0": null,
+    "order.pending.to_error#0": "flows/cancel/shared.cue:42",
+    "order.canceling.cancel#0": "flows/cancel/shared.cue:25"
+   },
+   "states": {
+    "order.pending": "flows/cancel/shared.cue:35"
+   }
+  },
+  "unplaced": [
+   "arrow order.pending.cancel#0",
+   "arrow order.pending.cancel#1",
+   "arrow order.awaiting_payment.cancel#0",
+   "arrow order.awaiting_payment.cancel#1",
+   "arrow order.payment_started.cancel#0",
+   "arrow order.payment_started.cancel#1",
+   "arrow order.payment_received.cancel#0",
+   "arrow order.payment_received.cancel#1",
+   "arrow order.payment_settled.cancel#0",
+   "arrow order.payment_settled.cancel#1",
+   "arrow order.confirmed.cancel#0",
+   "arrow order.confirmed.cancel#1"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/cancel/cancel.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/cancel/cancel.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel/cancel.cue"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/cancel-rules/cancel-rules.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/cancel-rules/cancel-rules.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel-rules/cancel-rules.cue",
+   "flows/cancel-rules/rules.js"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/cancel-app/cancel-app.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/cancel-app/cancel-app.json",
+  "files": [
+   "flows/cancel/shared.cue",
+   "flows/cancel-app/cancel-app.cue",
+   "flows/cancel-app/rules.js"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/guards/guards.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/guards/guards.json",
+  "files": [
+   "flows/guards/guards.cue",
+   "flows/guards/rules.js"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/signup/v1-keyed.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/signup/v1-keyed.json",
+  "files": [
+   "flows/signup/shared.cue",
+   "flows/signup/v1-keyed.cue"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/signup/v1.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/signup/v1.json",
+  "files": [
+   "flows/signup/shared.cue",
+   "flows/signup/v1-keyed.cue",
+   "flows/signup/v1.patch.cue"
+  ]
+ },
+ {
+  "name": "the committed sidecar of flows/signup/v2.json is what the reader makes of its files, and places every name the program has",
+  "kind": "positionsSidecar",
+  "program": "flows/signup/v2.json",
+  "files": [
+   "flows/signup/shared.cue",
+   "flows/signup/v2.cue"
+  ]
+ },
+ {
+  "name": "a sidecar made for another program is stale",
+  "kind": "positionsStale",
+  "program": "flows/cancel/cancel.json",
+  "change": "program",
+  "error": [
+   "is stale",
+   "changed since it was made",
+   "regenerate it: spectron where"
+  ]
+ },
+ {
+  "name": "a sidecar whose source file changed is stale, and names the file",
+  "kind": "positionsStale",
+  "program": "flows/cancel/cancel.json",
+  "change": "file",
+  "error": [
+   "is stale",
+   ".cue changed since it was made",
+   "regenerate it"
+  ]
+ },
+ {
+  "name": "a program with no sidecar has names only",
+  "kind": "positionsStale",
+  "program": "flows/guards/guards.json",
+  "sidecar": false
+ },
+ {
+  "name": "where refuses an absolute path: the sidecar and the reports name their files as the command line typed them",
+  "kind": "positionsWhere",
+  "abs": [
+   "/tmp/spectron-where-case/flows/cancel/cancel.cue"
+  ],
+  "error": [
+   "not a path relative to the working directory"
+  ]
+ },
+ {
+  "name": "where refuses a path holding ..: a machine path never lands in a committed sidecar",
+  "kind": "positionsWhere",
+  "abs": [
+   "flows/cancel/../cancel/cancel.cue"
+  ],
+  "error": [
+   "not a path relative to the working directory"
+  ]
+ },
+ {
+  "name": "a sidecar whose file cannot be read from the directory the tool runs in says so, and is not called stale",
+  "kind": "positionsUnreadable",
+  "program": "flows/cancel/cancel.json",
+  "cwd": "docs",
+  "error": [
+   "cannot be read from flows/cancel/cancel.cue",
+   "run from the directory the sidecar was made in"
+  ]
+ }
+]

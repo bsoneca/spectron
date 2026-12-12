@@ -42,8 +42,17 @@ const ENDED_GRACE_MS = 300;
 export class AdapterError extends Error {}
 
 /** What an adapter can do, as it declares it in `hello`. */
-export type Capability = "snapshot" | "points" | "pause" | "fault" | "lose" | "late" | "stall" | "fingerprint" | "batch" | "variants" | "decide";
-export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "lose", "late", "stall", "fingerprint", "batch", "variants", "decide"];
+export type Capability = "snapshot" | "points" | "pause" | "fault" | "lose" | "late" | "stall" | "fingerprint" | "batch" | "variants" | "decide" | "sites" | "lines";
+export const CAPABILITIES: readonly string[] = ["snapshot", "points", "pause", "fault", "lose", "late", "stall", "fingerprint", "batch", "variants", "decide", "sites", "lines"];
+
+/** A place in the code under test, as the adapter names it: a file it declared in `code`, a line of it, and the adapter's text for the function. */
+export type Site = { file: string; line: number; function: string };
+
+/** The lines of the declared code files that ran while a command was answered: ranges (inclusive, sorted, merged) by file. */
+export type CodeLines = Record<string, [number, number][]>;
+
+/** What a path of `code` may be: relative to the adapter's working directory, `/` between its names, no `..`. */
+export const goodCodePath = (p: string): boolean => p !== "" && !p.startsWith("/") && !/^[A-Za-z]:/.test(p) && !p.includes("\\") && p.split("/").every((x) => x !== "" && x !== "." && x !== "..");
 
 export type AdapterInfo = {
   capabilities: Set<string>; mutants: string[];
@@ -53,6 +62,8 @@ export type AdapterInfo = {
   maxItems: number | null;
   /** The time the adapter needs for one item, in ms (absent: 10000). */
   itemTimeoutMs: number | null;
+  /** The files of the code under test, each with its SHA-256 (hex), the paths relative to the adapter's working directory (protocol 1.2; empty when none are declared). */
+  code: Map<string, string>;
 };
 export type Hello = { protocol: string; implementation: string; adapters: Map<string, AdapterInfo> };
 
@@ -63,6 +74,10 @@ export const REPLY_KINDS = ["applied", "refused", "aborted", "crashed"];
 
 export type StepResult = {
   reply: Reply; calls?: string[];
+  /** With `sites`: where in the code each call was made, in the order of `calls` (null: the adapter names no place in its `code` files for it). */
+  callSites?: (Site | null)[];
+  /** With `lines`: the lines of the declared code files that ran while the command was answered. */
+  lines?: CodeLines;
   /** With `observeCalls`: the world the code held just before each call, in the order of `calls`. */
   callWorlds?: Observed[];
   /** Which calls a run can be held before (all, unless the adapter says a call cannot be paused at), in the order of `calls`. */
@@ -88,6 +103,10 @@ export type StepItem = {
   keep: boolean;
   /** The world before each outside call is wanted, with the calls (`points` is `record`, `fail`, `lose` or `late`). */
   observeCalls?: boolean;
+  /** Each call is wanted with the place in the code it was made from (capability `sites`; only a report's rerun asks). */
+  sites?: boolean;
+  /** The lines of the code files that ran are wanted (capability `lines`; only a report's rerun asks). */
+  lines?: boolean;
   /** Set by the client: the item's observation is of changes against this world (the one the item starts from). */
   base?: Observed;
 };
@@ -98,8 +117,8 @@ export type Hung = { who: "A" | "B"; afterMs: number; leaked: boolean };
 export type Blocked = { afterMs: number };
 /** What `start` answers: A is held before its call, or A ended first (fewer calls than asked), or A made no progress. */
 export type Started =
-  | { k: "parked"; label: string; call: number; observe: Observed }
-  | { k: "finished"; reply: Reply; calls: number }
+  | { k: "parked"; label: string; call: number; observe: Observed; lines?: CodeLines }
+  | { k: "finished"; reply: Reply; calls: number; lines?: CodeLines }
   | { k: "hung"; hung: Hung };
 /** What `resume` answers. */
 export type Resumed = { k: "finished"; result: StepResult; /** B's result, when B was blocked and ended after A. */ b?: StepResult } | { k: "hung"; hung: Hung };
@@ -590,7 +609,15 @@ export class AdapterClient {
       const maxItems = positive(v.maxItems), itemTimeoutMs = positive(v.itemTimeoutMs);
       if (Number.isNaN(maxItems)) return await fail(`adapter ${name}: maxItems is a whole number of 1 or more`);
       if (Number.isNaN(itemTimeoutMs)) return await fail(`adapter ${name}: itemTimeoutMs is a whole number of milliseconds, 1 or more`);
-      adapters.set(name, { capabilities: new Set(v.capabilities as string[]), mutants: mutants as string[], sources, maxItems, itemTimeoutMs });
+      const code = new Map<string, string>();
+      if (v.code !== undefined) {
+        if (!isObj(v.code) || !Object.values(v.code).every((d) => typeof d === "string" && /^[0-9a-f]{64}$/.test(d))) return await fail(`adapter ${name}: code is not {path: sha-256 in hex}`);
+        for (const [k, d] of Object.entries(v.code)) {
+          if (!goodCodePath(k)) return await fail(`adapter ${name}: the code path ${JSON.stringify(k)} is not a path relative to the adapter's working directory (names between /, no .. and no empty name)`);
+          code.set(k, d as string);
+        }
+      }
+      adapters.set(name, { capabilities: new Set(v.capabilities as string[]), mutants: mutants as string[], sources, maxItems, itemTimeoutMs, code });
     }
     return { protocol: r.protocol, implementation: typeof r.implementation === "string" ? r.implementation : "", adapters };
   }
@@ -628,6 +655,10 @@ export class AdapterClient {
     return o;
   }
 
+  /** The files of the code under test the adapter declared (`code` of its `hello`): a site must name one. Set by the session. */
+  code: Map<string, string> = new Map();
+  /** Things the tool noticed that are not errors (a `site` nobody asked for): said once, by the report's caller. */
+  readonly notes: string[] = [];
   /** The adapter takes observations of changes (capability `changes`): set by the session. */
   changes = false;
   /** What a command may make no progress for, in milliseconds: sent with `start`, so that the adapter and the tool wait the same. */
@@ -654,7 +685,7 @@ export class AdapterClient {
     const parts = items.map((i, n) =>
       `{"from":${i.from === "current" ? '"current"' : i.from},"cmd":${i.cmd},"variant":${JSON.stringify(i.variant)},"now":${i.now},"points":${
         i.points === "none" ? '"none"' : i.points === "record" ? '"record"' : "fail" in i.points ? `{"fail":${i.points.fail}}` : "lose" in i.points ? `{"lose":${i.points.lose}}` : "late" in i.points ? `{"late":${i.points.late}}` : `{"stall":${i.points.stall},"hangMs":${this.hangMs}}`
-      }${i.observe ? (asked[n] ? ',"observe":"changes"' : "") : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}${i.observeCalls ? ',"observeCalls":true' : ""}}`
+      }${i.observe ? (asked[n] ? ',"observe":"changes"' : "") : ',"observe":false'}${i.fingerprint ? ',"fingerprint":true' : ""}${i.keep ? ',"keep":true' : ""}${i.observeCalls ? ',"observeCalls":true' : ""}${i.sites ? ',"sites":true' : ""}${i.lines ? ',"lines":true' : ""}}`
     );
     const r = await this.callRaw("steps", `"items":[${parts.join(",")}]` + (release.length ? `,"release":[${release.join(",")}]` : ""), step, items.length);
     for (const h of release) { this.live.delete(h); this.worlds.delete(h); }
@@ -676,7 +707,31 @@ export class AdapterClient {
   }
 
   /** One result of the reply to a step (or of a held run's end), checked against what its item asked for. */
-  private async result(x: unknown, want: Pick<StepItem, "points" | "observe" | "fingerprint" | "keep"> & { observeCalls?: boolean; changesOf?: Observed }, at: string): Promise<StepResult> {
+  /** A `lines` of a reply, checked: files of `code`, sorted; ranges 1 or more, from <= to, sorted and merged. */
+  private async codeLines(v: unknown, at: string): Promise<CodeLines> {
+    const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(at, what); };
+    if (!isObj(v)) return await fail(`lines is not {file: [[from, to], ...]}: ${JSON.stringify(v)}`);
+    const names = Object.keys(v);
+    if (names.some((n, i) => i > 0 && names[i - 1] >= n)) return await fail("the files of lines are not sorted");
+    const out: CodeLines = {};
+    for (const f of names) {
+      if (!this.code.has(f)) return await fail(`lines names ${JSON.stringify(f)}, which the adapter did not declare in code`);
+      const rs = v[f];
+      if (!Array.isArray(rs)) return await fail(`the lines of ${f} are not a list of ranges`);
+      let last = 0;
+      const ranges: [number, number][] = [];
+      for (const r of rs) {
+        if (!Array.isArray(r) || r.length !== 2 || !r.every((n) => Number.isSafeInteger(n) && n >= 1) || r[0] > r[1]) return await fail(`${f}: a range is [from, to] with 1 <= from <= to: ${JSON.stringify(r)}`);
+        if (last !== 0 && r[0] <= last + 1) return await fail(`${f}: the ranges are not sorted and merged (${last} then ${r[0]})`);
+        last = r[1];
+        ranges.push([r[0], r[1]]);
+      }
+      out[f] = ranges;
+    }
+    return out;
+  }
+
+  private async result(x: unknown, want: Pick<StepItem, "points" | "observe" | "fingerprint" | "keep"> & { observeCalls?: boolean; sites?: boolean; lines?: boolean; changesOf?: Observed }, at: string): Promise<StepResult> {
     const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(at, what); };
     if (!isObj(x) || !isObj(x.reply)) return await fail("the result has no reply");
     const kind = x.reply.kind;
@@ -693,8 +748,22 @@ export class AdapterClient {
       }
       if (!calls.every((c) => c.pausable === undefined || typeof c.pausable === "boolean")) return await fail("a call's pausable is a boolean");
       result.callPausable = calls.map((c) => c.pausable !== false);
+      if (want.sites) {
+        const sites: (Site | null)[] = [];
+        for (const c of calls) {
+          const st = (c as { site?: unknown }).site;
+          if (st === undefined) { sites.push(null); continue; }
+          if (!isObj(st) || typeof st.file !== "string" || !Number.isSafeInteger(st.line) || (st.line as number) < 1 || typeof st.function !== "string") return await fail(`a call's site is {file, line, function}, and line is 1 or more: ${JSON.stringify(st)}`);
+          if (!this.code.has(st.file)) return await fail(`a call's site names the file ${JSON.stringify(st.file)}, which the adapter did not declare in code`);
+          sites.push({ file: st.file, line: st.line as number, function: st.function });
+        }
+        result.callSites = sites;
+      } else if (calls.some((c) => (c as { site?: unknown }).site !== undefined) && !this.notes.some((n) => n.startsWith("the adapter sent a site"))) {
+        this.notes.push("the adapter sent a site for a call that did not ask for one (sites is not true on the item): ignored");
+      }
       if (x.injected !== undefined) { if (typeof x.injected !== "string") return await fail("injected is a label"); result.injected = x.injected; }
     }
+    if (want.lines && x.lines !== undefined) result.lines = await this.codeLines(x.lines, at);
     if (typeof want.points === "object" && "stall" in want.points) {
       if (x.stall !== "cancelled" && x.stall !== "abandoned" && x.stall !== "hung") return await fail("an item with points {stall:k} answers stall: cancelled, abandoned or hung");
       result.stall = x.stall;
@@ -750,10 +819,10 @@ export class AdapterClient {
   }
 
   /** A is run from `from` and held before its `park`-th outside call; the world it holds there comes back. */
-  async start(item: Pick<StepItem, "from" | "cmd" | "variant" | "now">, park: number, step: string): Promise<Started> {
+  async start(item: Pick<StepItem, "from" | "cmd" | "variant" | "now">, park: number, step: string, lines = false): Promise<Started> {
     if (this.held !== null) { await this.abandon(); this.bad(step, "start while a run is held: the tool resumes or aborts a run before it starts another"); }
     const run = ++this.runs;
-    const r = await this.callRaw("start", `"run":${run},"from":${item.from === "current" ? '"current"' : item.from},"cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"park":${park},"hangMs":${this.hangMs}`, step, 1);
+    const r = await this.callRaw("start", `"run":${run},"from":${item.from === "current" ? '"current"' : item.from},"cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"park":${park},"hangMs":${this.hangMs}${lines ? ',"lines":true' : ""}`, step, 1);
     this.cur = null;
     const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(step, what); };
     const h = await this.hung(r, "start", step);
@@ -765,20 +834,20 @@ export class AdapterClient {
       const f = r.finished;
       if (!isObj(f) || !isObj(f.reply) || !Number.isSafeInteger(f.calls) || (f.calls as number) < 0) return await fail("a finished run is {reply, calls}");
       const x = await this.result({ reply: f.reply }, { points: "none", observe: false, fingerprint: false, keep: false }, step);
-      return { k: "finished", reply: x.reply, calls: f.calls as number };
+      return { k: "finished", reply: x.reply, calls: f.calls as number, ...(lines && f.lines !== undefined ? { lines: await this.codeLines(f.lines, step) } : {}) };
     }
     const p = r.parked;
     if (!isObj(p) || typeof p.label !== "string" || p.call !== park) return await fail(`a parked run is {label, call}, and call is the ${park} that was asked: ${JSON.stringify(p)}`);
     if (!isObj(r.observe) || !isObj(r.observe.rows) || !Array.isArray(r.observe.outbox)) return await fail("a parked run comes with the world it holds: observe {rows, outbox}");
     this.held = run;
     this.blockedB = false;
-    return { k: "parked", label: p.label, call: park, observe: r.observe as unknown as Observed };
+    return { k: "parked", label: p.label, call: park, observe: r.observe as unknown as Observed, ...(lines && p.lines !== undefined ? { lines: await this.codeLines(p.lines, step) } : {}) };
   }
 
   /** B runs to its end while A is held, from the state A's partial run left: one item, with no snapshot to restore, and no calls recorded. `blocked`: it made no progress, and ends after A. */
-  async side(item: Pick<StepItem, "cmd" | "variant" | "now"> & { observe: boolean }, step: string): Promise<{ k: "done"; result: StepResult } | { k: "blocked"; blocked: Blocked }> {
+  async side(item: Pick<StepItem, "cmd" | "variant" | "now"> & { observe: boolean; lines?: boolean }, step: string): Promise<{ k: "done"; result: StepResult } | { k: "blocked"; blocked: Blocked }> {
     if (this.held === null) { await this.abandon(); this.bad(step, "a step beside a held run, and no run is held"); }
-    const r = await this.callRaw("steps", `"items":[{"from":"current","cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"points":"none"${item.observe ? "" : ',"observe":false'}}]`, step, 1);
+    const r = await this.callRaw("steps", `"items":[{"from":"current","cmd":${item.cmd},"variant":${JSON.stringify(item.variant)},"now":${item.now},"points":"none"${item.observe ? "" : ',"observe":false'}${item.lines ? ',"lines":true' : ""}}]`, step, 1);
     if (r.hung !== undefined) { await this.abandon(); this.bad(step, "the reply to B is {results} or {blocked: {afterMs}}: a run is hung when A or B makes no progress after A was resumed, and resume says so"); }
     if (r.blocked !== undefined) {
       const b = r.blocked;
@@ -787,15 +856,15 @@ export class AdapterClient {
       return { k: "blocked", blocked: { afterMs: (b as { afterMs: number }).afterMs } };
     }
     if (!Array.isArray(r.results) || r.results.length !== 1) { await this.abandon(); this.bad(step, `the reply to steps has ${Array.isArray(r.results) ? r.results.length : "no"} results for 1 item`); }
-    return { k: "done", result: await this.result((r.results as unknown[])[0], { points: "none", observe: item.observe, fingerprint: false, keep: false }, `${step}, item 0`) };
+    return { k: "done", result: await this.result((r.results as unknown[])[0], { points: "none", observe: item.observe, fingerprint: false, keep: false, lines: item.lines }, `${step}, item 0`) };
   }
 
   /** A goes on from the call it was held before, to its end; with `calls`, the calls it makes from that one on, each with the world just before it. */
-  async resume(opts: { observe: boolean; fingerprint: boolean; keep: boolean }, step: string): Promise<Resumed & { calls?: { labels: string[]; worlds: Observed[] } }> {
+  async resume(opts: { observe: boolean; fingerprint: boolean; keep: boolean; sites?: boolean; lines?: boolean }, step: string): Promise<Resumed & { calls?: { labels: string[]; worlds: Observed[]; sites?: (Site | null)[] } }> {
     const run = this.held;
     if (run === null) { await this.abandon(); this.bad(step, "resume, and no run is held"); }
     const blocked = this.blockedB;
-    const r = await this.callRaw("resume", `"run":${run}${opts.observe ? "" : ',"observe":false'}${opts.fingerprint ? ',"fingerprint":true' : ""}${opts.keep ? ',"keep":true' : ""},"observeCalls":true`, step, 1);
+    const r = await this.callRaw("resume", `"run":${run}${opts.observe ? "" : ',"observe":false'}${opts.fingerprint ? ',"fingerprint":true' : ""}${opts.keep ? ',"keep":true' : ""},"observeCalls":true${opts.sites ? ',"sites":true' : ""}${opts.lines ? ',"lines":true' : ""}`, step, 1);
     const fail = async (what: string): Promise<never> => { await this.abandon(); return this.bad(step, what); };
     const h = await this.hung(r, "resume", step);
     if (r.run !== run) return await fail(`the reply to resume names the run ${JSON.stringify(r.run)}, and the run held is ${run}`);
@@ -806,12 +875,12 @@ export class AdapterClient {
     let b: StepResult | undefined;
     if (blocked) {
       if (!isObj(r.finished.b)) return await fail("B was blocked, and the reply to resume carries no b {reply}: B's result comes after A's");
-      b = await this.result(r.finished.b, { points: "none", observe: false, fingerprint: false, keep: false }, `${step}, b`);
+      b = await this.result(r.finished.b, { points: "none", observe: false, fingerprint: false, keep: false, lines: opts.lines }, `${step}, b`);
     } else if (r.finished.b !== undefined) return await fail("the reply to resume carries a b, and B was not blocked");
     this.cur = x.observe ?? null;
     if (x.snap !== undefined && x.observe !== undefined) this.worlds.set(x.snap, x.observe);
-    const calls = { labels: x.calls!, worlds: x.callWorlds! };
-    delete x.calls; delete x.callWorlds; delete x.callPausable;
+    const calls = { labels: x.calls!, worlds: x.callWorlds!, sites: x.callSites };
+    delete x.calls; delete x.callWorlds; delete x.callPausable; delete x.callSites;
     return { k: "finished", result: x, b, calls };
   }
 

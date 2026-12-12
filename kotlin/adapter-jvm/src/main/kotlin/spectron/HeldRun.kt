@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * while A is held is `blocked` (it waits for what A holds), not hung: A is resumed first, and B ends after it. Only when nothing goes on then is the run hung, and its threads are
  * unwound: a parked A is cancelled (it leaves its port with [Cancelled], so what it holds is released), then both threads are interrupted and joined.
  */
-class HeldRun(private val waitMs: Long, private val observe: () -> World) {
+class HeldRun(private val waitMs: Long, private val observe: () -> World, private val site: (() -> Site?)? = null) {
     sealed interface Started {
         /** A is held before the outside call it was told to stop at: the call has not been made. `world` is what the code holds there, observed on A's own thread. */
         data class Parked(val label: String, val world: World) : Started
@@ -33,7 +33,7 @@ class HeldRun(private val waitMs: Long, private val observe: () -> World) {
 
     sealed interface Ended {
         /** A ended; `b` is B's result when B was blocked (it ended after A); `calls` are the calls A made from the one it was held before, each with the world just before it. */
-        data class Finished(val result: Ran<Reply>, val b: Ran<Reply>?, val calls: List<Pair<String, World>>) : Ended
+        data class Finished(val result: Ran<Reply>, val b: Ran<Reply>?, val calls: List<Triple<String, World, Site?>>) : Ended
         data class Hung(val who: String, val leaked: Boolean) : Ended
     }
 
@@ -44,7 +44,7 @@ class HeldRun(private val waitMs: Long, private val observe: () -> World) {
     private val toCaller = SynchronousQueue<Msg>()
     private val toA = SynchronousQueue<Boolean>()
     private val calls = AtomicInteger()
-    private val after = java.util.Collections.synchronizedList(ArrayList<Pair<String, World>>())
+    private val after = java.util.Collections.synchronizedList(ArrayList<Triple<String, World, Site?>>())
     private val bQueue = SynchronousQueue<Ran<Reply>>()
     private var thread: Thread? = null
     private var bThread: Thread? = null
@@ -71,8 +71,8 @@ class HeldRun(private val waitMs: Long, private val observe: () -> World) {
                         val go = toA.take()
                         parked = false
                         if (!go) throw Cancelled()
-                        after += label to observe()
-                    } else if (n > k) after += label to observe()
+                        after += Triple(label, observe(), site?.invoke())
+                    } else if (n > k) after += Triple(label, observe(), site?.invoke())
                 })
                 if (cancelled.get()) kept.set(true)
                 toCaller.put(Finished(Ran.Ok(value)))

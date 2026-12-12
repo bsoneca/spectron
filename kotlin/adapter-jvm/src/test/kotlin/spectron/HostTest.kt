@@ -13,10 +13,12 @@ import kotlin.test.assertTrue
 class HostTest {
     private val mapper = ObjectMapper()
 
+    private var code: Code? = null
+
     private fun serve(vararg requests: String): List<JsonNode> {
         val out = ByteArrayOutputStream()
         val host = Host(mapOf("cancel-fixed" to listOf("guardTransient")), { name, mutant -> if (name == "cancel-fixed" && mutant == null) adapterByName(name) else null },
-            ByteArrayInputStream((requests.joinToString("\n") + "\n").toByteArray()), out)
+            ByteArrayInputStream((requests.joinToString("\n") + "\n").toByteArray()), out, code = code)
         assertEquals(0, host.serve())
         return out.toString(Charsets.UTF_8).lines().filter { it.isNotBlank() }.map { mapper.readTree(it) }
     }
@@ -247,5 +249,39 @@ class HostTest {
         } finally {
             parent.destroyForcibly()
         }
+    }
+
+    // ---- call sites (capability sites): the code under test is the stand-in's source, read from the sibling module
+
+    private val cancelPath = "kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt"
+
+    private fun withCode() { code = Code(listOf(java.io.File("kotlin/standin-cancel/src/main/kotlin")), java.io.File(".")) }
+
+    private fun lineOf(text: String): Int = java.io.File(cancelPath).readLines().indexOfFirst { text in it } + 1
+
+    @Test fun helloDeclaresTheCodeAndSpeaks1_2OnlyWhenItHasCode() {
+        withCode()
+        val r = serve("""{"id":1,"op":"hello","protocol":"spectron-adapter/1"}""")[0]
+        assertEquals("spectron-adapter/1.2", r["protocol"].asText())
+        val a = r["adapters"]["cancel-fixed"]
+        assertTrue(a["capabilities"].any { it.asText() == "sites" })
+        assertTrue(a["code"].has(cancelPath), a.toString())
+        assertTrue(a["code"][cancelPath].asText().matches(Regex("[0-9a-f]{64}")))
+        code = null
+    }
+
+    @Test fun anItemThatAsksGetsTheSiteOfEachCallAndOneThatDoesNotGetsNone() {
+        withCode()
+        val create = """{"id":3,"op":"steps","items":[{"from":"current","cmd":${cmd("create")},"variant":"","now":0,"points":"none","keep":true}]}"""
+        fun cancelStep(id: Int, extra: String) = """{"id":$id,"op":"steps","items":[{"from":2,"cmd":${cmd("cancel")},"variant":"","now":0,"points":"record"$extra}]}"""
+        val r = serve(*opened, """{"id":2,"op":"reset"}""", create, cancelStep(4, ""","sites":true"""), cancelStep(5, ""))
+        // handle 2 is the one `create` kept; the cancel of the fixed use case reads the order, then writes it conditionally
+        val calls = r[3]["results"][0]["calls"]
+        assertTrue(calls.size() >= 2, r[3].toString())
+        assertEquals(lineOf("repository.findById(orderId)"), calls[0]["site"]["line"].asInt(), r[3].toString())
+        assertEquals(cancelPath, calls[0]["site"]["file"].asText())
+        assertTrue(calls.all { it.has("site") })
+        assertTrue(r[4]["results"][0]["calls"].none { it.has("site") })
+        code = null
     }
 }

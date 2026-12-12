@@ -3,6 +3,7 @@ become the specification's world. The code is reached through its real entry poi
 repository, the port to the outside, is wrapped."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta, timezone
 
 from spectron_adapter import Adapter, GaveUp, Refused, Served, wrap
@@ -119,7 +120,9 @@ class CancelAdapter(Adapter):
         return ";".join(out)
 
 
-CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "stall", "pause", "fingerprint", "batch", "variants", "changes"]
+CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "stall", "pause", "fingerprint", "batch", "variants", "changes", "sites", "lines"]
+# the code under test: the service, not the adapter that drives it
+CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "service.py")]
 
 
 # The deadline of the stand-in that has one: short, so a stalled call costs a replay little.
@@ -147,4 +150,4 @@ def served():
         "cancel-fixed-suspend": _cancel(True, suspend=True),     # the same cancel behind a port that really suspends
         "cancel-fixed-deadline": _cancel(True, suspend=True, deadline=DEADLINE),  # ... and a deadline of its own on each call, given up by cancelling it
     }
-    return [Served(name, make, CAPABILITIES, flags) for name, (flags, make) in sorted(builds.items())]
+    return [Served(name, make, CAPABILITIES, flags, CODE) for name, (flags, make) in sorted(builds.items())]

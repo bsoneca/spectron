@@ -119,6 +119,13 @@ export type Outcome = {
   writes: [Ref, string][];
 };
 
+/** A guard evaluated while a delivery chose its arrow: the arrow it guards, its verdict and the values it was evaluated on (what `--where` reports; nothing is kept unless an observer is set). */
+export type Tried = { arrow: number; guard: string; holds: boolean; fields: ReadonlyMap<string, V>; payload: ReadonlyMap<string, V>; reads: Map<string, Found>; now: number };
+/** What the kernel did with one delivery: an instance spawned, or an event sent to one, with the arrows it tried. */
+export type Delivery =
+  | { k: "spawn"; ref: Ref; state: string; by: Ref | null }
+  | { k: "send"; ref: Ref; state: string; event: string; by: Ref | null; outcome: "taken" | "ignored" | "final" | "no-arrow" | "none-held"; arrow: number | null; target: string | null; tried: Tried[] };
+
 export const MAX_DELIVERIES = 16;
 export const NO_DROPPED_TRIGGERS = "no_dropped_triggers";
 
@@ -128,8 +135,8 @@ class Refuse {
 
 type SpawnD = { spawn: true; machine: MachineDef; key: number; input: Map<string, V>; cause: Ref | null; state: string | null };
 type SendD = { spawn: false; machine: MachineDef; key: number; event: EventDef; payload: Map<string, V>; cause: Ref | null; fromOutside: boolean };
-type Delivery = SpawnD | SendD;
-type Found = [Ref, Row][];
+type Queued = SpawnD | SendD;
+export type Found = [Ref, Row][];
 const NO_READS: Map<string, Found> = new Map();
 const NO_EVIDENCE: Evid[] = [];
 
@@ -147,6 +154,8 @@ function normMap(m: Map<string, V>): Map<string, V> {
 export class Kernel {
   /** Every guard evaluation, refused commits included. */
   guardEvaluations = 0;
+  /** Told of every delivery as it is made (a refused one included): null, and so free, unless a report asks (why.ts). */
+  observer: ((d: Delivery) => void) | null = null;
   private readonly rules: Rules;
   private readonly payloads = new Map<EventDef, Map<string, V>[]>();
   private readonly inputs = new Map<MachineDef, Map<string, V>[]>();
@@ -316,7 +325,7 @@ class Run {
   }
 
   run(cmd: Cmd): Outcome {
-    const queue: Delivery[] = [];
+    const queue: Queued[] = [];
     switch (cmd.k) {
       case "advance":
         if (cmd.to <= this.now) throw new Refuse(`advance to ${cmd.to} is not after now=${this.now}`);
@@ -356,7 +365,7 @@ class Run {
     return this.drain([{ spawn: false, machine: m, key, event: e, payload: normMap(payload), cause: null, fromOutside: true }]);
   }
 
-  private drain(queue: Delivery[]): Outcome {
+  private drain(queue: Queued[]): Outcome {
     let deliveries = 0;
     for (let head = 0; head < queue.length; head++) {
       if (++deliveries > MAX_DELIVERIES) throw new Refuse(`trigger cycle: more than ${MAX_DELIVERIES} deliveries`);
@@ -392,6 +401,7 @@ class Run {
       else throw new Refuse(`${d.machine.name}.${name} is a required int that is neither the key nor an input`);
     }
     const state = d.state ?? d.machine.initial;
+    this.kernel.observer?.({ k: "spawn", ref, state, by: d.cause });
     this.rows.set(ref, { state, fields });
     this.entered.set(ref, this.now);
     this.evidence.set(ref, d.cause ? this.evidence.get(d.cause) ?? NO_EVIDENCE : NO_EVIDENCE);
@@ -400,7 +410,7 @@ class Run {
     this.writes.push([ref, state]);
   }
 
-  private sendTo(d: SendD, queue: Delivery[]) {
+  private sendTo(d: SendD, queue: Queued[]) {
     const ref = this.program.ref(d.machine.name, d.key);
     const inst = this.rows.get(ref);
     if (!inst) throw new Refuse(`no instance ${ref.name}`);
@@ -408,9 +418,13 @@ class Run {
     if (!state) throw new Error(`no state ${inst.state} in ${d.machine.name}`);
     let taken: Trans | null = null;
     let gRows = NO_READS;
+    const tried: Tried[] | null = this.kernel.observer ? [] : null;
+    let arrow: number | null = null;
     if (!state.final && !state.ignore.has(d.event.name)) {
-      for (const t of state.on.get(d.event.name) ?? []) {
-        if (t.guard === null) { taken = t; break; }
+      const arrows = state.on.get(d.event.name) ?? [];
+      for (let ti = 0; ti < arrows.length; ti++) {
+        const t = arrows[ti];
+        if (t.guard === null) { taken = t; arrow = ti; break; }
         const g = d.machine.guards.get(t.guard);
         if (!g) throw new Error(`no guard ${t.guard} in ${d.machine.name}`);
         let rr = NO_READS;
@@ -430,8 +444,13 @@ class Run {
           if (e instanceof RulesError) throw new RulesError(`guard ${g.name} of ${d.machine.name}: ${e.message}`);
           throw e;
         }
-        if (holds) { taken = t; gRows = rr; break; }
+        tried?.push({ arrow: ti, guard: g.name, holds, fields: inst.fields, payload: d.payload, reads: rr, now: this.now });
+        if (holds) { taken = t; arrow = ti; gRows = rr; break; }
       }
+    }
+    if (tried !== null) {
+      const outcome = state.final ? "final" : state.ignore.has(d.event.name) ? "ignored" : (state.on.get(d.event.name) ?? []).length === 0 ? "no-arrow" : taken === null ? "none-held" : "taken";
+      this.kernel.observer!({ k: "send", ref, state: inst.state, event: d.event.name, by: d.cause, outcome, arrow, target: taken === null ? null : taken.target, tried });
     }
     if (taken === null) {
       const why = `${inst.state} ignores ${d.event.name}`;

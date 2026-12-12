@@ -33,12 +33,15 @@ class Host(
     private val sources: Map<String, String> = emptyMap(),
     /** Whether the adapter of a name can hold an outside call unanswered (capability `stall`); a suspend use case cannot. */
     private val stalls: (String) -> Boolean = { true },
+    /** The files of the code under test (`-Dspectron.code`): with them the host declares `code` and `sites`, and names where each outside call was made. */
+    private val code: Code? = null,
 ) {
     companion object {
         /** What a hello may ask for (any minor of it: `spectron-adapter/1`, `/1.1`, ...). */
         const val PROTOCOL = "spectron-adapter/1"
-        /** What this host replies: 1.1 adds the capabilities `lose`, `late` and `stall` and the items `{lose:k}`, `{late:k}` and `{stall:k,hangMs:t}`. */
+        /** What this host replies: 1.1 adds the capabilities `lose`, `late` and `stall` and the items `{lose:k}`, `{late:k}` and `{stall:k,hangMs:t}`; 1.2 adds `code`, `sites` and the call's `site`. */
         const val REPLY_PROTOCOL = "spectron-adapter/1.1"
+        const val REPLY_PROTOCOL_SITES = "spectron-adapter/1.2"
         const val IMPLEMENTATION = "spectron-adapter-jvm 0.5.0"
         /** The most items the host takes in one `steps`. */
         const val MAX_ITEMS = 1024
@@ -142,22 +145,28 @@ class Host(
         output.flush()
     }
 
+    private val hasSites: Boolean get() = code != null && code.files.isNotEmpty()
+
+    /** Where the call being made now was made from, when the request asks for it and the host declares sites. */
+    private fun siteWanted(req: JsonNode): (() -> Site?)? = if (hasSites && req["sites"]?.asBoolean() == true) ({ code!!.here() }) else null
+
     private fun current(): Adapter = adapter ?: throw BadRequest("no adapter is open: send open first")
 
     private fun hello(req: JsonNode, g: JsonGenerator) {
         val want = req["protocol"]?.asText()
         if (want == null || want.substringBefore('/') != PROTOCOL.substringBefore('/') || want.substringAfter('/').substringBefore('.') != PROTOCOL.substringAfter('/'))
             throw BadRequest("this host speaks $PROTOCOL, the tool asked for $want")
-        g.writeStringField("protocol", REPLY_PROTOCOL)
+        g.writeStringField("protocol", if (hasSites) REPLY_PROTOCOL_SITES else REPLY_PROTOCOL)
         g.writeStringField("implementation", IMPLEMENTATION)
         req["program"]?.takeIf { it.isTextual }?.let { g.writeStringField("program", it.asText()) }
         g.writeObjectFieldStart("adapters")
         for ((name, mutants) in adapters) {
             g.writeObjectFieldStart(name)
-            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); g.writeEndArray()
+            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); if (hasSites) g.writeString("sites"); g.writeEndArray()
             g.writeArrayFieldStart("mutants"); mutants.forEach { g.writeString(it) }; g.writeEndArray()
             if (sources.isNotEmpty()) { g.writeObjectFieldStart("sources"); for ((f, sha) in sources) g.writeStringField(f, sha); g.writeEndObject() }
             g.writeNumberField("maxItems", MAX_ITEMS)
+            if (hasSites) { g.writeObjectFieldStart("code"); for ((f, sha) in code!!.files) g.writeStringField(f, sha); g.writeEndObject() }
             g.writeEndObject()
         }
         g.writeEndObject()
@@ -221,7 +230,7 @@ class Host(
     }
 
     /** The calls an item asked for, as they are made: their labels and, when wanted, the world just before each. */
-    private class Calls(val labels: ArrayList<String> = ArrayList(), val worlds: ArrayList<World> = ArrayList())
+    private class Calls(val labels: ArrayList<String> = ArrayList(), val worlds: ArrayList<World> = ArrayList(), val sites: ArrayList<Site?> = ArrayList())
 
     private fun stepItem(a: Adapter, item: JsonNode, g: JsonGenerator) {
         val from = item["from"] ?: throw BadRequest("an item has from")
@@ -239,22 +248,25 @@ class Host(
         if (wantChanges && base == null) throw BadRequest("observe \"changes\" is relative to the state the item starts from, and the host does not know the world it showed")
         val calls = Calls()
         val wantWorlds = item["observeCalls"]?.asBoolean() == true
+        val site = siteWanted(item)
+        /** A call is recorded: its label, the world before it when asked, and where it was made from when asked. */
+        fun record(l: String) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe(); if (site != null) calls.sites += site() }
         var failAt = 0
         var injected: String? = null
         val pts: Points = when {
             points == null || (points.isTextual && points.asText() == "none") -> Points.NONE
-            points.isTextual && points.asText() == "record" -> Points { calls.labels += it; if (wantWorlds) calls.worlds += a.observe() }
+            points.isTextual && points.asText() == "record" -> Points { record(it) }
             points.isObject && points["fail"]?.isIntegralNumber == true -> {
                 failAt = points["fail"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points fail is a whole number of 1 or more")
-                Points { l -> calls.labels += l; if (wantWorlds) calls.worlds += a.observe(); if (calls.labels.size == failAt) { injected = l; throw InjectedFault(l) } }
+                Points { l -> record(l); if (calls.labels.size == failAt) { injected = l; throw InjectedFault(l) } }
             }
             points.isObject && points["lose"]?.isIntegralNumber == true -> {
                 val loseAt = points["lose"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points lose is a whole number of 1 or more")
-                LoseAt(loseAt) { l -> if (calls.labels.size < loseAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
+                LoseAt(loseAt) { l -> if (calls.labels.size < loseAt) record(l) }
             }
             points.isObject && points["late"]?.isIntegralNumber == true -> {
                 val lateAt = points["late"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points late is a whole number of 1 or more")
-                LateAt(lateAt) { l -> if (calls.labels.size < lateAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
+                LateAt(lateAt) { l -> if (calls.labels.size < lateAt) record(l) }
             }
             points.isObject && points["stall"]?.isIntegralNumber == true -> {
                 if (!stalls(openName)) throw BadRequest("points stall: this adapter does not declare stall", "unsupported")
@@ -318,9 +330,14 @@ class Host(
         for ((i, l) in c.labels.withIndex()) {
             g.writeStartObject(); g.writeStringField("label", l)
             if (i < c.worlds.size) { g.writeFieldName("observe"); observe(g, c.worlds[i]) }
+            if (i < c.sites.size) c.sites[i]?.let { site(g, it) }
             g.writeEndObject()
         }
         g.writeEndArray()
+    }
+
+    private fun site(g: JsonGenerator, s: Site) {
+        g.writeObjectFieldStart("site"); g.writeStringField("file", s.file); g.writeNumberField("line", s.line); g.writeStringField("function", s.function); g.writeEndObject()
     }
 
     private fun nowOf(item: JsonNode): Int {
@@ -364,7 +381,7 @@ class Host(
         val command = cmd(req["cmd"] ?: throw BadRequest("start has cmd"))
         val now = nowOf(req)
         val variant = req["variant"]?.asText() ?: ""
-        val run = HeldRun(wait) { a.observe() }
+        val run = HeldRun(wait, { a.observe() }, if (hasSites) ({ code!!.here() }) else null)
         heldWait = wait
         lastObs = null
         g.writeNumberField("run", id)
@@ -432,7 +449,12 @@ class Host(
                 if (req["keep"]?.asBoolean() == true) { val h = keep(a); g.writeNumberField("snap", h); handleObs[h] = w }
                 if (req["observeCalls"]?.asBoolean() == true) {
                     g.writeArrayFieldStart("calls")
-                    for ((label, world) in e.calls) { g.writeStartObject(); g.writeStringField("label", label); g.writeFieldName("observe"); observe(g, world); g.writeEndObject() }
+                    val wantSites = hasSites && req["sites"]?.asBoolean() == true
+                    for ((label, world, at) in e.calls) {
+                        g.writeStartObject(); g.writeStringField("label", label); g.writeFieldName("observe"); observe(g, world)
+                        if (wantSites && at != null) site(g, at)
+                        g.writeEndObject()
+                    }
                     g.writeEndArray()
                 }
                 if (e.b != null) { g.writeObjectFieldStart("b"); reaction(g, replyOf(e.b)); if (req["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, w) }; g.writeEndObject() }
@@ -532,7 +554,7 @@ fun main() {
     System.setOut(System.err)
     Host.exitWithParent()
     val names = adapterNames().associateWith { flagsOf(it) }
-    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf)
+    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf, ownCode())
     exitProcess(host.serve())
 }
 
@@ -543,4 +565,10 @@ private fun ownSources(): Map<String, String> {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { s -> val buf = ByteArray(1 shl 16); while (true) { val n = s.read(buf); if (n < 0) break; digest.update(buf, 0, n) } }
     return mapOf(file.name to digest.digest().joinToString("") { "%02x".format(it) })
+}
+
+/** The files of the code under test, named by `-Dspectron.code=<source root>:<source root>` (paths relative to the working directory): what the host declares as `code`. */
+private fun ownCode(): Code? {
+    val roots = System.getProperty("spectron.code")?.split(File.pathSeparatorChar)?.filter { it.isNotEmpty() }?.map { File(it) } ?: return null
+    return Code(roots).takeIf { it.files.isNotEmpty() }
 }
