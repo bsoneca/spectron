@@ -4,6 +4,7 @@
     "flows/cancel/cancel.cue" : "8a478dfeb5c1375358a802afee4efdc508bb439040d00377e47cad89c366e1cc",
     "flows/cancel/shared.cue" : "bc77bf477276a7fbf9e6d2f0170f403731fb28397ca8628731f868c56018ed10"
   },
+  "order" : [ "flows/cancel/cancel.cue", "flows/cancel/shared.cue" ],
   "arrows" : {
     "order.awaiting_payment.cancel#0" : "flows/cancel/shared.cue:20",
     "order.awaiting_payment.cancel#1" : "flows/cancel/shared.cue:20",

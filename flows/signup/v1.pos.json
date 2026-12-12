@@ -5,6 +5,7 @@
     "flows/signup/v1-keyed.cue" : "eb3aa81fb3201653d814ae47791489a273544d060439c7cacc10c7846e4edfc1",
     "flows/signup/v1.patch.cue" : "0be96e29b2e4df4b3d0686975d33c229041bd7a8ad8017c49265b1c3dd7090c7"
   },
+  "order" : [ "flows/signup/shared.cue", "flows/signup/v1-keyed.cue", "flows/signup/v1.patch.cue" ],
   "arrows" : {
     "contact_check.code_sent.verify#0" : "flows/signup/v1-keyed.cue:26",
     "contact_check.code_sent.verify#1" : "flows/signup/v1-keyed.cue:27",

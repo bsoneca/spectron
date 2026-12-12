@@ -600,6 +600,53 @@ class Sites(unittest.IsolatedAsyncioTestCase):
         await self.ok({"op": "steps", "items": [dict(self.item(self.CANCEL, points="none"), **{"from": h, "lines": True})]})
         self.assertEqual(sys.gettrace(), before)
 
+    async def test_a_held_run_given_up_without_ending_leaves_no_trace_installed(self):
+        # A is held and B runs beside it: tracing is on twice (A's run and B's item). B's task is given up without
+        # ending (it swallows the cancellation, so the disable its own finally would run never runs): the unwind
+        # says the task leaked, and the tracing (sys.settrace) is gone and nothing is counted: the session does
+        # not end traced
+        import sys
+        from spectron_adapter import lines as codelines
+        h = await self.cancelled_from()
+        files = {os.path.abspath(os.path.join(ROOT, SERVICE)): SERVICE}
+        codelines.enable(files)
+        codelines.enable(files)
+        self.assertIsNotNone(sys.gettrace())
+        task = asyncio.ensure_future(self._never_ends())
+        await asyncio.sleep(0)  # the task starts and waits, as a running item does, before the run is given up
+        held = _HeldLike(task)
+        leaked = await self.session._unwind(held)
+        self.assertTrue(leaked)
+        self.assertIsNone(sys.gettrace())
+        self.assertEqual(codelines._active, 0)
+        # the leftover task is cancelled once more and given up: the test does not end with it running
+        task.cancel()
+        await asyncio.wait([task], timeout=0.05)
+
+    async def _never_ends(self):
+        # the task that does not end when the run is given up: it swallows the cancellation once, as a task stuck
+        # in a call that does not take the cancellation does (its own cleanup never runs); the wait after is not
+        # guarded, so the test's own cancel ends it and the test does not hang
+        try:
+            await asyncio.sleep(0.01)
+        except asyncio.CancelledError:
+            pass
+        await asyncio.sleep(0.5)
+
+
+class _HeldLike:
+    """A held run whose task never ends: the unwind must give up on it and reset the tracing."""
+
+    def __init__(self, task):
+        self.task = task
+        self.b_task = None
+        self.hang = 0.05
+        self.tracing = True
+        self.holder = None
+        self.run = None
+        self.number = 1
+        self.origin = "current"
+
 
 if __name__ == "__main__":
     unittest.main()

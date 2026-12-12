@@ -20,7 +20,8 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   from a changed adapter is a different report. An adapter declares `sources` as `{"<file name>": "<sha-256 of the file, hex>"}` in its `hello`; the digest is the SHA-256 of the lines
   `<name>\t<sha-256>\n`, sorted by name. An adapter that declares none is reported `sources not declared`.
 - `code`, `sites` and `lines` are the adapter's word like everything else it says: a report that names a line (`@code`, `--html`) names the line the adapter said, in the file whose hash the adapter declared. The tool checks that
-  a `site` names a file of `code`, that a `lines` names only files of `code`, that ranges are sorted, merged, and within the file (`--html`, which reads the files), and that the same request gives the same answer; it cannot
+  a `site` names a file of `code`, that a `lines` names only files of `code`, that ranges are sorted and merged, that the same request gives the same answer, and (where `--html` reads the files, and a site or range names a
+  line past the end of the code file it names) drops that place from the page and says so with a note line, `@code <file>:<n> is past the end of the file (<m> lines); not shown`; it cannot
   tell that the lines ran.
 - The checks the tool can make, it makes, and they are what an adapter must pass: a failed run reports the outside calls its dry run made up to the failed one (see `steps`), the same command
   from the same state gives the same answer, the code starts in the specification's initial world, every value is of the right type, and a lost answer leaves a trace (below). They catch the careless
@@ -138,7 +139,8 @@ the mutant `flag`); a process that does not serve that name is exit 2, naming th
 **`code` (protocol 1.2), per adapter, optional.** `"code": {"<path>": "<sha-256 of the file, hex>"}` lists the files of the **code under test** (the files a report may point at). A path is relative to the adapter's
 working directory, written with `/`, not absolute, and has no `..` and no empty segment; the tool refuses a `code` that is malformed (exit 2). When the tool starts the adapter it starts it in its own working directory, so a
 path is relative to the directory the tool runs in (with `--adapter-parent` the two directories must be the same: the report reads the files from the tool's own). `sites` or `lines` declared with no `code` is a warning, and
-the capability is treated as absent. The hashes say which version of the code a report points into; the report that prints a line of a file the tool reads (`--html`) checks the file against its hash.
+the capability is treated as absent. The hashes say which version of the code a report points into; the report that prints a line of a file the tool reads (`--html`) checks the file against its hash, and drops
+a site or range whose line is past the end of that file, with a note saying so (above, Trust).
 
 ### Capabilities
 

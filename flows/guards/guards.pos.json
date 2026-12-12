@@ -4,6 +4,7 @@
     "flows/guards/guards.cue" : "208deccc902fb2b1cd4bdc63a1e2189329267ba6c84e7cee400c8e71c21969e6",
     "flows/guards/rules.js" : "562f2bf96fd8bb52d9512987068ebb228971ffaa09e24e58bed367e68074994f"
   },
+  "order" : [ "flows/guards/guards.cue", "flows/guards/rules.js" ],
   "arrows" : {
     "gate.eq.probe#0" : "flows/guards/guards.cue:20",
     "gate.forms.probe#0" : "flows/guards/guards.cue:28",

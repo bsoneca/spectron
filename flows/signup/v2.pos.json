@@ -4,6 +4,7 @@
     "flows/signup/shared.cue" : "1af00015c48374419db8b345a2640f31e9d06682a6a163159e011701d73a470a",
     "flows/signup/v2.cue" : "1b5b7b7e0590517d48d99f997dbd154c0d80ec8ca34bf5e22a157e009a326194"
   },
+  "order" : [ "flows/signup/shared.cue", "flows/signup/v2.cue" ],
   "arrows" : {
     "contact_check.code_sent.verify#0" : "flows/signup/v2.cue:21",
     "contact_check.code_sent.verify#1" : "flows/signup/v2.cue:22",

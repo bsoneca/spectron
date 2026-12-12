@@ -8,7 +8,8 @@
 //   - an arrow, a state, an ignore, a read and a property: the first occurrence, in file order;
 //   - a guard and an action: the last file that defines the key (a patch, or a source that refines a shared file, defines it).
 // A guard or an action that is a rule is placed at its function in the machine's rules file: the first line that begins `name:` or `name(` or `function name`.
-import { cmpStr, jsonPretty } from "./fmt.ts";
+import { jsonPretty } from "./fmt.ts";
+import { relative, resolve } from "node:path";
 import type { MachineDef, Program } from "./program.ts";
 import { ProgramError } from "./program.ts";
 import { sha256Hex } from "./adapter.ts";
@@ -339,8 +340,8 @@ export type Positions = {
 
 export const emptyPositions = (): Positions => ({ arrows: {}, guards: {}, states: {}, ignores: {}, actions: {}, reads: {}, properties: {} });
 
-/** The sidecar's header, as read from its file. */
-export type Sidecar = { program: string; files: Record<string, string> } & Positions;
+/** The sidecar's header, as read from its file. `order` (optional) is the files in the order they were given to `spectron where`, which placement depends on. */
+export type Sidecar = { program: string; files: Record<string, string>; order?: string[] } & Positions;
 
 type SourceFile = { path: string; text: string };
 
@@ -428,13 +429,15 @@ export function scan(files: SourceFile[], program: Program, rules: Map<string, s
 
 // ---- the sidecar file
 
-const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).sort((a, b) => cmpStr(a[0], b[0])));
+/** Keys sorted as strings (the committed sidecars' layout): a sidecar made twice is the same bytes. */
+const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
-/** The text of a sidecar: deterministic (keys sorted), ending in a newline. */
+/** The text of a sidecar: deterministic (keys sorted), ending in a newline. `files` is in the order the files were given (placement depends on that order); `files` holds them sorted, and `order` names each file once, in that order. */
 export function sidecarText(programSha: string, files: SourceFile[], pos: Positions): string {
   return jsonPretty({
     program: programSha,
     files: sorted(Object.fromEntries(files.map((f) => [f.path, sha256Hex(new TextEncoder().encode(f.text))]))),
+    order: files.map((f) => f.path).filter((p, i, xs) => xs.indexOf(p) === i),
     arrows: sorted(pos.arrows), guards: sorted(pos.guards), states: sorted(pos.states), ignores: sorted(pos.ignores), actions: sorted(pos.actions), reads: sorted(pos.reads),
     properties: sorted(pos.properties),
   }) + "\n";
@@ -449,7 +452,7 @@ export type Loaded = { pos: Positions; /** the text of every file the sidecar na
  * The sidecar of a program, read with the files it names. An absent sidecar is no positions (names only) and a warning; a sidecar that no longer matches the program or a file it
  * was made from is an error that says which and how to make it again, never a wrong line.
  */
-export function loadPositions(programPath: string, programBytes: Uint8Array): Loaded {
+export function loadPositions(programPath: string, programBytes: Uint8Array, cwd?: string): Loaded {
   const path = sidecarPath(programPath);
   let text: string;
   try {
@@ -463,12 +466,18 @@ export function loadPositions(programPath: string, programBytes: Uint8Array): Lo
   try { j = JSON.parse(text); } catch { throw new ProgramError(`${path}: not JSON`); }
   const files = j?.files;
   if (typeof j?.program !== "string" || files === null || typeof files !== "object") throw new ProgramError(`${path}: not a positions file (it has no program and files)`);
-  const regenerate = `regenerate it: spectron where --program ${programPath} --out ${path} ${Object.keys(files).join(" ")}`;
+  // the hint names the files in the order they were given (placement depends on that order): the sidecar's own `order` when it has one, else the files in its own order
+  const order: string[] = Array.isArray(j.order) && j.order.every((x: unknown) => typeof x === "string") && j.order.length > 0 ? j.order : Object.keys(files);
+  const regenerate = `regenerate it: spectron where --program ${programPath} --out ${path} ${order.join(" ")}`;
   if (j.program !== sha256Hex(programBytes)) throw new ProgramError(`${path} is stale: ${programPath} changed since it was made; ${regenerate}`);
   const texts = new Map<string, string>();
   for (const [f, sha] of Object.entries<string>(files)) {
     let body: string;
-    try { body = Deno.readTextFileSync(f); } catch (e) { throw new ProgramError(`${path} is stale: ${f} cannot be read (${e instanceof Error ? e.message : e}); ${regenerate}`); }
+    try { body = Deno.readTextFileSync(f); } catch (e) {
+      // a file that cannot be read from here (run from another directory, or gone) is not stale: the run is wrong, and the message says where
+      const shown = cwd === undefined ? f : relative(cwd, resolve(f)) || f;
+      throw new ProgramError(`${path}: ${f} cannot be read from ${shown} (run from the directory the sidecar was made in): ${e instanceof Error ? e.message : e}; ${regenerate}`);
+    }
     if (sha256Hex(new TextEncoder().encode(body)) !== sha) throw new ProgramError(`${path} is stale: ${f} changed since it was made; ${regenerate}`);
     texts.set(f, body);
   }

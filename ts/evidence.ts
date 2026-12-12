@@ -40,6 +40,51 @@ export function fileEvidence(specTexts: Map<string, string>, codeTexts: Map<stri
 
 const POS = /^(.*?)  ([^\s:]+):([0-9]+)(?:  \(([0-9]+) commands\))?$/;
 
+/**
+ * The evidence checked against the files it names, as the page shows it: a place (a decision's `file:line`, a call's site, a ran line) whose line is past the end of a
+ * code file the page shows with its text is dropped, because the page cannot show it, and a note line says so:
+ * `@code <file>:<n> is past the end of the file (<m> lines); not shown`. A place in a file the page does not show, in a file shown without its text, or whose line is
+ * no line of the file at all is left as it is. A spec file (the program's CUE, a rules file) is never checked: the page does not bound it to its lines.
+ * The notes are the evidence's own text with one line appended per dropped place, in the order the places come: the page is the same bytes each run.
+ */
+export function checkEvidence(e: Evidence): Evidence {
+  const lines = new Map<string, number>();
+  // the lines of a file: a trailing newline does not add a line (the page numbers the text's own lines)
+  for (const f of e.files) if (f.role === "code" && f.text !== null) lines.set(f.path, f.text.endsWith("\n") ? f.text.split("\n").length - 1 : f.text.split("\n").length);
+  const notes: string[] = [];
+  const seen = new Set<string>();
+  /** A place: kept when its file is not a code file the page shows, or its line is a line of it; dropped (and noted) when it is past the end of one. */
+  const keep = (file: string, line: number): { file: string; line: number } | null => {
+    const n = lines.get(file);
+    if (n === undefined || (line >= 1 && line <= n)) return { file, line };
+    const note = `@code ${file}:${line} is past the end of the file (${n} lines); not shown`;
+    if (!seen.has(note)) { seen.add(note); notes.push(note); }
+    return null;
+  };
+  const steps: StepEvidence[] = e.steps.map((s) => ({
+    ...s,
+    spec: s.spec.map((g) => ({ ...g, decisions: g.decisions.map((d) => {
+      if (d.file === null || d.line === null) return d;
+      const k = keep(d.file, d.line);
+      return k === null ? { ...d, file: null, line: null } : { ...d, file: k.file, line: k.line };
+    }) })),
+    calls: s.calls.map((c) => {
+      if (c.file === undefined || c.line === undefined) return c;
+      const k = keep(c.file, c.line);
+      return k === null ? { ...c, file: undefined, line: undefined } : { ...c, file: k.file, line: k.line };
+    }),
+    lines: s.lines.flatMap((l) => {
+      const rs: [number, number][] = [];
+      for (const [a, b] of l.ranges) {
+        const ka = keep(l.file, a), kb = keep(l.file, b);
+        if (ka !== null && kb !== null) rs.push([ka.line, kb.line]);
+      }
+      return rs.length > 0 ? [{ file: l.file, ranges: rs }] : [];
+    }),
+  }));
+  return { ...e, steps, text: e.text + (notes.length === 0 ? "" : notes.join("\n") + "\n") };
+}
+
 /** One `@spec` line (without the `@spec `), as data. */
 function decision(rest: string): Decision {
   const m = POS.exec(rest);

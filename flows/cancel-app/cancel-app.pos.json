@@ -5,6 +5,7 @@
     "flows/cancel-app/rules.js" : "a466aec00b908b6efd4725b2a1ec88037a553da0ba69bfbd99dcb372f1c6af5b",
     "flows/cancel/shared.cue" : "bc77bf477276a7fbf9e6d2f0170f403731fb28397ca8628731f868c56018ed10"
   },
+  "order" : [ "flows/cancel-app/cancel-app.cue", "flows/cancel-app/rules.js", "flows/cancel/shared.cue" ],
   "arrows" : {
     "order.awaiting_payment.cancel#0" : "flows/cancel/shared.cue:20",
     "order.awaiting_payment.cancel#1" : "flows/cancel/shared.cue:20",

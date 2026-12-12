@@ -5,8 +5,18 @@ import type { Evidence } from "./evidence.ts";
 const NEUTRAL = "Where the specification decided each move, and where the code ran. A difference is as often in the specification, the check overlay or the adapter as in the code; this page points, it does not judge which.";
 
 const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-/** JSON that is safe inside a script element: no `</`, no `<!--`. */
-const scriptJson = (v: unknown) => JSON.stringify(v).replaceAll("</", "<\\/").replaceAll("<!--", "<\\!--").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+/** JSON that is safe inside a script element: `<`, `>` and `&` are escaped (valid JSON escapes, so the text parses back; `</` and `<!--` inside a string can no longer end the element or start a comment). */
+const scriptJson = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+
+/** The page's shell: the head the page and the page of a failed run share (the same CSP, the charset, no external address); `extra` is the page's own style. */
+const head = (title: string, extra = "") => `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>${esc(title)}</title>
+${extra}</head>`;
+
 
 const CSS = `
 body{font:14px/1.45 system-ui,sans-serif;margin:0;color:#1b1b1b;background:#fafafa}
@@ -85,14 +95,7 @@ init();
 
 /** The page of an evidence. */
 export function renderHtml(e: Evidence): string {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>${esc(e.title)}</title>
-<style>${CSS}</style>
-</head>
+  return `${head(e.title, `<style>${CSS}</style>`)}
 <body>
 <header>
 <h1 id="title">${esc(e.title)}</h1>

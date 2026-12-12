@@ -1,0 +1,68 @@
+[
+ {
+  "name": "the page survives the text it embeds: <!--, </script> and & parse back from the embedded JSON",
+  "kind": "html",
+  "title": "Trace check of a run",
+  "report": "a report with <!-- and </script> and & in it",
+  "specFiles": [
+   {"path": "flows/cancel/cancel.cue", "text": "// <!-- not a comment here\nflow: #Flow & {}\n</script>\n& & &\n"}
+  ],
+  "codeFiles": [
+   {"path": "fake/code.ts", "text": "// <!-- an HTML comment inside the code\nexport const a = 1;</script>\nconst b = \"x & y\";\n"}
+  ]
+ },
+ {
+  "name": "a site or range past the end of a code file the page shows is dropped, with a note line; a site inside it is kept",
+  "kind": "html",
+  "title": "Replay check of a run",
+  "report": "step one\n@code call Port.a  fake/code.ts:2 Port\n@code call Port.b  fake/code.ts:9 Port\n@code ran: fake/code.ts 4-5\n",
+  "codeFiles": [
+   {"path": "fake/code.ts", "text": "line one\nline two\nline three\n"}
+  ],
+  "check": {
+   "notes": [
+    "@code fake/code.ts:9 is past the end of the file (3 lines); not shown",
+    "@code fake/code.ts:4 is past the end of the file (3 lines); not shown",
+    "@code fake/code.ts:5 is past the end of the file (3 lines); not shown"
+   ],
+   "steps": [
+    {"label": "step one", "lines": [], "calls": [["Port.a", "fake/code.ts", 2], ["Port.b", null, null]]}
+   ]
+  }
+ },
+ {
+  "name": "a range that begins before the first line and ends past the last is dropped whole, with a note for each end",
+  "kind": "html",
+  "title": "Replay check of a run",
+  "report": "step one\n@code ran: fake/code.ts 0-4\n",
+  "codeFiles": [
+   {"path": "fake/code.ts", "text": "line one\nline two\n"}
+  ],
+  "check": {
+   "notes": [
+    "@code fake/code.ts:0 is past the end of the file (2 lines); not shown",
+    "@code fake/code.ts:4 is past the end of the file (2 lines); not shown"
+   ],
+   "steps": [
+    {"label": "step one", "lines": [], "calls": []}
+   ]
+  }
+ },
+ {
+  "name": "a place past the end of a code file the page shows is dropped with a note, and a file the page does not show is left alone",
+  "kind": "html",
+  "title": "Replay check of a run",
+  "report": "step one\n@code call Port.a  fake/code.ts:99 Port\n@code ran: gone/code.ts 1-9\n",
+  "codeFiles": [
+   {"path": "fake/code.ts", "text": "only one line\n"}
+  ],
+  "check": {
+   "notes": [
+    "@code fake/code.ts:99 is past the end of the file (1 lines); not shown"
+   ],
+   "steps": [
+    {"label": "step one", "lines": [{"file": "gone/code.ts", "ranges": [[1, 9]]}], "calls": [["Port.a", null, null]]}
+   ]
+  }
+ }
+]

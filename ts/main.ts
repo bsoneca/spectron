@@ -17,7 +17,8 @@
 //                                                               (--only runs the checks named, by the ids it prints, and hello, open, reset and steps always; an id it does not have is exit 2)
 //   spectron where --program <program.json> --out <program.pos.json> [--complete] <file.cue>...
 //                                                               the positions of the program's arrows, guards, states, ignores, actions, reads and properties in the CUE files it was lowered from (and the
-//                                                               rules files it names), written to the sidecar `--where` reads; exit 0 written, 1 --complete and something is not placed, 2 an input could not be read
+//                                                               rules files it names), written to the sidecar `--where` reads; exit 0 written, 1 --complete and something is not placed, 2 an input could
+//                                                               not be read, or a path is absolute or holds ".." (the sidecar and the reports name their files as the command line typed them)
 //   spectron --version
 //
 // `--permissions` (on spec, table, trace, oracle and replay) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read, write or start a process.
@@ -31,7 +32,7 @@ import { serve } from "./engine.ts";
 import { explore, specExit } from "./explorer.ts";
 import { ProgramError, loadProgram } from "./program.ts";
 import { giveUp, permissionLine } from "./permissions.ts";
-import { evidenceOf, fileEvidence } from "./evidence.ts";
+import { checkEvidence, evidenceOf, fileEvidence } from "./evidence.ts";
 import type { FileEvidence } from "./evidence.ts";
 import { renderHtml } from "./html.ts";
 import { makeParent, removeStale, ReportFiles, ReportSink, specJson, specText } from "./report.ts";
@@ -49,7 +50,7 @@ import { adapterTest, BUILT_IN_PROGRAM } from "./adaptertest.ts";
 import { expected, loadPositions, scan, sidecarText } from "./positions.ts";
 import type { Positions } from "./positions.ts";
 import type { ReportOptions } from "./reportopts.ts";
-import { dirname, normalize, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions]
        spectron table <program.json> --out <file> [--permissions]
@@ -145,7 +146,7 @@ async function trace(args: string[]): Promise<number> {
   let positions: Positions | null = null;
   let specTexts = new Map<string, string>();
   if (options.has("--where") || htmlPath !== undefined) {
-    const p = loadPositions(given ?? specAbs, Deno.readFileSync(given ?? specAbs));
+    const p = loadPositions(given ?? specAbs, Deno.readFileSync(given ?? specAbs), Deno.cwd());
     if (p.warning !== null) console.error(`warning: ${p.warning}`);
     positions = p.pos;
     specTexts = p.texts;
@@ -161,7 +162,7 @@ async function trace(args: string[]): Promise<number> {
     const tee = new Tee(sink);
     const code = check3(program, file, specShown, tee, opts, options.has("--verbose"), positions);
     sink.close();
-    if (htmlFile !== null) writeHtml(htmlFile, evidenceOf("trace", `Trace check of ${positional}`, tee.verdictText(), tee.text, fileEvidence(specTexts, new Map())));
+    if (htmlFile !== null) writeHtml(htmlFile, checkEvidence(evidenceOf("trace", `Trace check of ${positional}`, tee.verdictText(), tee.text, fileEvidence(specTexts, new Map()))));
     return code;
   } catch (e) {
     if (htmlFile !== null) failHtml(htmlFile, e);
@@ -241,7 +242,7 @@ async function replay(args: string[]): Promise<number> {
   let report: ReportOptions | undefined;
   let specTexts = new Map<string, string>();
   if (options.has("--where") || htmlPath !== undefined) {
-    const p = loadPositions(specPath, bytes);
+    const p = loadPositions(specPath, bytes, Deno.cwd());
     if (p.warning !== null) console.error(`warning: ${p.warning}`);
     report = { where: true, pos: p.pos, sites: false, lines: false };
     specTexts = p.texts;
@@ -281,7 +282,7 @@ async function replay(args: string[]): Promise<number> {
     for (const w of result.warnings) console.error(`warning: ${w}`);
     if (htmlFile !== null && result.exit !== 2) {
       const first = result.text.split("\n")[0];
-      writeHtml(htmlFile, evidenceOf(mode as "seq" | "inter" | "fault", first, result.text.split("\n").find((l) => l.startsWith("Verdict: ")) ?? "", result.text, fileEvidence(specTexts, codeTexts)));
+      writeHtml(htmlFile, checkEvidence(evidenceOf(mode as "seq" | "inter" | "fault", first, result.text.split("\n").find((l) => l.startsWith("Verdict: ")) ?? "", result.text, fileEvidence(specTexts, codeTexts))));
     } else if (htmlFile !== null) failHtml(htmlFile, new Error(result.text.trim()));
     if (files) files.write(result.text); else if (parent) console.error(result.text.trimEnd());
     if (result.exit === 2) console.error(result.text.trimEnd());
@@ -305,19 +306,29 @@ async function where(args: string[]): Promise<number> {
   let bytes: Uint8Array;
   try { bytes = Deno.readFileSync(programPath); } catch (e) { throw new ProgramError(`${programPath}: cannot read the program: ${e instanceof Error ? e.message : e}`); }
   const program = loadProgram(programPath);
+  // the sidecar holds its files, and the reports name them, as the command line typed them: a machine path (absolute, or with `..`) never lands in a committed file
+  const sidePath = (path: string): string => {
+    const rel = path.replace(/^\.\//, "");
+    if (isAbsolute(path) || rel.split("/").includes("..")) throw new UsageError(`where: ${path} is not a path relative to the working directory: the sidecar and the reports name their files as the command line typed them, so an absolute path or one with ".." is refused`);
+    return rel;
+  };
   const files = all.map((path) => {
-    try { return { path: path.replace(/^\.\//, ""), text: Deno.readTextFileSync(path) }; } catch (e) { throw new ProgramError(`${path}: cannot read the file: ${e instanceof Error ? e.message : e}`); }
+    const rel = sidePath(path);
+    try { return { path: rel, text: Deno.readTextFileSync(path) }; } catch (e) { throw new ProgramError(`${path}: cannot read the file: ${e instanceof Error ? e.message : e}`); }
   });
   const rules = new Map<string, string>();
   for (const m of program.machines.values()) {
     if (m.rules === null || rules.has(m.rules)) continue;
-    try { rules.set(m.rules, Deno.readTextFileSync(m.rules)); } catch (e) { throw new ProgramError(`${m.rules}: cannot read the rules file ${programPath} names: ${e instanceof Error ? e.message : e}`); }
+    const rel = sidePath(m.rules);
+    try { rules.set(rel, Deno.readTextFileSync(m.rules)); } catch (e) { throw new ProgramError(`${m.rules}: cannot read the rules file ${programPath} names: ${e instanceof Error ? e.message : e}`); }
   }
   const { pos, unplaced } = scan([...files, ...[...rules].map(([path, text]) => ({ path, text }))], program, rules);
   removeStale(out); makeParent(out);
   const file = Deno.openSync(out, { write: true, create: true, truncate: true });
   giveUp("write");
-  const bytesOut = new TextEncoder().encode(sidecarText(sha256Hex(bytes), [...files, ...[...rules].map(([path, text]) => ({ path, text }))], pos));
+  // the order the files were given: the positionals first, then the machines' rules files, each named once (a rules file may also be a positional)
+  const given = [...files, ...[...rules].map(([path, text]) => ({ path, text }))];
+  const bytesOut = new TextEncoder().encode(sidecarText(sha256Hex(bytes), given, pos));
   for (let off = 0; off < bytesOut.length;) off += file.writeSync(bytesOut.subarray(off));
   file.close();
   const total = Object.values(expected(program)).reduce((n, l) => n + l.length, 0);

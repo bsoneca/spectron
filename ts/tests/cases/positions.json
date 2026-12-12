@@ -179,8 +179,8 @@
   "kind": "positionsSidecar",
   "program": "flows/cancel/cancel.json",
   "files": [
-   "flows/cancel/shared.cue",
-   "flows/cancel/cancel.cue"
+   "flows/cancel/cancel.cue",
+   "flows/cancel/shared.cue"
   ]
  },
  {
@@ -188,8 +188,9 @@
   "kind": "positionsSidecar",
   "program": "flows/cancel-rules/cancel-rules.json",
   "files": [
-   "flows/cancel/shared.cue",
-   "flows/cancel-rules/cancel-rules.cue"
+   "flows/cancel-rules/cancel-rules.cue",
+   "flows/cancel-rules/rules.js",
+   "flows/cancel/shared.cue"
   ]
  },
  {
@@ -197,8 +198,9 @@
   "kind": "positionsSidecar",
   "program": "flows/cancel-app/cancel-app.json",
   "files": [
-   "flows/cancel/shared.cue",
-   "flows/cancel-app/cancel-app.cue"
+   "flows/cancel-app/cancel-app.cue",
+   "flows/cancel-app/rules.js",
+   "flows/cancel/shared.cue"
   ]
  },
  {
@@ -206,7 +208,8 @@
   "kind": "positionsSidecar",
   "program": "flows/guards/guards.json",
   "files": [
-   "flows/guards/guards.cue"
+   "flows/guards/guards.cue",
+   "flows/guards/rules.js"
   ]
  },
  {
@@ -264,5 +267,35 @@
   "kind": "positionsStale",
   "program": "flows/guards/guards.json",
   "sidecar": false
+ },
+ {
+  "name": "where refuses an absolute path: the sidecar and the reports name their files as the command line typed them",
+  "kind": "positionsWhere",
+  "abs": [
+   "/tmp/spectron-where-case/flows/cancel/cancel.cue"
+  ],
+  "error": [
+   "not a path relative to the working directory"
+  ]
+ },
+ {
+  "name": "where refuses a path holding ..: a machine path never lands in a committed sidecar",
+  "kind": "positionsWhere",
+  "abs": [
+   "flows/cancel/../cancel/cancel.cue"
+  ],
+  "error": [
+   "not a path relative to the working directory"
+  ]
+ },
+ {
+  "name": "a sidecar whose file cannot be read from the directory the tool runs in says so, and is not called stale",
+  "kind": "positionsUnreadable",
+  "program": "flows/cancel/cancel.json",
+  "cwd": "docs",
+  "error": [
+   "cannot be read from flows/cancel/cancel.cue",
+   "run from the directory the sidecar was made in"
+  ]
  }
 ]

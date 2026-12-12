@@ -408,6 +408,9 @@ class Session:
             if t is not None and not t.done():
                 leaked = True
                 self.leftovers.append(t)
+        if leaked:
+            # a task that did not end may still be traced: the tracing ends with the session, not with the run
+            codelines.reset()
         return leaked
 
     # ---- ops
@@ -649,6 +652,8 @@ class Session:
             held = self.held
             self.held = None
             await self._unwind(held)
+        # the session ends: whatever is still traced (a task that did not end) is no longer traced
+        codelines.reset()
         return {"ok": True}
 
 
