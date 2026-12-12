@@ -30,9 +30,6 @@ class JacocoProbeTest {
     /** The v1 write of the transient target: `update`, with no expected status. */
     private val updateLine get() = lineOf("repository.update(order.id, OrderStatus.CANCELING)")
 
-    /** The body of `InMemoryOrderRepository.findById`, which the host's own reading of the code goes through. */
-    private val findByIdBody get() = lineOf("override fun findById(id: UUID): Order? = rows[id]")
-
     private fun serve(vararg requests: String): List<JsonNode> {
         val probe = checkNotNull(JacocoProbe.connect(code)) { "no JaCoCo agent: the tests run with -javaagent:...jacocoagent.jar=includes=standin.*,output=none" }
         val out = ByteArrayOutputStream()
@@ -98,10 +95,16 @@ class JacocoProbeTest {
     }
 
     @Test fun theHostsOwnReadingOfTheCodeIsAside() {
-        val r = serve(*opened, reset, item(3, "\"current\"", "create", "\"record\"", ""","lines":true,"keep":true"""))
-        val lines = r[2]["results"][0]["lines"]
-        assertTrue(lines.size() > 0, lines.toString())
-        assertTrue(!lines.has(findByIdBody.toString()), "the host's own reading leaked into the part: $lines")
+        // the same item twice from the same handle, once with observeCalls (the host reads the world before each call, through the probe's aside) and once without: the part's lines must be the same
+        val partLines = { observeCalls: Boolean ->
+            serve(*opened, reset, item(3, "\"current\"", "create", extra = ""","keep":true"""),
+                item(4, "2", "cancel", "\"record\"", ""","lines":true,"keep":true""" + if (observeCalls) ""","observeCalls":true""" else ""))[3]["results"][0]["lines"]
+        }
+        val with = partLines(true)
+        val without = partLines(false)
+        assertTrue(ran(with, updateLine), "the v1 write is missing: $with")
+        assertTrue(ran(without, updateLine), "the v1 write is missing: $without")
+        assertEquals(with.toString(), without.toString(), "the host's own reading of the code leaked into the part: $without, beside $with")
     }
 
     @Test fun aHeldRunReportsTheLinesOfEachOfItsParts() {

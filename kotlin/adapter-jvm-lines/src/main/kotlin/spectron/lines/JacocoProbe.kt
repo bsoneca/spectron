@@ -36,23 +36,41 @@ class JacocoProbe private constructor(private val code: Code, private val execut
                 return null
             }
             for (pkg in code.packages) {
-                if (!instrumented(pkg)) {
-                    System.err.println("spectron host: the JaCoCo agent does not instrument $pkg (its includes= must name the code's packages): lines are not declared")
+                val why = notInstrumented(pkg)
+                if (why != null) {
+                    System.err.println("spectron host: $why: lines are not declared")
                     return null
                 }
             }
-            warm(code)
+            if (!warm(code)) return null
             return JacocoProbe(code, data).also { it.begin() }
         }
 
         /**
-         * Initialises every class of the code's packages now, and drops what that ran. A Kotlin `object` and an enum build themselves in their first use, in a constructor `<clinit>` calls,
-         * so without this the first part to touch them would report the lines of their declarations and the next would not: the lines of a part would depend on what ran before it.
+         * Initialises the classes of the code's packages that build themselves when they are first used, and drops what that ran. A Kotlin `object`, its companion holder and an enum build themselves
+         * in their first use, in a constructor `<clinit>` calls, so without this the first part to touch them would report the lines of their declarations and the next would not: the lines of a part
+         * would depend on what ran before it. A class that is none of those is left alone: its first use is the code's own, and a `<clinit>` that fails is a failure of the code under test, not of the host.
+         *
+         * False, with the class and the error on stderr, when one of them cannot be initialised: the class is then left erroneous for the whole process (its next use is a `NoClassDefFoundError`), so the
+         * host cannot say the code's lines honestly and declares none.
          */
-        private fun warm(code: Code) {
+        private fun warm(code: Code): Boolean {
             val loader = JacocoProbe::class.java.classLoader
-            for (pkg in code.packages) for (vm in classFiles(loader, pkg)) runCatching { Class.forName(vm.replace('/', '.'), true, loader) }
+            for (pkg in code.packages) {
+                for (vm in classFiles(loader, pkg)) {
+                    val name = vm.replace('/', '.')
+                    val c = runCatching { Class.forName(name, false, loader) }.getOrNull() ?: continue
+                    if (!buildsItself(c)) continue
+                    val e = runCatching { Class.forName(name, true, loader) }.exceptionOrNull() ?: continue
+                    System.err.println("spectron host: $name did not initialise (${e.message ?: e.javaClass.name}): lines are not declared")
+                    return false
+                }
+            }
+            return true
         }
+
+        /** Whether [c] builds itself when it is first used: a Kotlin `object` (its static `INSTANCE`), a companion holder (its static `Companion`) or an enum. */
+        private fun buildsItself(c: Class<*>): Boolean = c.isEnum || c.declaredFields.any { it.name == "INSTANCE" || it.name == "Companion" }
 
         /** The agent's `getExecutionData(reset)`, reached by reflection; null when there is no agent. */
         private fun agent(): ((Boolean) -> ByteArray)? = try {
@@ -69,43 +87,47 @@ class JacocoProbe private constructor(private val code: Code, private val execut
             if (e.targetException is IllegalStateException) null else throw e
         }
 
-        /** Whether the agent instruments the code's [pkg]: a class of that package the host can see carries the agent's `$jacocoInit`. */
-        private fun instrumented(pkg: String): Boolean {
+        /** Why the host cannot tell the lines of the code's [pkg], or null when the agent instruments at least one of its classes: the check is only passed by a class that is there and instrumented. */
+        private fun notInstrumented(pkg: String): String? {
             val loader = JacocoProbe::class.java.classLoader
             var seen = false
             for (vm in classFiles(loader, pkg)) {
                 val c = runCatching { Class.forName(vm.replace('/', '.'), false, loader) }.getOrNull() ?: continue
                 if (c.isInterface) continue // an interface holds its probes in a field, not in a method
                 seen = true
-                if (c.declaredMethods.any { it.name == INIT }) return true
+                if (c.declaredMethods.any { it.name == INIT }) return null
             }
-            return !seen // the host sees no class of that package: there is nothing to check
+            return if (seen) "the JaCoCo agent does not instrument $pkg (its includes= must name the code's packages)"
+            else "no class of $pkg is on the host's classpath, so its lines cannot be checked"
         }
 
-        /** The classes of [pkg] the class loader can see, by VM name (without `.class`), sorted; empty when it sees none. */
+        /** The classes of [pkg] the class loader can see, by VM name (without `.class`), sorted; empty when it sees none. Every place the loader has that package is walked, so a class in a jar is seen beside one in a directory. */
         private fun classFiles(loader: ClassLoader, pkg: String): List<String> {
-            val url = loader.getResource(pkg) ?: return emptyList()
             val prefix = if (pkg.isEmpty()) "" else "$pkg/"
-            return when (url.protocol) {
-                "file" -> {
-                    val dir = runCatching { File(url.toURI()) }.getOrNull() ?: return emptyList()
-                    dir.listFiles()?.filter { it.isFile && it.extension == "class" }?.map { prefix + it.nameWithoutExtension }?.sorted().orEmpty()
-                }
+            return loader.getResources(pkg).toList().flatMap { classesAt(it, prefix) }.distinct().sorted()
+        }
 
-                "jar" -> {
-                    val path = url.toString().substringBefore("!/").removePrefix("jar:")
+        /** The classes of [prefix] the one place [url] of the class loader holds: a directory, or a jar. */
+        private fun classesAt(url: URL, prefix: String): List<String> = when (url.protocol) {
+            "file" -> {
+                val dir = runCatching { File(url.toURI()) }.getOrNull() ?: return emptyList()
+                dir.listFiles()?.filter { it.isFile && it.extension == "class" }?.map { prefix + it.nameWithoutExtension }.orEmpty()
+            }
+
+            "jar" -> {
+                val path = url.toString().substringBefore("!/").removePrefix("jar:")
+                runCatching {
                     java.util.jar.JarFile(java.io.File(java.net.URI(path))).use { jf ->
                         jf.entries().asSequence()
                             .map { it.name }
                             .filter { it.startsWith(prefix) && !it.removePrefix(prefix).contains('/') && it.endsWith(".class") }
                             .map { it.removeSuffix(".class") }
-                            .sorted()
                             .toList()
                     }
-                }
-
-                else -> emptyList()
+                }.getOrDefault(emptyList())
             }
+
+            else -> emptyList()
         }
     }
 
@@ -163,7 +185,7 @@ class JacocoProbe private constructor(private val code: Code, private val execut
             for (m in c.methods) {
                 if (m.name == "<clinit>" || m.firstLine < 0) continue
                 val bits = acc.getOrPut(told) { BitSet() }
-                for (n in m.firstLine..m.lastLine) if (n in 1..last && c.getLine(n).instructionCounter.coveredCount > 0) bits.set(n)
+                for (n in m.firstLine..m.lastLine) if (n in 1..last && m.getLine(n).instructionCounter.coveredCount > 0) bits.set(n)
             }
         }
     }
