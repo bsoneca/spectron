@@ -10,7 +10,7 @@
 #      text and JSON are the same on both, and the binary gives the same report on two more runs;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (`deno` on PATH, or DENO=<the binary>; it builds
+# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (fetched by tools/deno.sh when absent, or DENO=<the binary>; it builds
 # and tests the binary, and the first run fetches pronto's and omnishell's released sources by tag, and a few npm packages, into Deno's cache; the binary needs no Deno),
 # python3 3.9 or newer (the Python adapter, adapters/python; standard library only), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
@@ -35,7 +35,8 @@ echo "== 1. programs and checks satisfy the schema; committed exports are what c
 cue_wanted="v0.18.0"
 [[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
 # Deno builds the binary that holds pronto's released runtime (ts/): the version pronto pins (its .mise.toml), and the tags ts/deno.json imports are the versions the CUE pins resolve
-deno_wanted="2.9.7"; deno="${DENO:-deno}"
+deno_wanted="2.9.7"   # keep in sync with the `version` of tools/deno.sh
+deno="$(tools/deno.sh)" || { echo "FAIL: could not get deno $deno_wanted (tools/deno.sh)"; exit 1; }
 [[ "$("$deno" --version 2>/dev/null | sed -n 1p | cut -d' ' -f2)" == "$deno_wanted" ]] || { echo "FAIL: deno $deno_wanted is required (pronto's pin; DENO=<binary> names another place); got: $("$deno" --version 2>&1 | sed -n 1p)"; exit 1; }
 echo "ok   deno $deno_wanted"
 # the flows: every folder of flows/ with a check.cue
