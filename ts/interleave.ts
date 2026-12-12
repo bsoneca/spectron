@@ -45,8 +45,8 @@ type Ran = {
   /** The state the pair left, kept, and its fingerprint: where the sequential suffix goes on from. */
   endSnap: Handle; endFp: string;
   /** What the code said of itself in a report's rerun (`--where`): the calls A made before it was parked, where it was parked, and the calls after it was resumed. */
-  /** The lines of the code files each part of the pair ran (`--where` with an adapter that declares `lines`): A up to the park, B, A after it was resumed. */
-  ranLines?: { a1: CodeLines; b: CodeLines; a2: CodeLines };
+  /** The lines of the code files each part of the pair ran (`--where` with an adapter that declares `lines`): A up to the park, B, A after it was resumed. B's and A's after it are null when B was blocked and the adapter left them out: the two ran together after the resume, and it cannot tell them apart. */
+  ranLines?: { a1: CodeLines; b: CodeLines | null; a2: CodeLines | null };
   code?: { before: { label: string; site: Site | null }[]; parked: Site | null; after: { label: string; site: Site | null }[] };
 };
 type Judged = { all: Serial[]; conforming: Serial | undefined; worldIsSerial: boolean; stays: string | null; kind: "STAYS" | "CONFORMS" | "REPLIES_ONLY" | "NO_SERIAL_ORDER" };
@@ -280,10 +280,24 @@ export class InterReplay extends Replay {
     // A's own reply is the one `resume` carries; B's is the one its step carried, or, when B was blocked, the one `resume` carries after A's
     const rbRaw = side.k === "done" ? side.result.reply : res.b!.reply;
     const rb = this.judged(b, rbRaw);
+    // the lines of each part: an adapter may leave a part out only when B was blocked, whose two parts (B's, and A's after the resume) ran together after it; anywhere else a part left out is a lie of the adapter
+    const leftOut = (what: string): never => {
+      throw new AdapterError(`${step}: the adapter left the lines out of ${what}, and it answers the lines of a part only when B was blocked, whose two parts ran together after the resume`);
+    };
+    let ranLines: Ran["ranLines"];
+    if (opts?.lines) {
+      try {
+        const bLines = side.k === "done" ? side.result.lines : res.b?.lines;
+        ranLines = { a1: st.lines ?? leftOut("A up to the park"), b: bLines ?? (blocked ? null : leftOut("B")), a2: x.lines ?? (blocked ? null : leftOut("A after it was resumed")) };
+      } catch (e) {
+        this.free(x.snap);
+        throw e;
+      }
+    }
     return {
       ra, rb, observed: projectObserved(x.observe!, this.exclude, step), mid, blocked, giveUps: [this.giveUp(a, x.reply), this.giveUp(b, rbRaw)].filter((g): g is string => g !== null),
       endSnap: x.snap!, endFp: this.fingerprintOf(x, step),
-      ...(opts?.lines ? { ranLines: { a1: st.lines ?? {}, b: (side.k === "done" ? side.result.lines : res.b?.lines) ?? {}, a2: x.lines ?? {} } } : {}),
+      ...(ranLines === undefined ? {} : { ranLines }),
       ...(opts?.sites ? { code: {
         before: d.labels.slice(0, k - 1).map((label, i) => ({ label, site: d.sites?.[i] ?? null })),
         parked: d.sites?.[k - 1] ?? null,
@@ -474,8 +488,9 @@ function pairCodeLines(r: InterReplay, f: InterFailure, ran: Ran): string[] {
   if (!r.report.lines || ran.ranLines === undefined) out.push("@code lines not reported (the adapter does not declare lines)");
   else {
     out.push(`@code A ran to the park: ${linesText(ran.ranLines.a1)}`);
-    out.push(`@code B ran: ${linesText(ran.ranLines.b)}`);
-    out.push(`@code A ran after resuming: ${linesText(ran.ranLines.a2)}`);
+    const unattributed = (part: string, other: string) => `@code ${part}: not reported (the adapter could not tell these lines from ${other}: B waited for what A held, and both ran after the resume)`;
+    out.push(ran.ranLines.b === null ? unattributed("B ran", "A's") : `@code B ran: ${linesText(ran.ranLines.b)}`);
+    out.push(ran.ranLines.a2 === null ? unattributed("A ran after resuming", "B's") : `@code A ran after resuming: ${linesText(ran.ranLines.a2)}`);
   }
   return out;
 }

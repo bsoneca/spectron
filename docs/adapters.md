@@ -130,6 +130,24 @@ A report run with `--where` or `--html` can say where in the code under test eac
 `start`, B's step or `resume` asks with `"lines": true`, and keeps a held run's lines in separate parts (up to the park, after the resume, and B's). It uses nothing but the standard library, and it is off unless asked for.
 The files are read by the tool, which checks them against the hash the adapter declared, so a page never shows code that is not the code that ran.
 
+### JVM: lines with JaCoCo (opt-in)
+
+The JVM host declares `sites` from `-Dspectron.code`, and `lines` only as the lines host, `kotlin/adapter-jvm-lines` (`./gradlew :adapter-jvm-lines:linesHostJar` builds `build/libs/spectron-host-lines.jar` and
+copies JaCoCo's agent to `build/libs/jacocoagent.jar`; the first build fetches JaCoCo 0.8.12, and later builds work offline):
+
+```
+java -Xmx2g -javaagent:kotlin/adapter-jvm-lines/build/libs/jacocoagent.jar=includes=standin.*,output=none \
+     -Dspectron.code=<source roots> -jar kotlin/adapter-jvm-lines/build/libs/spectron-host-lines.jar
+```
+
+`includes=` must name the packages of the code under test, and `output=none` keeps the agent from writing `jacoco.exec`. JaCoCo is licensed EPL-2.0, with no GPL secondary-license designation, so the
+lines host jar (and any host built with `JacocoProbe` that bundles JaCoCo) is for local use and must not be redistributed. The host checks that the agent instruments each package of the declared code, and
+declares no `lines` (one line on stderr says why) when it does not: a package with no class of the declared code on the host's classpath, or with no class carrying the agent's `$jacocoInit`, is not
+accepted. The agent's record is global, so the host cuts it by time: it takes it at the start and end of each part of a command (a step, A up to
+the park, B, A after the resume) and drops what its own reading of the code's state ran. Only the classes that build themselves when they are first used — a Kotlin `object`, a companion holder, an enum —
+are initialised once when the host starts, so the lines of an `object` or an enum are not those of whichever part ran first; when one of them cannot be initialised the host says so on stderr and declares
+no `lines`. To use it with your own host, `hostMain { code -> JacocoProbe.connect(code) }` (see `LinesHost.kt`), or implement `LineProbe` (`kotlin/adapter-jvm/.../Lines.kt`).
+
 ## Check it: `spectron adapter-test`
 
 ```

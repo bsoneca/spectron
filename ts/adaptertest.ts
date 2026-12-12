@@ -755,9 +755,12 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     if (bb.blocked === undefined) linesOf(((bb.results as Rec[])[0]).lines, "B's lines");
     const r = await wire.call("resume", { run, lines: true });
     if (!isRec(r.finished)) throw new Fail(`resume: ${JSON.stringify(r).slice(0, 140)}`);
-    const after = linesOf(r.finished.lines, "resume lines");
-   
-    if (bb.blocked !== undefined) { if (!isRec(r.finished.b)) throw new Fail("B was blocked and resume carries no b"); linesOf((r.finished.b as Rec).lines, "b.lines"); }
+    // when B was blocked A and B ran together after the resume: an adapter that cannot tell their lines apart may leave both out (docs/adapter-protocol.md)
+    if (bb.blocked === undefined || r.finished.lines !== undefined) linesOf(r.finished.lines, "resume lines");
+    if (bb.blocked !== undefined) {
+      if (!isRec(r.finished.b)) throw new Fail("B was blocked and resume carries no b");
+      if ((r.finished.b as Rec).lines !== undefined) linesOf((r.finished.b as Rec).lines, "b.lines");
+    }
   });
   add("pause-held", "while a run is held reset, open, a second start, a steps of two items and release of its handle are `bad-request`; observe works", ["points", "pause"], async () => {
     const { c, k } = await heldPair();

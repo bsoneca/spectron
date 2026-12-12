@@ -112,7 +112,7 @@ decide (a bad input, or an adapter that misbehaves). The same input always gives
 3. **Check the rules** with `spectron spec`. Fix the rules until the properties hold.
 4. **Write an adapter**: a small program that runs your code's commands and reports the resulting state.
    Adapters talk to spectron over a simple JSON protocol, so they can be written in any language. There are
-   reference adapters for the JVM (`kotlin/adapter-jvm`) and Python (`adapters/python`).
+   reference adapters for the JVM (`kotlin/adapter-jvm`, and `kotlin/adapter-jvm-lines` for the lines the code ran, with JaCoCo) and Python (`adapters/python`).
    [docs/adapters.md](docs/adapters.md) shows how to write one, and `spectron adapter-test` checks that your
    adapter speaks the protocol correctly.
 5. **Check the code** with `spectron replay`: `seq` (one command at a time), `inter` (two at once, one paused)

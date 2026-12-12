@@ -385,7 +385,7 @@ call (counting from 1) is reached. **Every reply to `start` and to `resume` carr
 
 **Lines of a held run (capability `lines`).** With `"lines":true` on `start`, `parked` (and `finished`) carries `lines`: the lines A ran **up to the call it is held before**. B's step while A is held, with `"lines":true`, carries
 the lines B ran. `resume` with `"lines":true` carries `lines` in `finished`: the lines A ran **after** it was resumed, and in `finished.b` the lines B ran after A (when B was blocked). The three are disjoint segments of the pair, not
-one set. Tracing ends with the run, a `hung` or an `abort` included.
+one set. Tracing ends with the run, a `hung` or an `abort` included. An adapter whose record of lines is not per command may leave `lines` out of a part it cannot tell from the other command's: when B was blocked, the JVM lines host leaves it out of `finished` and `b`. The report says that part is not reported.
 
 **Which world.** The world of `parked`, of each call of `calls` and of every `observe` while a run is held is the committed state as another client of the code would read it (see `observe`): the adapter reads it on a
 thread that is not A's, in the same way each time. What A has done and not committed is not in it.

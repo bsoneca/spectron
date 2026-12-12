@@ -265,6 +265,8 @@ class HostTest {
         assertEquals("spectron-adapter/1.2", r["protocol"].asText())
         val a = r["adapters"]["cancel-fixed"]
         assertTrue(a["capabilities"].any { it.asText() == "sites" })
+        // a host built without a probe does not declare lines, even with code
+        assertTrue(a["capabilities"].none { it.asText() == "lines" }, a.toString())
         assertTrue(a["code"].has(cancelPath), a.toString())
         assertTrue(a["code"][cancelPath].asText().matches(Regex("[0-9a-f]{64}")))
         code = null
