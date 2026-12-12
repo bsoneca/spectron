@@ -179,8 +179,8 @@
   "kind": "positionsSidecar",
   "program": "flows/cancel/cancel.json",
   "files": [
-   "flows/cancel/cancel.cue",
-   "flows/cancel/shared.cue"
+   "flows/cancel/shared.cue",
+   "flows/cancel/cancel.cue"
   ]
  },
  {
@@ -188,9 +188,9 @@
   "kind": "positionsSidecar",
   "program": "flows/cancel-rules/cancel-rules.json",
   "files": [
+   "flows/cancel/shared.cue",
    "flows/cancel-rules/cancel-rules.cue",
-   "flows/cancel-rules/rules.js",
-   "flows/cancel/shared.cue"
+   "flows/cancel-rules/rules.js"
   ]
  },
  {
@@ -198,9 +198,9 @@
   "kind": "positionsSidecar",
   "program": "flows/cancel-app/cancel-app.json",
   "files": [
+   "flows/cancel/shared.cue",
    "flows/cancel-app/cancel-app.cue",
-   "flows/cancel-app/rules.js",
-   "flows/cancel/shared.cue"
+   "flows/cancel-app/rules.js"
   ]
  },
  {
