@@ -5,7 +5,7 @@
     "flows/cancel-rules/rules.js" : "a12ecabb245f53aff4a5b02959b427ff4ec04a591165a61c3cf12a38e91b3de6",
     "flows/cancel/shared.cue" : "bc77bf477276a7fbf9e6d2f0170f403731fb28397ca8628731f868c56018ed10"
   },
-  "order" : [ "flows/cancel-rules/cancel-rules.cue", "flows/cancel-rules/rules.js", "flows/cancel/shared.cue" ],
+  "order" : [ "flows/cancel/shared.cue", "flows/cancel-rules/cancel-rules.cue", "flows/cancel-rules/rules.js" ],
   "arrows" : {
     "order.awaiting_payment.cancel#0" : "flows/cancel/shared.cue:20",
     "order.awaiting_payment.cancel#1" : "flows/cancel/shared.cue:20",
