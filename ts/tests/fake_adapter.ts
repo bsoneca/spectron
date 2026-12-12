@@ -5,7 +5,7 @@
 //   deno run ts/tests/fake_adapter.ts <program.json> [--name <adapter>] [--tag <t>] [--mode <m>,<m>] [--calls a,b] [--fault clean|partial|lie]
 //                                     [--refuse <event>] [--abort <event>] [--crash <event>] [--variants a,b] [--variant-refuse <v>] [--caps a,b,c]
 //                                     [--max-items n] [--item-timeout ms] [--slow-item ms] [--call-first] [--lost-update] [--early-effects] [--no-pause label,label]
-//                                     [--lock] [--abort-log <file>] [--lax-caps] [--resend] [--reconcile] [--no-deadline] [--abandon] [--stall-fault clean|partial|lie]
+//                                     [--lock] [--abort-log <file>] [--lax-caps] [--resend] [--reconcile] [--no-deadline] [--abandon] [--stall-retries] [--stall-fault clean|partial|lie]
 //
 // Where it talks: on the two named pipes the tool hands it (SPECTRON_ADAPTER_REQUESTS, SPECTRON_ADAPTER_REPLIES), else on its stdin and stdout.
 //
@@ -26,12 +26,14 @@
 //  --reconcile        a code that, after a call timed out, looks at the provider: a lost answer (`{lose:k}`) shows it the effect, so it finishes (reply applied, the effect once, nothing
 //                     left for a retry to repeat); a late call (`{late:k}`) shows it nothing yet, so it gives up as it does for a failure and the effect lands after it
 //  --no-deadline      the code sets no deadline on its outside calls: a stalled call (`{stall:k,hangMs:t}`) is waited for the whole of hangMs, and the run is hung
+//  --stall-retries    the code's deadline cancels the stalled call and makes it again, and that call succeeds: the reply is applied, the command took effect (stall `cancelled`)
 //  --abandon          the code's deadline gives the stalled call up without cancelling it: the outside ends it after the command (stall `abandoned`)
 //  --stall-fault ...  what the code's own deadline leaves when it gives a stalled call up: `clean`, `partial` or `lie`, as --fault does for a failed call (default: --fault)
 //  --abort-log f      each `abort` received is written to the file f (a case proves the tool sent it)
 //  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants); `sites` and `lines` declare the code file fake/code.ts: the k-th call of a command is
 //                     made at line k of it, in the function named by its label's port, and a command ran the lines 1 to its calls + 1 of it
 //  --max-items n      the most items the adapter says it takes in one steps    --item-timeout ms   the time it says an item takes      --slow-item ms   what an item really takes
+//  --slow-hello ms    how long it takes to answer hello (a start-up that is slow)
 //  --mode m,m         how it misbehaves; the default is none:
 //    handshake:  bad-version, not-protocol, truncated-hello, junk-before, other-name, bad-program-echo, minor (speaks 1.2), extras (unknown fields, capabilities, error kinds), sources
 //    framing:    garbage, truncated, wrong-id, no-id (a JSON log line, no id), log-stdout (log lines on stdout before each reply), bad-utf8, huge-line, noisy-stderr
@@ -200,6 +202,13 @@ function apply(cmd: Cmd, variant: string, record: string[] | null, failAt: numbe
         if (!mode("stall-early-hung") && !mode("stall-leaked")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, stall.hangMs);
         return { reply: { kind: "crashed", why: `${calls[i]} did not answer` }, injected: calls[i], stall: "hung", ...(mode("stall-leaked") ? { leaked: true } : {}) };
       }
+      if (args.includes("--stall-retries")) {
+        // the code's own deadline cancels the stalled call and makes it again, and that call succeeds: the command takes effect whole, and the caller is told so
+        const out2 = kernel.commit(world, cmd);
+        if (!out2.applied) return { reply: { kind: "refused", why: out2.reason } };
+        world = withEffects(out2.world);
+        return { reply: { kind: "applied" }, injected: calls[i], stall: "cancelled" };
+      }
       const how = opt("--stall-fault") ?? fault;
       const ended = args.includes("--abandon") ? "abandoned" : "cancelled";
       if (how === "partial") { world = out.world; return { reply: { kind: "crashed", why: `${calls[i]} timed out (the code's deadline) after the command took effect` }, injected: calls[i], stall: ended }; }
@@ -234,6 +243,7 @@ const wire = (o: World["outbox"][number]) => ({ ref: o.ref.name, effect: o.effec
 // ---- the messages
 
 function hello(id: number, req: Record<string, unknown>) {
+  if (opt("--slow-hello")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(opt("--slow-hello")));
   if (mode("junk-before")) say("starting up...");
   if (mode("bad-version")) return say({ id, protocol: "spectron-adapter/2", adapters: {} });
   if (mode("not-protocol")) return say({ id, protocol: "http/1.1", adapters: {} });

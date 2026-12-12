@@ -747,5 +747,21 @@
   "fail": [
    "lines"
   ]
+ },
+ {
+  "name": "the kit refuses a hang wait a row would refuse, before it starts the adapter",
+  "kind": "adapterTest",
+  "adapter": [
+   "--calls",
+   "Port.a,Port.b",
+   "--caps",
+   "snapshot,points,pause,fault,fingerprint,batch,variants,changes"
+  ],
+  "timeout": 1250,
+  "hangMs": 100,
+  "error": [
+   "--hang-ms",
+   "2 * hang wait + max(hang wait, 1000 ms) + 100 ms must be less than the time of a request"
+  ]
  }
 ]

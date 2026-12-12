@@ -606,7 +606,7 @@ const kinds: Record<string, Run> = {
     ].join(" ");
     const lines: string[] = [];
     const run = () => adapterTest({
-      adapterCmd: cmd, adapter: null, channel: c.channel ?? "pipes", programText: BUILT_IN_PROGRAM, programName: "the built-in program", timeoutMs: c.timeout ?? 4000, hangMs: 100,
+      adapterCmd: cmd, adapter: null, channel: c.channel ?? "pipes", programText: BUILT_IN_PROGRAM, programName: "the built-in program", timeoutMs: c.timeout ?? 4000, hangMs: c.hangMs ?? 100,
       only: c.only ?? [],
     }, async (l) => { lines.push(l); });
     if (c.error !== undefined) {

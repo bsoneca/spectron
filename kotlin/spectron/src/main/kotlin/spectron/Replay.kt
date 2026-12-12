@@ -275,8 +275,8 @@ class Replay(
                 val observed = adapter.observe().project(exclude)
                 val failObserved = observed
                 afterFailure(prefix, act, now, k, label, rule, reply, observed, out, specAfter, before, null)?.let { return it }
-                if (rule.lost) unreturned(false, snap, prefix, act, now, k, label, failObserved, out, specAfter)?.let { return it }
-                if (rule.late) unreturned(true, snap, prefix, act, now, k, label, failObserved, out, specAfter)?.let { return it }
+                if (rule.lost) unreturned(false, snap, prefix, act, now, k, label, labels, failObserved, out, specAfter)?.let { return it }
+                if (rule.late) unreturned(true, snap, prefix, act, now, k, label, labels, failObserved, out, specAfter)?.let { return it }
             }
         }
         return null
@@ -296,6 +296,8 @@ class Replay(
             FaultRule.After.RETRYABLE -> {
                 // a caller told "applied" never retries: that reply must already leave the specification's world
                 if (reply is Reply.Applied && (!out.applied || observed != specAfter)) return FaultFailure(prefix, act, k, label, rule, reply, null, specAfter, observed, afterReply = true, stall = stall, bound = scheduler.waitMs)
+                // after a stalled call the code's own deadline may retry the call and succeed: told applied (and the world matches), the caller does not retry either
+                if (stall != null && reply is Reply.Applied) return null
                 stats.retries++
                 val retry = adapter.apply(act.cmd, now, act.variant, Points.NONE)
                 stats.commands++
@@ -321,11 +323,12 @@ class Replay(
                 val rule = faultRules[label]?.takeIf { it.stall } ?: continue
                 val k = i + 1
                 adapter.restore(snap)
-                val p = StallAt(k, scheduler.waitMs)
+                val made = ArrayList<String>()
+                val p = StallAt(k, scheduler.waitMs) { made += it }
                 val reply = try { adapter.apply(cmd, now, variant, p) } catch (e: Throwable) { Reply.Crashed("threw ${e.javaClass.simpleName}: ${e.message}") }
                 p.end()
                 if (p.refused) throw ReplayError("${p.stalled}: a suspend call cannot be stalled by this adapter (it cannot see a coroutine's cancellation)")
-                if (p.stalled == null) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+                checkInjected(cmd, k, label, labels, made, p.stalled, "stalled calls", "stalled")
                 if (p.leaked) throw ReplayError("the code kept running after its stalled call was ended (${cmd.describe()}, call $k $label): it wrote, or could write, after the run was given up, so nothing more is run on it")
                 stats.stalls++
                 val ending = (p.ended ?: StallAt.Ended.HUNG).name.lowercase()
@@ -342,22 +345,23 @@ class Replay(
      * taking it after the command (`late` true); then the retry. Both are judged the same way: only by retryable, on the world once the effect is there.
      * Null when the code conforms.
      */
-    private fun unreturned(late: Boolean, snap: Any, prefix: List<Act>, act: Act, now: Int, k: Int, label: String, failObserved: Projection, out: Outcome, specAfter: Projection): Failure? {
+    private fun unreturned(late: Boolean, snap: Any, prefix: List<Act>, act: Act, now: Int, k: Int, label: String, dry: List<String>, failObserved: Projection, out: Outcome, specAfter: Projection): Failure? {
         val cmd = act.cmd
         adapter.restore(snap)
         val reply: Reply
-        val reached: Boolean
+        val reached: String?
+        val made = ArrayList<String>()
         if (late) {
-            val p = LateAt(k)
+            val p = LateAt(k) { made += it }
             reply = adapter.apply(cmd, now, act.variant, p)
             p.land()
-            reached = p.late != null
+            reached = p.late
         } else {
-            val p = LoseAt(k)
+            val p = LoseAt(k) { made += it }
             reply = adapter.apply(cmd, now, act.variant, p)
-            reached = p.lost != null
+            reached = p.lost
         }
-        if (!reached) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+        checkInjected(cmd, k, label, dry, made, reached, if (late) "late effects" else "lost answers", if (late) "late" else "lost")
         val observed = adapter.observe().project(exclude)
         if (late) { stats.late++; if (observed != failObserved) stats.lateTold += label } else { stats.lost++; if (observed != failObserved) stats.lostTold += label }
         val rule = FaultRule(FaultRule.After.RETRYABLE, lost = !late, late = late)
@@ -369,6 +373,21 @@ class Replay(
         stats.commands++
         val seen = adapter.observe().project(exclude)
         return if (!matches(retry, out) || seen != specAfter) FaultFailure(prefix, act, k, label, rule, reply, retry, specAfter, seen, lost = !late, late = late) else null
+    }
+
+    /** What an item with a call lost, late or stalled must report, as the replay in TypeScript checks it: the call that was, and the first k calls the dry run's. */
+    private fun checkInjected(cmd: Cmd, k: Int, label: String, dry: List<String>, made: List<String>, injected: String?, items: String, how: String) {
+        if (injected == null) throw ReplayError("the command ${cmd.describe()} made fewer outside calls than in its dry run (it did not reach its call $k): the code is nondeterministic, so the replay cannot say anything")
+        if (injected != label) throw ReplayError("the command ${cmd.describe()} made $injected as its call $k, and $label in its dry run: the code is nondeterministic, so the replay cannot say anything")
+        if (made.size < k || made.take(k) != dry.take(k)) {
+            val with = when (how) { "late" -> "its call $k timed out before it took effect"; "stalled" -> "its call $k stalled"; else -> "the answer of its call $k lost" }
+            val tail = when (how) {
+                "late" -> "the late call included (the call times out inside the code's port, the command runs on, and the call is made after the command)"
+                "stalled" -> "the stalled call included (the call is held inside the code's port until the code gives it up)"
+                else -> "the lost call included (the call is made whole inside the code's port, its answer is lost, and the command runs on from there)"
+            }
+            throw ReplayError("fault injection, $items: the adapter reports for the command ${cmd.describe()} with $with the outside calls [${made.joinToString(", ")}], and its dry run made [${dry.joinToString(", ")}]: the first $k must be the same, $tail")
+        }
     }
 
     private fun reply(r: Ran<Reply>): Reply = when (r) {

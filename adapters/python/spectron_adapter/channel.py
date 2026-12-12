@@ -9,6 +9,7 @@ import time
 
 REQUESTS = "SPECTRON_ADAPTER_REQUESTS"
 REPLIES = "SPECTRON_ADAPTER_REPLIES"
+PARENT = "SPECTRON_ADAPTER_PARENT"
 
 
 def _die(code=0):
@@ -18,7 +19,13 @@ def _die(code=0):
 
 class Channel:
     def __init__(self):
-        self._parent = os.getppid()
+        # The tool names itself: a parent read here is already launchd's when the tool was killed during the imports before this point.
+        hint = os.environ.get(PARENT, "")
+        self._hint = int(hint) if hint.isdigit() and int(hint) > 0 else None
+        self._start_parent = os.getppid()
+        # The tool is the direct parent only when it started the adapter itself; a wrapper (a shell script, `uv run`) in between is not it, and its end is not the tool's.
+        self._parent = self._hint if self._hint is not None else self._start_parent
+        self._direct = self._hint is not None and self._start_parent == self._hint
         self._in = None
         self._out = None
         self.mode = None
@@ -43,11 +50,22 @@ class Channel:
         """Exit when the parent process ends, even while the code under test is running or hung."""
         parent = self._parent
 
+        def gone():
+            if self._hint is None:
+                return os.getppid() != parent
+            try:
+                os.kill(parent, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                pass
+            return self._direct and os.getppid() != parent
+
         def watch():
             while True:
-                time.sleep(0.1)
-                if os.getppid() != parent:
+                if gone():
                     _die(0)
+                time.sleep(0.1)
 
         threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 

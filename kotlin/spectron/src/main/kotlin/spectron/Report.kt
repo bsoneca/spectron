@@ -64,7 +64,7 @@ object ReplayReport {
         appendLine("command: ${f.act.cmd.describe()}" + variant(f.act))
         if (f.stall == "hung") {
             appendLine("its ${ordinal(f.k)} outside call (${f.label}) never answered (injected: the call stalled)")
-            appendLine("STALL: the code did not give up on the call within ${f.bound} ms (--hang-ms): it sets no deadline on it, or one longer than that, so a caller waits for as long as the outside does not answer")
+            appendLine("STALL: the code did not give up on the call within ${f.bound} ms (--hang-ms): it sets no deadline on it, or one longer than that (or it gave the call up and kept the command running past that time), so a caller waits for as long as the outside does not answer")
             appendLine("must hold (check.cue faults): stall (the code gives up on a call that never answers by a deadline of its own)")
             return
         }

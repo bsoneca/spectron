@@ -402,7 +402,7 @@ class Session:
         for t in tasks:
             if t is not None and not t.done():
                 t.cancel()
-        await self._wait(tasks, min(held.hang, 1.0))
+        await self._wait(tasks, max(held.hang, 1.0))  # the unwind time: max(hangMs, 1000 ms), as in the JVM adapter; tasks that ended cost nothing
         leaked = False
         for t in tasks:
             if t is not None and not t.done():

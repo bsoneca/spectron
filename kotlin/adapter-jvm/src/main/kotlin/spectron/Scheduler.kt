@@ -101,8 +101,8 @@ class Scheduler(val waitMs: Long = 2000) {
         } finally {
             // a parked A is cancelled first: it leaves its port with Cancelled and lets go of what it holds, so that a B waiting for it can go on and end;
             // then the threads are interrupted, A before B, and joined
-            // one deadline for the whole unwind: the hand-over, A's own end and the interrupts together take at most waitMs (see HeldRun.unwind)
-            val end = System.nanoTime() + waitMs * 1_000_000
+            // one deadline for the whole unwind: the hand-over, A's own end and the interrupts together take at most unwindMs(waitMs) (see HeldRun.unwind); threads that already ended cost nothing
+            val end = System.nanoTime() + unwindMs(waitMs) * 1_000_000
             if (parked.get()) { cancelled.set(true); toA.offer(false, msUntil(end), TimeUnit.MILLISECONDS); thread.join(msUntil(midway(end))) } // a cancelled A ends on its own before any interrupt
             endThreads(listOf(thread) + bThreads, end)
             if ((bThreads + thread).any { it.isAlive } || kept.get()) throw KeptRunning("a command went on running after the run was given up")
@@ -118,6 +118,16 @@ class Scheduler(val waitMs: Long = 2000) {
 internal fun endThreads(ts: List<Thread>, end: Long) {
     while (ts.any { it.isAlive } && System.nanoTime() < end) for (t in ts) if (t.isAlive) { t.interrupt(); t.join(10) }
 }
+
+/** The least unwind time: see [unwindMs]. */
+internal const val UNWIND_MIN_MS = 1000L
+
+/**
+ * The time an adapter gives a cancelled or finishing command to end before it calls it kept-running: max(hang wait, [UNWIND_MIN_MS]). The hang wait measures how long a command may make
+ * no progress; it is the wrong bound for a thread that is ending, which under load can need more than a short wait (a 40 ms one). It is one deadline for a whole unwind, and costs nothing
+ * when the threads have ended, because join and isAlive return at once.
+ */
+internal fun unwindMs(waitMs: Long): Long = maxOf(waitMs, UNWIND_MIN_MS)
 
 /** The milliseconds left until the deadline `end` (System.nanoTime), at least 1: `join(0)` and `offer(0)` would mean for ever and not at all. */
 internal fun msUntil(end: Long): Long = maxOf(1L, (end - System.nanoTime()) / 1_000_000)

@@ -11,7 +11,7 @@ world after the prefix: t=0  signup/1 opened {contact=7, trusted=false}
 
 command: send signup/1 check_contact
 its 4th outside call (VerificationPort.dispatchCode) never answered (injected: the call stalled), and the code gave up on it by its own deadline: it cancelled the call
-code reply: crashed (VerificationUnavailableException: standin.signup.SendTimedOut: the send did not answer within 20 ms)
+code reply: crashed (VerificationUnavailableException: standin.signup.SendTimedOut: the send did not answer within 100 ms)
 must hold after (check.cue faults): stall, then retryable (the same command, run again without the failure, gives the specification's reply and world)
 retry reply: refused (the request already has a check)
 

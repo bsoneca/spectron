@@ -126,7 +126,7 @@ CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "service.py")]
 
 
 # The deadline of the stand-in that has one: short, so a stalled call costs a replay little.
-DEADLINE = 0.02
+DEADLINE = 0.1
 
 
 def _cancel(guard_transient, env_writer=ATOMIC, suspend=False, deadline=None):

@@ -49,8 +49,11 @@ data class Rules(
         /** V2_FIXED2 plus a look-up after a failed send: a lost answer is reconciled, but a send still in flight is not found, is taken back, and lands after. */
         val V2_LOOKUP = V2_FIXED2.copy(reconcileFailedSend = true)
 
-        /** The deadline of the stand-ins that have one: short, so a stalled send costs the replay little (the code's other calls take microseconds). */
-        const val SEND_DEADLINE_MS = 20L
+        /**
+         * The deadline of the stand-ins that have one: short, so a stalled send costs the replay little, and long enough that a scheduling or collection pause of
+         * a loaded machine does not give up a send that was not stalled (the code's other calls take microseconds).
+         */
+        const val SEND_DEADLINE_MS = 100L
 
         /** V2_FIXED3 plus a deadline of its own on the send, given up (cancelled) when it passes. */
         val V2_FIXED4 = V2_FIXED3.copy(sendDeadlineMs = SEND_DEADLINE_MS)

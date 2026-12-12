@@ -40,7 +40,7 @@ package spectron
 	// "none": run it; "record": run it and report its outside calls; {fail: k}: make its k-th outside call (1-based) fail before it reaches the outside;
 	// {lose: k} (capability `lose`, protocol 1.1): make its k-th outside call, let it take its effect, and lose its answer: the code sees the call fail
 	// {late: k} (capability `late`, protocol 1.1): its k-th outside call times out before it takes effect; make the call after the command, so its effect lands late
-	// {stall: k, hangMs: t} (capability `stall`): its k-th outside call never answers: hold it until the code cancels it, the command returns, or hangMs passes
+	// {stall: k, hangMs: t} (capability `stall`, protocol 1.1): its k-th outside call never answers: hold it until the code cancels it, the command returns, or hangMs passes
 	points: "none" | "record" | {fail: int & >=1} | {lose: int & >=1} | {late: int & >=1} | {stall: int & >=1, hangMs: int & >=1}
 	// absent: the whole world is observed after the command; false: it is not; "changes" (capability `changes`): what differs from the world the item started from, with the digest of the whole world
 	observe?: false | "changes"

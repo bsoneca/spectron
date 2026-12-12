@@ -7,9 +7,32 @@ import type { Changes, Observed } from "./canon.ts";
 export type { Observed } from "./canon.ts";
 
 export const PROTOCOL = "spectron-adapter/1";
+
+/**
+ * The least time an adapter gives a cancelled or finishing command to end before it calls it kept-running (the unwind time is the larger of this and --hang-ms). The hang wait
+ * measures how long a command may make no progress, which is the wrong bound for a thread that is ending: under load a 40 ms wait would call a finishing thread kept-running.
+ */
+export const UNWIND_MIN_MS = 1000;
+
+/** What a request needs beyond its waits: the adapter's last interrupts past the deadline, starting threads, the round trip and the reply. */
+export const HANG_SLACK_MS = 100;
+
+/** The unwind time for a hang wait: the time an adapter gives a cancelled or finishing command to end, max(hangMs, UNWIND_MIN_MS). */
+export function unwindMs(hangMs: number): number {
+  return Math.max(hangMs, UNWIND_MIN_MS);
+}
+
+/** Why a hang wait is too long for the time of a request, or null when it fits (docs/adapter-protocol.md, "Time and size"). */
+export function hangTooLong(hangMs: number, timeoutMs: number): string | null {
+  if (2 * hangMs + unwindMs(hangMs) + HANG_SLACK_MS < timeoutMs) return null;
+  return `the time a command may make no progress (${hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${timeoutMs} ms): a resume may wait for A, ` +
+    `for B and then unwind both, so 2 * hang wait + max(hang wait, ${UNWIND_MIN_MS} ms) + ${HANG_SLACK_MS} ms must be less than the time of a request`;
+}
 /** The environment variables that hand the adapter the two named pipes of its channel (the default for an adapter the tool starts). */
 export const ENV_REQUESTS = "SPECTRON_ADAPTER_REQUESTS";
 export const ENV_REPLIES = "SPECTRON_ADAPTER_REPLIES";
+/** The tool's own pid, handed to every adapter it starts: an adapter killed-parent race (the tool dies before the adapter reads its parent) is then still seen. */
+export const ENV_PARENT = "SPECTRON_ADAPTER_PARENT";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 /** The longest line either side writes: 64 MiB. */
 export const MAX_LINE = 64 * 1024 * 1024;
@@ -266,7 +289,7 @@ export class ChildTransport implements Transport {
     if (argv.length === 0) throw new AdapterError("the adapter command is empty");
     let child: Deno.ChildProcess;
     try {
-      child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "piped", stdout: "piped", stderr: "piped" }).spawn();
+      child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "piped", stdout: "piped", stderr: "piped", env: { [ENV_PARENT]: String(Deno.pid) } }).spawn();
     } catch (e) {
       throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
     }
@@ -291,7 +314,7 @@ export class ChildTransport implements Transport {
       files.push(await Deno.open(requests, { read: true, write: true }), await Deno.open(replies, { read: true, write: true }));
       let child: Deno.ChildProcess;
       try {
-        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies } }).spawn();
+        child = new Deno.Command(argv[0], { args: argv.slice(1), stdin: "null", stdout: "piped", stderr: "piped", env: { [ENV_REQUESTS]: requests, [ENV_REPLIES]: replies, [ENV_PARENT]: String(Deno.pid) } }).spawn();
       } catch (e) {
         throw new AdapterError(`cannot start the adapter (${argv[0]}): ${e instanceof Error ? e.message : e}`);
       }
@@ -481,12 +504,13 @@ export class AdapterClient {
   }
 
   /** The text of a request: `fields` is the JSON text of the members after `id` and `op`, without braces. */
-  async callRaw(op: string, fields: string, step: string, items = 0): Promise<Record<string, unknown>> {
+  async callRaw(op: string, fields: string, step: string, items = 0, startUp = false): Promise<Record<string, unknown>> {
     if (this.ended) throw new AdapterError(`${step}: the adapter session has ended`);
     const id = ++this.id;
     const line = `{"id":${id},"op":"${op}"${fields === "" ? "" : "," + fields}}`;
     // the time a request has: the limit for one, times the items it carries
-    const limit = this.timeoutMs * Math.max(1, items);
+    // the handshake covers the adapter process starting, not an item: it has the start-up time, never less than the limit of an item
+    const limit = startUp ? Math.max(this.timeoutMs, DEFAULT_TIMEOUT_MS) : this.timeoutMs * Math.max(1, items);
     const within = items > 0 ? `${limit} ms (${this.timeoutMs} ms an item, ${items} items)` : `${limit} ms`;
     try {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -560,7 +584,7 @@ export class AdapterClient {
 
   async hello(program: string, tool: string): Promise<Hello> {
     const step = "the handshake (hello)";
-    const r = await this.callRaw("hello", `"protocol":"${PROTOCOL}","tool":${JSON.stringify(tool)},"program":${JSON.stringify(program)}`, step);
+    const r = await this.callRaw("hello", `"protocol":"${PROTOCOL}","tool":${JSON.stringify(tool)},"program":${JSON.stringify(program)}`, step, 0, true);
     const fail = async (what: string): Promise<never> => {
       await this.abandon();
       return this.bad(step, what);
