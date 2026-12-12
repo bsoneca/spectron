@@ -44,6 +44,9 @@ export type ReplayRequest = {
 export type ReplayOutcome = { exit: number; text: string; warnings: string[] };
 
 /** What a mode needs of an adapter: capability names. */
+/** What a stalled call's item may take besides the time it is held (twice: held, then waited for to leave): the command's own work. */
+const STALL_COMMAND_MS = 500;
+
 const NEEDS: Record<Mode, string[]> = { seq: ["snapshot"], fault: ["snapshot", "points", "fault"], inter: ["snapshot", "points", "pause"] };
 
 /** Starts the adapter, or takes the process that started the tool for it. Needs the right to write (the named pipes of the channel) and to run. */
@@ -97,15 +100,27 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       if (w !== null) warnings.push(w);
       return req.skipUnsupported ? { exit: EXIT_SKIPPED, text: `skipped: ${what}\n`, warnings } : { exit: 2, text: `error: ${what}\n`, warnings };
     };
-    const missing = NEEDS[req.mode].filter((c) => !info.capabilities.has(c));
+    const losing = req.mode === "fault" && (req.check?.lost.size ?? 0) > 0;
+    const lating = req.mode === "fault" && (req.check?.late.size ?? 0) > 0;
+    const stalling = req.mode === "fault" && (req.check?.stall.size ?? 0) > 0;
+    // [declared in the check, capability, what the row has, the faults key]
+    const kinds: [boolean, string, string, string][] = [[losing, "lose", "lost responses", "lost"], [lating, "late", "late effects", "late"], [stalling, "stall", "stalled calls", "stall"]];
+    const missing = [...NEEDS[req.mode], ...kinds.filter(([on]) => on).map(([, c]) => c)].filter((c) => !info.capabilities.has(c));
     if (missing.length > 0) {
-      const what = req.mode === "seq" && missing.includes("snapshot")
+      const extra = kinds.filter(([on, c]) => on && missing.includes(c));
+      const what = extra.length > 0 && extra.length === missing.length
+        ? `fault rows with ${extra.map((k) => k[2]).join(" and ")} (check.cue faults: ${extra.map((k) => k[3]).join(", ")}) are not supported by this adapter (it does not declare ${extra.map((k) => k[1]).join(", ")})`
+        : req.mode === "seq" && missing.includes("snapshot")
         ? `${req.mode} rows need the capability snapshot, which this adapter does not declare (this version of the tool does not replay a path to restore a state)`
         : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
       return await skipped(what);
     }
     client.changes = info.capabilities.has("changes");
     if (req.hangMs !== undefined) client.hangMs = req.hangMs;
+    if (stalling && client.hangMs * 2 + STALL_COMMAND_MS >= client.timeoutMs) {
+      await client.abandon();
+      throw new ReplayError(`the time a stalled call is held (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a stalled call waits that long and is then unwound, and the adapter may wait that long again for the code's thread to leave, so twice the first and ${STALL_COMMAND_MS} ms for the command itself must be less than the second`);
+    }
     const tooLong = req.mode === "inter" ? hangTooLong(client.hangMs, client.timeoutMs) : null;
     if (tooLong !== null) {
       await client.abandon();
@@ -125,6 +140,9 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
     } else {
       const replay = new Replay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, faults, {
         batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
+        lost: req.mode === "fault" ? req.check?.lost : undefined,
+        late: req.mode === "fault" ? req.check?.late : undefined,
+        stall: req.mode === "fault" ? req.check?.stall : undefined,
       });
       failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
       text = await replayText(replay, req.mode, req.specPath, failure, identity);

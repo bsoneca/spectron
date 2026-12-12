@@ -28,7 +28,7 @@ class Interleaving<A, B>(val a: Ran<A>, val b: Ran<B>, val parkedAt: String?, va
  * Runs command A on a thread of its own and parks it before its k-th outside call, runs B to completion on the
  * caller's side, then resumes A. Exactly one thread runs at a time: every hand-over is a SynchronousQueue.
  */
-class Scheduler(private val waitMs: Long = 2000) {
+class Scheduler(val waitMs: Long = 2000) {
     private sealed interface Msg
     private data class Parked(val label: String) : Msg
     private data class Finished(val result: Ran<Any?>) : Msg

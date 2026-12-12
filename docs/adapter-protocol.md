@@ -20,7 +20,19 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   from a changed adapter is a different report. An adapter declares `sources` as `{"<file name>": "<sha-256 of the file, hex>"}` in its `hello`; the digest is the SHA-256 of the lines
   `<name>\t<sha-256>\n`, sorted by name. An adapter that declares none is reported `sources not declared`.
 - The checks the tool can make, it makes, and they are what an adapter must pass: a failed run reports the outside calls its dry run made up to the failed one (see `steps`), the same command
-  from the same state gives the same answer, the code starts in the specification's initial world, every value is of the right type. They catch the careless adapter, not the dishonest one.
+  from the same state gives the same answer, the code starts in the specification's initial world, every value is of the right type, and a lost answer leaves a trace (below). They catch the careless
+  adapter, not the dishonest one.
+- **A lost answer must leave a trace.** For each label `check.cue` declares lost, at least one lost run (`{lose:k}`) in the search must leave a world (after its first reply) other than the one the same
+  command left with the same call failing before it (the `{fail:k}` item at the same state); if none does, the row is exit 2: the call has no effect the adapter observes, the code undoes it, or the
+  adapter does not make the call, so the row proves nothing about a lost response. An adapter that makes the lost call twice is not told by the tool (the code would look as if it sent twice); the
+  kit compares the outbox a lost run adds with the one the command adds without a failure.
+- **A late effect must leave a trace.** For each label `check.cue` declares late, at least one late run (`{late:k}`) in the search must leave a world (after the late call landed) other than the one the
+  `{fail:k}` item at the same state and call left; if none does, the row is exit 2: the call has no effect the adapter observes, the outside refuses it once the code gave up, or the adapter does not make it
+  after the command, so the row proves nothing about a late effect. An adapter that makes the late call at once (a lost answer), twice, or never, is not told by the tool when the world after it lands is
+  the same; the kit compares the outbox a late run adds with the one the command adds without a failure.
+- **A stalled call is held for the time it is given.** For a `{stall:k,hangMs:t}` item the adapter holds the k-th call unanswered until the code gives it up (a deadline of the code's own, which cancels
+  the call or stops waiting for it), or until `hangMs` has passed with the code still waiting. The tool cannot see a wait that was cut short: an adapter that says `hung` before `hangMs` is told by the kit
+  (`FAIL stall`), and a stall the adapter did not really hold (the call was answered) leaves the world a command with no failure leaves, which the kit reports as a warning.
 - For interleavings the tool checks, of each run, what it can see of it:
   - at `start`: the call A is held before is the dry run's k-th, the world `start` shows equals the dry run's world just before that call (no effect of the call is visible), and a separate `observe` while A
     is held shows that same world;
@@ -63,7 +75,9 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   them keeps working.)
 - **Versions.** The protocol is named `spectron-adapter/<major>` or `spectron-adapter/<major>.<minor>`. The tool sends `spectron-adapter/1`. An adapter replies `spectron-adapter/1` or `spectron-adapter/1.<n>`; the
   tool accepts both, and refuses any other major version (exit 2 at the handshake). An adapter accepts `spectron-adapter/1` and `spectron-adapter/1.<n>` from the tool; a `hello` that asks for another
-  major version is answered with an error of kind `bad-request` (the adapter goes on: a later `hello` of a version it speaks is answered).
+  major version is answered with an error of kind `bad-request` (the adapter goes on: a later `hello` of a version it speaks is answered). `spectron-adapter/1.1` adds the capabilities `lose`, `late` and `stall` and the points `{lose:k}`, `{late:k}` and `{stall:k,hangMs:t}`; an adapter
+  that declares any of them replies `spectron-adapter/1.1`. The tool keeps sending `spectron-adapter/1`, and gates on the capability only, never on the minor: a 1.1 adapter that does not declare `lose` answers
+  `{lose:k}` with `unsupported` (and `{late:k}`, `{stall:k,hangMs:t}` likewise without `late`, `stall`), a 1.0 adapter would answer `bad-request`, so the tool never sends them without the capability.
 - **Values.** Every number in a message is an integer in ±2^53 − 1 written without a fraction or an exponent (`7`, never `7.0`, `7e0`, `"7"`). A field's or a payload's value is an integer or a boolean,
   and nothing else: a string where an integer is observed is not equal to it, and is an error. An absent value (`int?`, `bool?`) is **left out** of `fields` and `payload`, never written as `null`; a `null` there
   is an error. Names (a row's `m/1`, a state, an effect, a label) are strings, compared exactly.
@@ -131,6 +145,9 @@ An adapter declares what it can do; a row is run only when the adapter declares 
 | `snapshot` | `reset`, and `from`/`keep` on a step: the code's state can be saved and restored | `seq`, `fault`, `inter` |
 | `points` | an item's `points` is honoured: the code's outside calls are reported (`record`) and the k-th can be failed (`{fail:k}`) | `fault`, `inter` |
 | `fault` | a failed outside call surfaces in the code as the failure of that call, and the code's reply says what happened | `fault` |
+| `lose` | an item's points may be `{lose:k}`: the k-th outside call is made and takes its effect, then the code sees it fail as if its answer were lost (needs `points` and `fault` too) | fault rows whose check declares `lost` |
+| `late` | an item's points may be `{late:k}`: the k-th outside call times out before it takes effect, and the adapter makes it after the command (needs `points` and `fault` too) | fault rows whose check declares `late` |
+| `stall` | an item's points may be `{stall:k,hangMs:t}`: the k-th outside call never answers, until the code gives it up or `hangMs` passes (needs `points` and `fault` too; an adapter that cannot see a wait being given up, as one over coroutines it cannot cancel, does not declare it) | fault rows whose check declares `stall` |
 | `pause` | the code can be held before an outside call while another command runs, and resumed or given up (`start`, `resume`, `abort`) | `inter` |
 | `changes` | an item may ask `"observe":"changes"`: the result carries what differs from the world the item started from, and the digest of the whole world (see The digest of a world) | optional; an adapter without it is never sent `observe: "changes"`: the tool leaves `observe` out and the result carries the whole world |
 | `fingerprint` | the code's own state, as a text, can be asked for: it keeps two states apart that look alike from outside | optional |
@@ -201,7 +218,7 @@ An **item** says: from this state, give the code this command, and tell me this 
 | `cmd` | the command: `{"create":{"machine","key","input","state"?}}`, `{"send":{"machine","key","event","payload"}}`, `{"env":{"machine","key","event"}}` or `{"advance":<instant>}` |
 | `variant` | the variant of `variants`, `""` when none |
 | `now` | the instant of the specification's clock when the command is given (before it: an `advance` carries its target in `cmd`): the code's clock reads it. An integer from 0 to 2^31 − 1; another is `bad-request`. Every item and every `start` carries it, so an adapter never needs to know the instant a fresh instance starts at (the program's `bounds.clock[0]`, else 0) |
-| `points` | `"none"`: run it. `"record"`: run it and report the outside calls it makes, in order. `{"fail":k}`: the k-th outside call (counting from 1) fails **before it reaches the outside**, and the command runs on from there as the code does |
+| `points` | `"none"`: run it. `"record"`: run it and report the outside calls it makes, in order. `{"fail":k}`: the k-th outside call (counting from 1) fails **before it reaches the outside**, and the command runs on from there as the code does. `{"lose":k}` (capability `lose`): the k-th outside call is made in full and takes its effect, and when it returns the code sees it fail as a lost answer gives (a timeout) instead of the result, and the command runs on from there as the code does. `{"late":k}` (capability `late`): the k-th outside call **times out before it takes effect**: the code sees the failure a timeout gives it (the same as for `{lose:k}`), and the command runs on. Once the command has returned, the adapter makes that call as the code made it (same arguments, not through the command's points), so its effect lands after the command and before anything else: before the result is observed, its fingerprint taken or its state kept, and before the next item. A late call that fails when it is made had no effect; that is not an error (the outside may refuse a call the code gave up on). The late call is not reported again in `calls`. `{"stall":k,"hangMs":t}` (capability `stall`): the k-th outside call **never answers**: it is held inside the code's own port, and the command runs on only when the code gives it up. The item is alone in its request; its retry comes in the next one. `hangMs` is the time the call is held, the most the code is given (`--hang-ms`, default 2000)
 | `observe` | `false` when the world is not wanted after the command; `"changes"` when only what differs from the world the item started from is wanted, with the digest of the whole world (capability `changes`; see The digest of a world); absent: the whole world is |
 | `fingerprint` | `true` when the code's fingerprint after the command is wanted |
 | `keep` | `true` when the state after the command is to be kept: its handle comes back as `snap` |
@@ -215,8 +232,10 @@ A **result** is, in the order of the items, one object:
 | field | meaning |
 | --- | --- |
 | `reply` | what the code answered: `{"kind":"applied"}` the command took effect; `{"kind":"refused","why":...}` the code declined it and changed nothing; `{"kind":"aborted","why":...}` the code gave the command up; `{"kind":"crashed","why":...}` the code failed. In sequential replay a command the specification applies must be answered `applied`, and one it refuses `refused`; any other reply (`aborted`, `crashed`) is a difference, reported with its `why`. In fault replay the reply to the failed command is the code's own, except that `applied` claims the command took effect, and the world must then be the specification's |
-| `calls` | the outside calls it made, in order, `[{"label":"Port.method"}]`: present when the item asked for `points`. For a `{"fail":k}` item they are the calls up to and including the failed one. With `observeCalls` each carries `observe` (the world just before the call), and `"pausable":false` when the code cannot be held before it (see `pause`) |
-| `injected` | the label of the call that was made to fail, when the item had `{fail:k}` |
+| `calls` | the outside calls it made, in order, `[{"label":"Port.method"}]`: present when the item asked for `points`. For a `{"fail":k}`, `{"lose":k}` or `{"late":k}` item they are the calls up to and including the failed (lost, or timed-out) one. With `observeCalls` each carries `observe` (the world just before the call), and `"pausable":false` when the code cannot be held before it (see `pause`) |
+| `injected` | the label of the call that was made to fail, whose answer was lost, which timed out and took effect late, or which never answered, when the item had `{fail:k}`, `{lose:k}`, `{late:k}` or `{stall:k,hangMs:t}` |
+| `stall` | with a `{stall:k,hangMs:t}` item, how the held call ended: `"cancelled"` (the code gave it up by cancelling it), `"abandoned"` (the code stopped waiting and left it; the adapter ended it when the command returned) or `"hung"` (the code was still waiting after `hangMs`; the adapter ended it). Always present then; another value is an error of the adapter (exit 2) |
+| `leaked` | with `{stall}`: `true` when something of the command (a thread, a task) could not be ended within the bound after its stalled call was ended. The tool stops (exit 2): the code may still write |
 | `observe` | the world after the command: present unless the item said `"observe":false` or `"observe":"changes"` |
 | `changes`, `digest` | with `"observe":"changes"`: what differs from the world the item started from, and the digest of the whole world after the command (see The digest of a world) |
 | `fingerprint` | present when asked for |
@@ -230,12 +249,27 @@ Rules for an adapter:
   of the port) at the moment of the call, before the call has its effect, **and the command runs on from there**: the code's own handling of the failure (a retry, a compensation, a crash) is what the
   reply and the world then show. An adapter does not decide that the command failed, and does not skip the command.
   A code that makes fewer calls than the dry run (`record`) reported is a nondeterministic code, and the tool says so (exit 2).
+- `{lose:k}` makes the k-th reach run **whole** in the port (the real call runs, its effect lands), and when the real call returns the port raises the failure a lost answer gives the code (the port client's
+  timeout; its type is the adapter's choice, per port) in place of the result, **and the command runs on from there**. The adapter does not decide the reply. If the real call itself fails, no answer was lost:
+  `injected` is left out, and the tool then reports a nondeterministic code (exit 2), as for a call not reached. `lose: 0` is `bad-request`.
+- `{late:k}` makes the k-th reach **not run**: the port raises the failure a timeout gives the code (the same type as for a lost answer) before the real call, and **the command runs on from there**; the real call is
+  kept, and the adapter makes it when the command has returned (a hand-over the port gives its holder), with the arguments the code gave it, before it observes the world, takes the fingerprint or keeps the state.
+  The adapter does not decide the reply. A late call that fails when it is made is left alone: nothing landed. `late: 0` is `bad-request`.
+- `{stall:k,hangMs:t}` holds the k-th reach **inside the port, unanswered** (not failed, not made): the code's own handling decides what happens next. When the code gives the call up by a deadline of its
+  own that **cancels** it (a timeout that interrupts or cancels the call), the call is ended and the result says `stall: "cancelled"`. When the code stops waiting without cancelling it, the command runs on, and when it has
+  returned the adapter ends the call (it raises in whatever still waits) and says `"abandoned"`. When the code is still waiting after `hangMs` milliseconds the adapter ends the call and says `"hung"`; the command then
+  ends as the code lets it (reply `crashed` or any other). A held call is never made: nothing of it lands. After the call is ended the adapter waits, for at most `hangMs`, for what the call held to leave the port, and says
+  `leaked: true` when it did not. What it waits for differs by adapter and is part of its limits: the JVM host waits for the thread held in the port to leave it (what the code's thread then does,
+  its later writes included, is not watched), the Python host waits for the task of the command (a write the task makes before it ends is seen). A call the code gave up but whose command keeps running past `hangMs`
+  is reported `hung`: the adapter judges the wait by the command's return, not by the call's end. An adapter that cannot hold a call (a call that does not yield, or a coroutine it cannot see being cancelled) does not declare `stall`; one that is asked for it anyway answers
+  `unsupported`. `stall: 0`, a `hangMs` that is not a whole number of 1 or more, or an item that has `stall` without `hangMs` is `bad-request`.
 - **The calls of a failed run are the dry run's.** The tool holds the calls of the dry run of the same command from the same state, and requires the `calls` of the `{fail:k}` item to be its first k labels
-  (the failed call included) and `injected` to be the k-th. Anything else (no calls, other calls, fewer than k) is an error of the adapter (exit 2). A declared label that no call within the search
+  (the failed call included) and `injected` to be the k-th. Anything else (no calls, other calls, fewer than k) is an error of the adapter (exit 2). The same holds for a `{lose:k}` or a `{late:k}` item: its `calls` are
+  the dry run's first k and `injected` is the k-th; so are those of a `{stall:k,hangMs:t}` item. A declared label that no call within the search
   carried, so that it was never made to fail, is exit 2 naming it, even where another label was: a misspelt label must not pass for a check.
 - A command is run **whole**: after `refused` the state is the one before; after `crashed` it is whatever the code left, and the observation shows it.
 - `release` (optional, on a `steps`) lists handles the tool will not use again; the adapter drops them. It takes effect after the items have run. A handle the adapter does not hold is ignored.
-- An item whose `from` is a handle the adapter does not hold is an error of kind `not-found`; an item that is out of range (`now`, `fail`, a key outside 32 bits) is `bad-request`, and the message names the item.
+- An item whose `from` is a handle the adapter does not hold is an error of kind `not-found`; an item that is out of range (`now`, `fail`, `lose`, `late`, `stall`, `hangMs`, a key outside 32 bits) is `bad-request`, and the message names the item.
 - The reply to `steps` has exactly as many results as there are items; a `steps` with no items is answered `{"results":[]}` (and does its `release`).
 - A command's `key` is an integer of 32 bits.
 
@@ -338,7 +372,7 @@ thread that is not A's, in the same way each time. What A has done and not commi
 **Which calls are A's.** A call belongs to A when A's command makes it: on the thread, task or coroutine A runs on, or on one that command starts and waits for. Calls are counted in the order they reach their port;
 those of parallel tasks of A are counted in the order they reach it, and an adapter whose runtime does not order them MUST hold A before the k-th call in that same order every time (the dry run and the held run
 must agree, or the replay says the code is not deterministic: exit 2). A call B makes is never A's: B runs with `points` `"none"`, nothing of it is counted, held or reported, and a port B shares with A runs as it does for
-any command. **No failure is injected into a held run**: neither `start` nor B's step carries `{fail:k}`, and an interleaved row never mixes with a fault.
+any command. **No failure is injected into a held run**: neither `start` nor B's step carries `{fail:k}`, `{lose:k}`, `{late:k}` or `{stall:k,hangMs:t}`, and an interleaved row never mixes with a fault.
 
 **While a run is held** the tool sends: `steps` for B (one item with `"from":"current"`, `"points":"none"`, no `keep`, `observe` `false` or absent; the code is in the state A's partial run left, with no restore), optionally
 `observe` (it must show the world `parked` showed), then exactly one `resume` or one `abort`. `reset`, `open` and a second `start` are `bad-request` while a run is held, as is a `steps` of anything but that one item,
@@ -383,7 +417,7 @@ before it is known; only A cannot be held there). The tool does not run those po
 line of the report) and never counts a pair at them as run. **A row in which a call was not held is not decided** (exit 2, naming the labels) unless `check.cue` declares the labels in `unpausable`, as it declares `aborts`; a declared one is counted
 and named in the report, and a difference found elsewhere is a difference all the same. A row with no point left to run is exit 2: nothing was interleaved, so the row proves nothing.
 
-**`observeCalls` with `{fail:k}`.** The calls are those up to and including the failed one, each with the world just before it (the failed call's world being the one before its failure), as a `record` run would have them.
+**`observeCalls` with `{fail:k}`.** The calls are those up to and including the failed one, each with the world just before it (the failed call's world being the one before its failure), as a `record` run would have them. With `{lose:k}` and `{late:k}` the same: the world of the lost (or timed-out) call is the one before the call was made.
 
 **What the tool checks** of a held run: see Trust. **What the tool then does** with the two ends and the midpoint is its own: serial orders, replies, `stays`, the sequential search from the state the pair left, and the declared
 give-ups (`aborts`) of a command that lost the race (an env writer, or a `send`), which it counts and names; a command that gives up where `aborts` does not name its event is a difference.
@@ -399,14 +433,14 @@ An op of decisions about outside calls is reserved for a later version. This ver
 | the specification's world and its kernel | runs the code through its real entry point |
 | which commands are tried, from which state, and in which order | tells what the code did, and nothing it did not do |
 | the shortest sequence to a difference | takes and restores snapshots |
-| which outside call fails, and when | fails it when told |
+| which outside call fails, and when (before it reaches the outside; after it took effect, its answer lost; timed out before it took effect, its effect landing after the command; or never answered) | fails it, loses its answer, makes it late, or holds it, when told |
 | which pairs of commands are interleaved, and before which outside call | starts A, holds it before that call, runs B, resumes or gives A up |
 | what a pair that was interleaved must have left (serial orders, replies, `stays`, the give-ups declared) | says what the code holds at the point, after B, and after A |
-| what the world must be after a failure (`unchanged`, `retryable`), and the retry | |
+| what the world must be after a failure (`unchanged`, `retryable`; for a lost answer or a late effect, `retryable`; for a stalled call the label's own, once the code gave it up), and the retry | |
 | the comparison, the report and the verdict (exit 0 conforms, 1 differs, 2 not decided) | |
 
 Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not deterministic, or does not support the row. It is never a pass. Exit status 3 is a row skipped on request
-(`--skip-unsupported`): it is never a pass either. A search in which no command was replayed, or in which a declared fault was never injected, is exit 2: a row that tried nothing proves nothing.
+(`--skip-unsupported`): it is never a pass either. A search in which no command was replayed, or in which a declared fault was never injected, or a declared lost answer or late effect never left a trace, or a stalled call was not ended, is exit 2: a row that tried nothing proves nothing.
 
 ## Writing an adapter
 
@@ -415,11 +449,11 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 1. Open the files named by `SPECTRON_ADAPTER_REQUESTS` (read) and `SPECTRON_ADAPTER_REPLIES` (write) if they are set, else use stdin and stdout. Read a line, answer it with one line, flush after each.
    Print nothing else on the channel; the code under test may log to stderr, and to stdout on pipes (on stdio, point the process's stdout at stderr once the protocol has its own copy of the descriptor).
    End when the tool does (watch your parent: a thread that polls it works even while the code under test blocks the rest of the process), and within two seconds of `bye`.
-2. Answer `hello` with `protocol: "spectron-adapter/1"` and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
-   `itemTimeoutMs` if you have limits. Declare only what you do: `snapshot` and `points` and `fault` for sequential and fault rows.
+2. Answer `hello` with `protocol: "spectron-adapter/1"` (`"spectron-adapter/1.1"` if you declare `lose`, `late` or `stall`) and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
+   `itemTimeoutMs` if you have limits. Declare only what you do: `snapshot` and `points` and `fault` for sequential and fault rows, `lose` for fault rows whose check declares `lost`, `late` for those that declare `late`, and `stall` for those that declare `stall` (only if your code's calls yield, so a deadline can give them up).
 3. Keep one instance of the code under test. `reset` rebuilds it. A snapshot is any value from which the state can be restored (a copy, an id into a store, a database savepoint): hand out integers.
 4. For each item: restore `from` unless it is `"current"`; set the clock to `now`; run the command through the code's real entry point (the one a service's request would reach), with its outside ports wrapped so that
-   each call reports its label and the k-th can fail inside the port; map the result to a `reply`; read the code's state back into `observe`.
+   each call reports its label and the k-th can fail inside the port, run and have its answer lost, or time out and be made after the command; map the result to a `reply`; read the code's state back into `observe`.
 5. For interleavings: wrap the outside ports so that the k-th call of the command being run **blocks before it is made** (a hand-over at that point, not a sleep), run A on a thread of its own, give B a thread, answer `hung`
    when either makes no progress, and unwind a held A by cancelling it at its call (an `Error` that no `catch (e: Exception)` of the code converts into a reply), never by interrupting it alone.
 6. Keep the code deterministic: the same command from the same state gives the same reply, calls and world. The tool checks what it can, and ends with exit 2 where the code is not.
@@ -438,7 +472,8 @@ program (one machine of four states); with it, from that program's own initial w
 It checks the handshake and the versions; that the capabilities declared are honest (what is not declared is answered `unsupported`); reset determinism; that every observation is typed (integers within 2^53 − 1 written
 without a fraction or an exponent, booleans, no `null`, no string); that `changes` applied to the world an item started from make the whole world, and that the `digest` is the SHA-256 of that world (the kit has
 the test vectors of The digest of a world); `steps` batching (up to `maxItems`), `keep`, `release` and `from: "current"`; the `calls` of a dry run and of a `{fail:k}` run (the first k, `injected` the k-th, and, when
-the run says `applied`, the world the same command leaves without the failure); the held run (`start`, `observe`, B's `steps`, `resume` with `observeCalls`, `abort`, the errors while a run is held); the error kinds of bad requests; that the adapter ends after `bye`,
+the run says `applied`, the world the same command leaves without the failure); the same of a `{lose:k}` run (check `lose`), and that what it leaves in the outbox beyond the failure before the call is
+what the command adds without a failure (the call was made once), with a warning when a lost answer leaves the world a failure before the call leaves at every call tried; the same of a `{late:k}` run (check `late`: the late call is made once, after the command); the same of a `{stall:k,hangMs:t}` run (check `stall`: the calls, `injected`, the way it ended, no leak, a `hung` only after `hangMs`, and a state from the same handle afterwards that is what it was: nothing wrote after the run ended, with a warning when a stalled call left the world a command with no failure leaves at every call tried); the held run (`start`, `observe`, B's `steps`, `resume` with `observeCalls`, `abort`, the errors while a run is held); the error kinds of bad requests; that the adapter ends after `bye`,
 when its input closes, and when the process that started it is killed; and that nothing but protocol lines is on the channel.
 
 **What the kit cannot establish.** It talks to the adapter and compares the adapter with itself. It cannot see the code under test, so it cannot tell that the adapter really calls that code: an adapter that
@@ -452,5 +487,9 @@ reviewed and pinned like the specification. A pass says the adapter speaks the p
 first window of commands (kept, with fingerprints), the next windows, the replay of the shortest sequence that differs (`from: "current"`, without keeps), and `bye`.
 [docs/transcripts/fault-retryable.txt](transcripts/fault-retryable.txt) is a fault replay: for each state, a `steps` of dry runs (`"points":"record"`) reports each command's outside calls, then a `steps` of items with
 `{"fail":1}`, each followed by the same command again as `from: "current"` (the retry that `retryable` asks for).
+[docs/transcripts/fault-lost.txt](transcripts/fault-lost.txt) is a fault replay of a check that also declares `lost`: after each `{"fail":1}` item and its retry comes the same command as a `{"lose":1}` item (the call is
+made and takes its effect, then the code sees it fail) from the same handle, and its retry from `current`.
+[docs/transcripts/fault-late.txt](transcripts/fault-late.txt) is the same for a check that declares `late`: the `{"late":1}` item (the call times out before it takes effect, and is made after the command), and its retry.
+[docs/transcripts/fault-stall.txt](transcripts/fault-stall.txt) is the same for a check that declares `stall`: the `{"stall":1,"hangMs":100}` item alone in its request (the call never answers; the code's deadline gives it up, and the result says how), and its retry in the next.
 [docs/transcripts/inter-park.txt](transcripts/inter-park.txt) is an interleaved replay of a one-state program: the dry run of A with the worlds before its calls, `start` with A held before its first call, B's `steps` beside it, `resume`, and `bye`;
 [docs/transcripts/inter-hang.txt](transcripts/inter-hang.txt) is the same pair against an adapter whose B blocks on what A holds: the `hung` reply, and the run ended.

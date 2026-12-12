@@ -9,10 +9,22 @@ package spectron
 	// that a read, guard, action or property names.
 	observe?: [#Name]: {exclude: [...#Name]}
 	replay: {depth: int, interleave: {prefix: int | *3, suffix: int | *2}}
-	// added: outside calls that may fail before they reach the outside, by label "<Iface>.<method>" (fault rows; the call throws, nothing reaches the outside).
-	// after: unchanged = the world is as before the command, unless the code replied applied (then it is the specification's);
+	// added: outside calls that may fail, by label "<Iface>.<method>" (fault rows).
+	// after: what must hold when the call fails BEFORE it reaches the outside (nothing reached the outside):
+	//        unchanged = the world is as before the command, unless the code replied applied (then it is the specification's);
 	//        retryable = the same command run again without the failure gives the specification's reply and world.
-	faults?: [string]: {after: *"unchanged" | "retryable"}
+	// lost (adapter capability `lose`): the call may also be made, take its effect, and have its answer lost (a timeout after the effect). Its effect
+	//        is in the world (the outbox shows it), so the world is never the one before the command, and the only rule is retryable: a reply of applied
+	//        leaves the specification's world; otherwise the same command run again gives the specification's reply and world after ONE application
+	//        (the outbox, a multiset, holds the effect once).
+	// late (adapter capability `late`): the call may also time out before it takes effect, and take its effect after the command ended (the code
+	//        gave up on it, and it lands anyway, before anything else happens). Judged on the world once it landed, and the only rule is retryable: a reply of
+	//        applied leaves the specification's world; otherwise the same command run again gives the specification's reply and world after ONE application.
+	//        A label is injected each way it declares.
+	// stall (adapter capability `stall`): the call may also never answer (the outside does not reply). The code must give it up by a deadline of
+	//        its own within --hang-ms, and then leave what `after` says (a stalled call never reached the outside). A code that does not give up is a
+	//        difference (STALL). Stalls are tried only once every other fault conforms: each costs the code's deadline in real time.
+	faults?: [string]: {after: *"unchanged" | "retryable", lost?: "retryable", late?: "retryable", stall?: true}
 	// added: an event the outside world sends only in answer to an effect, to the instance that emitted it. An interleaved row also
 	// pairs a command A with such an event, delivered only at the points where the code has already made the effect; only A;B is serial then.
 	reactions?: [...{effect: #Name, event: #Name}]

@@ -113,7 +113,7 @@ decide (a bad input, or an adapter that misbehaves). The same input always gives
    [docs/adapters.md](docs/adapters.md) shows how to write one, and `spectron adapter-test` checks that your
    adapter speaks the protocol correctly.
 5. **Check the code** with `spectron replay`: `seq` (one command at a time), `inter` (two at once, one paused)
-   and `fault` (outside calls fail). The rows to run go in a `check.cue`, exported to `check.json`
+   and `fault` (outside calls fail, lose their answer, take effect late, or never answer). The rows to run go in a `check.cue`, exported to `check.json`
    (HOWTO.md, "The overlay").
 6. **Check what production did** (optional): export a log or a table to JSON lines and run `spectron trace`
    (HOWTO.md, "Traces").

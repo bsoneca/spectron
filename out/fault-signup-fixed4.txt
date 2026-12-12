@@ -1,0 +1,5 @@
+Replay of signup-fixed4 against signup, rules v2 (flows/signup/v2.json), fault injection
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 3 prefix
+product states visited: 187; commands replayed: 1579; faults injected: 332; lost responses injected: 332; late effects injected: 332; stalls injected: 332; retries: 1328
+
+Verdict: CONFORMS (no difference within the bounds)

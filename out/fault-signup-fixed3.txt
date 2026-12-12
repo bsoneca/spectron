@@ -1,0 +1,15 @@
+Replay of signup-fixed3 against signup, rules v2 (flows/signup/v2.json), fault injection
+bounds: 3 instances, contacts [7, 8], clock [0, 20, 40], replay depth 3 prefix
+product states visited: 187; commands replayed: 1247; faults injected: 332; lost responses injected: 332; late effects injected: 332; stalls injected: 1; retries: 996
+
+Verdict: DIFFERS (fault)
+
+prefix: 1 commands, each conforming
+  1. create signup/1 {contact=7, trusted=false}
+       code: applied; specification: applied
+world after the prefix: t=0  signup/1 opened {contact=7, trusted=false}
+
+command: send signup/1 check_contact
+its 4th outside call (VerificationPort.dispatchCode) never answered (injected: the call stalled)
+STALL: the code did not give up on the call within 500 ms (--hang-ms): it sets no deadline on it, or one longer than that (or it gave the call up and kept the command running past that time), so a caller waits for as long as the outside does not answer
+must hold (check.cue faults): stall (the code gives up on a call that never answers by a deadline of its own)

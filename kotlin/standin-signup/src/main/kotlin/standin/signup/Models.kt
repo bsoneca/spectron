@@ -53,7 +53,16 @@ interface ContactCheckRepository {
     fun delete(id: UUID): Int
 }
 
+/** What the code's own deadline raises when the send did not answer within [ms]. */
+class SendTimedOut(ms: Long) : RuntimeException("the send did not answer within $ms ms")
+
 interface VerificationPort {
-    /** Starts a verification (sends the code); returns its id. [reference] is the signup's id. */
-    fun dispatchCode(contact: String, reference: String): String
+    /**
+     * Starts a verification (sends the code); returns its id. [reference] is the signup's id. With an [idempotencyKey] the provider sends
+     * once for a key: a second call with the same key sends nothing and returns the id of the first.
+     */
+    fun dispatchCode(contact: String, reference: String, idempotencyKey: String? = null): String
+
+    /** The id of the latest verification started for [reference], or null when none was: what a code that gave up on a send asks the provider. */
+    fun findByReference(reference: String): String?
 }

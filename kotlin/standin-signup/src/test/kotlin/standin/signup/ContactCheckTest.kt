@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ContactCheckTest {
     private class World(rules: Rules) {
@@ -162,8 +163,9 @@ class ContactCheckTest {
     private class FailingPort : VerificationPort {
         var failing = true
         val real = InMemoryVerificationPort()
-        override fun dispatchCode(contact: String, reference: String): String =
-            if (failing) throw IllegalStateException("provider down") else real.dispatchCode(contact, reference)
+        override fun dispatchCode(contact: String, reference: String, idempotencyKey: String?): String =
+            if (failing) throw IllegalStateException("provider down") else real.dispatchCode(contact, reference, idempotencyKey)
+        override fun findByReference(reference: String): String? = real.findByReference(reference)
     }
 
     @Test fun aFailedSendKeepsTheClaimUnlessCompensated() {
@@ -177,6 +179,30 @@ class ContactCheckTest {
             port.failing = false
             StartCheckUseCase(requests, checks, port, rules).execute(id)
             assertEquals(if (kept == 1) 0 else 1, port.real.calls.size, "codes sent on the retry with $rules")
+        }
+    }
+
+    /** A provider that never answers until its caller gives up on it (interrupts the thread). */
+    private class HangingPort : VerificationPort {
+        @Volatile var interrupted = false
+        override fun dispatchCode(contact: String, reference: String, idempotencyKey: String?): String {
+            try { Thread.sleep(60_000) } catch (e: InterruptedException) { interrupted = true; throw e }
+            return "unreachable"
+        }
+        override fun findByReference(reference: String): String? = null
+    }
+
+    @Test fun aSendThatDoesNotAnswerWithinItsDeadlineIsGivenUpAndTheClaimIsKeptOnlyWhenAsked() {
+        for ((rules, kept) in listOf(Rules.V2_FIXED4 to 0, Rules.V2_KEEPCLAIM to 1)) {
+            val requests = InMemorySignupRepository()
+            val checks = InMemoryContactCheckRepository(hour = { 0 })
+            val port = HangingPort()
+            val id = UUID.randomUUID().also { requests.add(Signup(it, "c-0001", false)) }
+            val e = assertFailsWith<VerificationUnavailableException> { StartCheckUseCase(requests, checks, port, rules).execute(id) }
+            assertTrue(e.cause is SendTimedOut, "cause with $rules: ${e.cause}")
+            assertEquals(kept, checks.checks.size, "claims left with $rules")
+            for (i in 1..100) { if (port.interrupted) break; Thread.sleep(10) }
+            assertTrue(port.interrupted, "the send was cancelled with $rules")
         }
     }
 

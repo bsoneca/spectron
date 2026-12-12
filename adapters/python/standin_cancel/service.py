@@ -72,8 +72,16 @@ def _is_after_shipment(order, cancel):
     return cancel.canceled_at >= order.shipped_at
 
 
+async def _within(deadline, call):
+    """The call, given up (cancelled) when it has not answered within `deadline` seconds; no deadline: waited for as long as it takes."""
+    if deadline is None:
+        return await call
+    return await asyncio.wait_for(call, deadline)
+
+
 class CancelRecorder:
-    def __init__(self, repository, guard_transient):
+    def __init__(self, repository, guard_transient, deadline=None):
+        self.deadline = deadline
         self.repository = repository
         self.guard_transient = guard_transient  # False: the v1 code; True: the conditional `cancel` for CANCELING too
 
@@ -91,18 +99,19 @@ class CancelRecorder:
 
     async def _persist(self, order, target, cancel):
         if target == CANCELING and not self.guard_transient:
-            return CancelResult(await self.repository.update(order.id, CANCELING), True)
+            return CancelResult(await _within(self.deadline, self.repository.update(order.id, CANCELING)), True)
         late = cancel.canceled_at if target == CANCELED_AFTER_SHIPMENT else None
-        return await self.repository.cancel(order.id, order.status, target, late)
+        return await _within(self.deadline, self.repository.cancel(order.id, order.status, target, late))
 
 
 class CancelOrderUseCase:
-    def __init__(self, repository, recorder):
+    def __init__(self, repository, recorder, deadline=None):
+        self.deadline = deadline
         self.repository = repository
         self.recorder = recorder
 
     async def handle(self, order_id, cancel):
-        order = await self.repository.findById(order_id)
+        order = await _within(self.deadline, self.repository.findById(order_id))
         if order is None:
             raise OrderNotFoundException()
         return await self.recorder.record(order, cancel)

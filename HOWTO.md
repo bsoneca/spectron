@@ -48,7 +48,7 @@ check: #Check & {
 	spec: "<flow>.json"
 	// observe: every context field of every machine is compared. Leave one out only if no read, guard, action, cmp or property names it.
 	replay: {depth: 99, interleave: {prefix: 3, suffix: 2}}
-	// optional: faults: "<Iface>.<method>": after: "unchanged" | "retryable"   (outside calls that may fail before they reach the outside)
+	// optional: faults: "<Iface>.<method>": {after: "unchanged" | "retryable", lost?: "retryable", late?: "retryable", stall?: true}   (outside calls that may fail before they reach the outside, or, with lost, after they took effect, their answer lost, or, with late, time out before they take effect and take it after the command, or, with stall, never answer until the code gives them up)
 	// optional: reactions: [{effect: "send_code", event: "verify"}]            (an event the outside world sends only in answer to an effect)
 	// optional: aborts: ["to_shipped"]                                      (env events whose writer may give up on a lost race; any other abort of an env event is a difference)
 	expect: {
@@ -79,11 +79,16 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
 - `apply(cmd, now, variant, points)`: build the use case with its ports wrapped, call it, and map what it did to a `Reply`:
   `Applied`, `Refused` (the code did nothing because the specification refuses), `Aborted` (a give-up the adapter declares legal, such as a
   unique-key conflict or a lost compare-and-set; it must have changed nothing observable), `Crashed` (anything else: always a difference).
-- **`Wrap.port(Iface::class.java, real, points, done?)`** wraps a port: every call first tells `points` `Iface.method`, which is where the scheduler
+- **`Wrap.port(Iface::class.java, real, points, done?, lost?)`** wraps a port: every call first tells `points` `Iface.method`, which is where the scheduler
   parks a command, and where a fault is injected (an `InjectedFault` thrown before the real call). The use case sees the real result or the real
-  exception. Only interfaces can be proxied.
+  exception. Only interfaces can be proxied. After a call returned normally `points.returned(label)` is told (default: nothing); `LoseAt(k)` makes
+  it throw `LostResponse` for the k-th call, so the call is made whole, its effect lands, and the use case sees `LostResponse` (an unchecked
+  timeout) in place of the result, or `lost(label)` when the port gives a factory for its own timeout type (a checked one must be declared by the
+  port method with `@Throws`, or the Proxy wraps it). `done` is told the real outcome first. `Points.defer(label, call)` (default: false) is told after
+  the point with the call itself: when it takes the call, the use case sees the timeout now (`LostResponse(label, late = true)`, or `lost(label)`), and the holder makes `call` later;
+  `LateAt(k)` does it for the k-th call, and `land()` makes it (after the command; a failure of the real call is the outside refusing it, nothing landed; `done` is told then).
 - **Suspend ports** work the same: `Wrap.port` recognizes a `suspend` method (its last parameter is a `Continuation`), fires the point on the
-  calling thread before the call and lets a real suspension through. Run the use case with `Blocking.run { ... }` (standard library only; the
+  calling thread before the call and lets a real suspension through (its continuation is always wrapped, so a lost answer reaches the caller on resume). Run the use case with `Blocking.run { ... }` (standard library only; the
   calling thread waits for whichever thread finishes the coroutine). `done`, if given, fires when the port resumes. See `CancelAdapter`
   (`suspend = true`) and `SuspendCancel.kt`.
 - `observe()` is the abstraction function: the rows (and outbox) the code holds, in the specification's vocabulary: states by name, the fields the
@@ -92,9 +97,18 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
   changes behaviour must be in the fingerprint or a path can be skipped. Prefer reading the real tables for `observe()`.
 - `snapshot()` / `restore()` return the code's state to a point; an in-memory database or a transaction rollback does it.
 - **Faults and reactions.** `faults` names the outside calls that may fail before they reach the outside (`unchanged`: the world is as before;
-  `retryable`: the same command run again then gives the specification's answer). `reactions` says an outside event arrives only in answer to an
+  `retryable`: the same command run again then gives the specification's answer). With `lost: "retryable"` the call may also be made, take its effect,
+  and have its answer lost (a timeout after the effect): the world is then never the one before the command, and the rule is `retryable` alone: a reply of
+  `applied` leaves the specification's world, any other reply and the same command run again gives the specification's reply and world after one application
+  (the outbox, a multiset, holds the effect once, so a second send is a difference). With `late: "retryable"` the call may instead time out before it takes effect, and take its effect once the command returned (the code gave up on it, and it lands anyway:
+  a code that reconciles after a timeout by asking the provider finds nothing, takes its claim back, and sends again on the retry); the rule is `retryable` alone again, judged on the world once it landed.
+  With `stall: true` the call may also never answer: it is held until the code gives it up by a deadline of its own (a `Future.get` with a timeout that cancels the call, or one that leaves it waiting: it is ended when the
+  command returns) and then judged by the label's own `after`, as a failure before the call is; a code that sets no deadline within `--hang-ms` is a `STALL` (exit 1). The adapter's `Points.point(label, suspending)` is the hook
+  (`StallAt(k, boundMs)`); a suspend port cannot be stalled. A stall costs wall time (the code's deadline, or `--hang-ms`), and runs after the other faults conform.
+  A lost answer needs the adapter capability `lose` (a late effect, `late`; a stalled call, `stall`), and must leave a trace
+  (a world other than the failure before the call leaves) or the row is an error: a call with no effect the adapter observes proves nothing. `reactions` says an outside event arrives only in answer to an
   effect (so the interleaved run delivers it only after the code made the effect, and only the order A;B is serial).
-- A row that declares `faults` must inject at least one, and a conforming interleaved row that declares `reactions` must run at least one reaction pair, or it is an error (exit 2), not a pass. A suspend port that does not resume within `Blocking.run`'s timeout (10 s) is a `SchedulerHang`, and its continuation resumes once.
+- A row that declares `faults` must inject at least one (a declared `lost` or `late` must leave a trace), and a conforming interleaved row that declares `reactions` must run at least one reaction pair, or it is an error (exit 2), not a pass. A suspend port that does not resume within `Blocking.run`'s timeout (10 s) is a `SchedulerHang`, and its continuation resumes once.
 - Other writers (`env` events) are the adapter's too: write them atomically, or as read-then-write through a wrapped repository so they can be
   parked and preempt (see `EnvWriter`).
 

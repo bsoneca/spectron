@@ -10,7 +10,10 @@
     },
     "faults": {
         "VerificationPort.dispatchCode": {
-            "after": "retryable"
+            "after": "retryable",
+            "lost": "retryable",
+            "late": "retryable",
+            "stall": true
         }
     },
     "reactions": [
@@ -99,13 +102,14 @@
             "program": "flows/signup/v1.json",
             "args": [],
             "all": false,
-            "exit": 0,
+            "exit": 1,
             "contains": [
-                "Verdict: CONFORMS",
-                "product states visited: 183; commands replayed: 413; faults injected: 162; retries: 162"
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) took effect, and its answer was lost (injected)",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2"
             ],
             "matches": [],
-            "note": "The v1 code sends before it saves, so a send that fails leaves nothing behind and the retry sends: safe under a failure, though it has other defects."
+            "note": "The v1 code sends before it saves, so a send that fails leaves nothing behind and the retry sends: safe when the send fails, not when its answer is lost (the code was sent, nothing was saved, and the retry sends a second)."
         },
         "fault-signup-fixed": {
             "check": "fault",
@@ -129,13 +133,88 @@
             "program": "flows/signup/v2.json",
             "args": [],
             "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) took effect, and its answer was lost (injected)",
+                "must hold after (check.cue faults): lost: retryable",
+                "retry reply: applied",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2"
+            ],
+            "matches": [],
+            "note": "signup-fixed2 takes back the claim of a send that failed, so after a lost answer (the provider sent the code) the retry claims again and sends a second one; a failure before the call alone passes it."
+        },
+        "fault-signup-lookup": {
+            "check": "fault",
+            "adapter": "signup-lookup",
+            "program": "flows/signup/v2.json",
+            "args": [],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) timed out before it took effect, and took effect after the command (injected)",
+                "must hold after (check.cue faults): late: retryable",
+                "retry reply: applied",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 2"
+            ],
+            "matches": [],
+            "note": "signup-lookup asks the provider after a failed send and keeps a code already sent (a lost answer passes), but a send still in flight is not found: the claim is taken back, the code lands after, and the retry sends a second one."
+        },
+        "fault-signup-fixed3": {
+            "check": "fault",
+            "adapter": "signup-fixed3",
+            "program": "flows/signup/v2.json",
+            "args": [
+                "--hang-ms",
+                "500"
+            ],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "(VerificationPort.dispatchCode) never answered (injected: the call stalled)",
+                "STALL: the code did not give up on the call within 500 ms (--hang-ms)"
+            ],
+            "matches": [],
+            "note": "signup-fixed3 passes a failed send, a lost answer and a late send, and waits for a send that never answers for as long as the provider does not: it sets no deadline on it."
+        },
+        "fault-signup-keepclaim": {
+            "check": "fault",
+            "adapter": "signup-keepclaim",
+            "program": "flows/signup/v2.json",
+            "args": [
+                "--hang-ms",
+                "500"
+            ],
+            "all": false,
+            "exit": 1,
+            "contains": [
+                "Verdict: DIFFERS (fault)",
+                "never answered (injected: the call stalled), and the code gave up on it by its own deadline: it cancelled the call",
+                "must hold after (check.cue faults): stall, then retryable",
+                "retry reply: refused (the request already has a check)",
+                "Difference: outbox contact_check/1 send_code: specification 1, code 0"
+            ],
+            "matches": [],
+            "note": "signup-keepclaim gives the send up after a deadline of its own, and keeps the claim (the provider may still send): the send was cancelled, so no code is sent, and the retry finds the claim and sends nothing."
+        },
+        "fault-signup-fixed4": {
+            "check": "fault",
+            "adapter": "signup-fixed4",
+            "program": "flows/signup/v2.json",
+            "args": [
+                "--hang-ms",
+                "500"
+            ],
+            "all": false,
             "exit": 0,
             "contains": [
                 "Verdict: CONFORMS",
-                "product states visited: 187; commands replayed: 583; faults injected: 332; retries: 332"
+                "product states visited: 187; commands replayed: 1579; faults injected: 332; lost responses injected: 332; late effects injected: 332; stalls injected: 332; retries: 1328"
             ],
             "matches": [],
-            "note": ""
+            "note": "signup-fixed4 sends with the request as an idempotency key and gives the send up after a deadline of its own (100 ms), taking the claim back: the retry claims again and sends once."
         },
         "spec-signup-v1": {
             "check": "spec",
