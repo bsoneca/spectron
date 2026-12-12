@@ -664,9 +664,10 @@ export class AdapterClient {
     const file = isObj(t) && typeof t.file === "string" ? t.file : JSON.stringify(t);
     const bad = async (what: string): Promise<never> => { await this.abandon(); return this.bad(step, what); };
     const text = isObj(t) ? t.text : undefined;
-    if (typeof text !== "string" || !TEST_FILE.test(file) || text === "" || new TextEncoder().encode(text).length > MAX_TEST) {
-      return await bad(`the adapter's test names the file ${JSON.stringify(file)}: a file name is letters, digits, "_", "." and "-", at most 128`);
-    }
+    if (!TEST_FILE.test(file)) return await bad(`the adapter's test names the file ${JSON.stringify(file)}: a file name is letters, digits, "_", "." and "-", at most 128`);
+    if (typeof text !== "string") return await bad(`the adapter's test ${JSON.stringify(file)} has no text`);
+    if (text === "") return await bad(`the adapter's test ${JSON.stringify(file)} has an empty text`);
+    if (new TextEncoder().encode(text).length > MAX_TEST) return await bad(`the adapter's test ${JSON.stringify(file)} has a text over ${MAX_TEST} bytes`);
     return { file, text };
   }
 

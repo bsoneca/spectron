@@ -4,7 +4,7 @@
 // It fails while the code differs from the specification on this path, and passes once it does not.
 // It drives the code through its adapter (signup-fixed2), as the replay did, and makes one of its outside calls fail where the replay made it fail.
 // Run, from the kotlin folder, with this file's folder as <dir>:  ./gradlew -Pspectron.exported=<dir> :adapter-jvm:exportedAsFound
-// -Pspectron.exported.builds=signup-fixed2=<another build> :adapter-jvm:exportedFixed runs it on another build of the code.
+// -Pspectron.exported.builds=signup-fixed2=<another build> :adapter-jvm:exportedFixed runs it on another build of the code: the bare adapter name, whole (the build drops the mutant).
 
 package spectron.exported
 
@@ -14,7 +14,7 @@ import spectron.kernel.Cmd
 
 class SpectronSignupFixed2FaultTest {
     @Test fun fault() {
-        val t = Exported(spectron.adapterByName(Exported.build("signup-fixed2")), exclude = emptyMap())
+        val t = Exported(spectron.adapterByName(Exported.build("signup-fixed2", null)), exclude = emptyMap())
         // 1. create signup/1 {contact=7, trusted=false}
         t.step(Cmd.Create("signup", 1, mapOf("contact" to 7L, "trusted" to false), null), 0, "", "applied")
         // send signup/1 check_contact: its VerificationPort.dispatchCode call loses its answer after it took effect.

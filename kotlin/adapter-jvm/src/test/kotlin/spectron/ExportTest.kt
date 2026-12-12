@@ -118,4 +118,45 @@ class ExportTest {
         val r = serve("""{"id":2,"op":"test","adapter":"cancel-fixed","scenario":{"kind":"stall","title":"a stalled call","found":"","program":{},"exclude":{},"steps":[]}}""")[0]
         assertEquals("unsupported", r["error"]["kind"].asText(), r.toString())
     }
+
+    // ---- 7. a line terminator in a value cannot leave a comment; a malformed scenario is a bad request; a substituted build is whole
+
+    @Test fun aLineTerminatorInATitleAFoundALabelOrAStepCannotLeaveAComment() {
+        val evil = "x\r__import__\u2028y\u000Bz\u000C\u0085w\nv"
+        val node = mapper.readTree(seq) as com.fasterxml.jackson.databind.node.ObjectNode
+        node.put("title", evil); node.put("found", evil)
+        (node["steps"][0] as com.fasterxml.jackson.databind.node.ObjectNode).put("text", evil)
+        val text = writer.render("cancel-fixed", null, node).second
+        for (c in listOf('\r', '\u2028', '\u000B', '\u000C', '\u0085')) assertTrue(c !in text, "U+%04X in the source".format(c.code))
+        val withMarker = text.lines().filter { "__import__" in it }
+        assertEquals(3, withMarker.size, text) // title, found, step: one comment line each
+        assertTrue(withMarker.all { it.trimStart().startsWith("//") }, text)
+    }
+
+    @Test fun aMalformedScenarioIsABadRequestNotAnInternalError() {
+        for (scenario in listOf(
+            """{"kind":"seq","title":"t","found":"","program":{},"exclude":{},"steps":[{}]}""",
+            """{"kind":"seq","title":"t","found":"","program":{},"exclude":{},"steps":[]}""",
+            """{"kind":"fault","title":"t","found":"","program":{},"exclude":{},"steps":[],"fault":{"cmd":{},"how":"fail","label":"l","occurrence":1,"rule":"r","spec":5,"before":{}}}""",
+            """{"kind":"inter","title":"t","found":"","program":{},"exclude":{},"steps":[],"pair":{"a":{},"b":{},"park":1,"label":"l","causal":false,"hangMs":1,"outcomes":[]}}""",
+        )) {
+            val r = serve("""{"id":2,"op":"test","adapter":"cancel-fixed","scenario":$scenario}""")[0]
+            assertEquals("bad-request", r["error"]["kind"].asText(), r.toString())
+        }
+    }
+
+    @Test fun aSubstitutedBuildKeysOnTheBareAdapterAndDropsTheMutant() {
+        val key = "spectron.test.adapters"
+        val before = System.getProperty(key)
+        try {
+            System.setProperty(key, "")
+            assertEquals("cancel-v1~flag", Exported.build("cancel-v1", "flag"))
+            assertEquals("cancel-v1", Exported.build("cancel-v1", null))
+            System.setProperty(key, "cancel-v1=cancel-fixed")
+            assertEquals("cancel-fixed", Exported.build("cancel-v1", "flag"))
+            assertEquals("cancel-fixed", Exported.build("cancel-v1", null))
+            System.setProperty(key, "cancel-v1~flag=cancel-fixed") // not the bare name: no substitute
+            assertEquals("cancel-v1~flag", Exported.build("cancel-v1", "flag"))
+        } finally { if (before == null) System.clearProperty(key) else System.setProperty(key, before) }
+    }
 }

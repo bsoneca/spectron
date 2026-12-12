@@ -314,7 +314,8 @@ async function replay(args: string[]): Promise<number> {
     await session?.client.abandon();
     files?.fail(e instanceof Error ? e.message : String(e));
     if (htmlFile !== null) failHtml(htmlFile, e);
-    // the test file stays empty: a failed run exported no test
+    // the test file stays empty: a failed run exported no test, and a write that failed midway leaves nothing of it (a file closed already holds a whole test)
+    try { testFile?.truncateSync(0); } catch { /* closed already */ }
     try { testFile?.close(); } catch { /* closed already */ }
     throw e;
   }

@@ -4,7 +4,7 @@
 // It fails while the code differs from the specification on this path, and passes once it does not.
 // It drives the code through its adapter (signup-v1), as the replay did.
 // Run, from the kotlin folder, with this file's folder as <dir>:  ./gradlew -Pspectron.exported=<dir> :adapter-jvm:exportedAsFound
-// -Pspectron.exported.builds=signup-v1=<another build> :adapter-jvm:exportedFixed runs it on another build of the code.
+// -Pspectron.exported.builds=signup-v1=<another build> :adapter-jvm:exportedFixed runs it on another build of the code: the bare adapter name, whole (the build drops the mutant).
 
 package spectron.exported
 
@@ -14,7 +14,7 @@ import spectron.kernel.Cmd
 
 class SpectronSignupV1SeqTest {
     @Test fun seq() {
-        val t = Exported(spectron.adapterByName(Exported.build("signup-v1")), exclude = emptyMap())
+        val t = Exported(spectron.adapterByName(Exported.build("signup-v1", null)), exclude = emptyMap())
         // 1. create signup/1 {contact=7, trusted=true}
         t.step(Cmd.Create("signup", 1, mapOf("contact" to 7L, "trusted" to true), null), 0, "", "applied")
         // 2. send signup/1 check_contact

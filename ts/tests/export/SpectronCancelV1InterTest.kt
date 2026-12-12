@@ -4,7 +4,7 @@
 // It fails while the code differs from the specification on this path, and passes once it does not.
 // It drives the code through its adapter (cancel-v1), as the replay did, and holds A before its outside call with the adapter library's own pause.
 // Run, from the kotlin folder, with this file's folder as <dir>:  ./gradlew -Pspectron.exported=<dir> :adapter-jvm:exportedAsFound
-// -Pspectron.exported.builds=cancel-v1=<another build> :adapter-jvm:exportedFixed runs it on another build of the code.
+// -Pspectron.exported.builds=cancel-v1=<another build> :adapter-jvm:exportedFixed runs it on another build of the code: the bare adapter name, whole (the build drops the mutant).
 
 package spectron.exported
 
@@ -14,7 +14,7 @@ import spectron.kernel.Cmd
 
 class SpectronCancelV1InterTest {
     @Test fun inter() {
-        val t = Exported(spectron.adapterByName(Exported.build("cancel-v1")), exclude = emptyMap())
+        val t = Exported(spectron.adapterByName(Exported.build("cancel-v1", null)), exclude = emptyMap())
         // 1. create order/1 {} in pending
         t.step(Cmd.Create("order", 1, mapOf(), "pending"), 0, "", "applied")
         // A: send order/1 cancel {permanent=false}

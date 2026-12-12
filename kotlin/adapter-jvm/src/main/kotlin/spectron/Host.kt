@@ -183,7 +183,7 @@ class Host(
         val known = adapters[name] ?: throw BadRequest("no adapter $name", "not-found")
         val mutant = req["mutant"]?.takeIf { !it.isNull }?.asText()
         if (mutant != null && mutant !in known) throw BadRequest("adapter $name has no mutant $mutant", "not-found")
-        val (file, text) = try { exporter!!.render(name, mutant, req["scenario"] ?: throw BadRequest("test has scenario")) } catch (e: TestExport.Unsupported) { throw BadRequest(e.message ?: "unsupported", "unsupported") }
+        val (file, text) = try { exporter!!.render(name, mutant, req["scenario"] ?: throw BadRequest("test has scenario")) } catch (e: TestExport.Unsupported) { throw BadRequest(e.message ?: "unsupported", "unsupported") } catch (e: TestExport.Malformed) { throw BadRequest(e.message ?: "the scenario is malformed") }
         g.writeObjectFieldStart("test"); g.writeStringField("file", file); g.writeStringField("text", text); g.writeEndObject()
     }
 

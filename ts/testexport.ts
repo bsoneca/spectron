@@ -10,9 +10,6 @@ import type { InterReplay } from "./interleave.ts";
 import { cmpRef, project, variantText } from "./replay.ts";
 import type { Act, FaultFailure, Failure, InterFailure, Projection, Replay, SeqFailure } from "./replay.ts";
 
-/** The most a pair's hold may wait for a command to make progress, in milliseconds: the tool's own default (--hang-ms), as the replay ran it. */
-export const HANG_MS = 2000;
-
 /** One command of the path: as the kernel writes it, the instant the specification's clock was at, and what the specification answered it with. */
 export type TestStep = { cmd: Record<string, unknown>; variant: string; now: number; reply: "applied" | "refused"; text: string };
 /** One side of a pair. */
@@ -105,7 +102,7 @@ function outcome(r: Replay, pre: World, a: Act, b: Act, order: ("A" | "B" | null
 }
 
 /** The scenario of a difference the replay found: what an adapter needs to write a failing test of that path. `{unsupported}` when this generator exports no test of that kind. */
-export function scenarioOf(failure: Failure, r: Replay | InterReplay, specPath: string, programSha: string, reportText: string): TestScenario | { unsupported: string } {
+export function scenarioOf(failure: Failure, r: Replay | InterReplay, specPath: string, programSha: string, reportText: string, hangMs: number): TestScenario | { unsupported: string } {
   const p = r.program;
   const kindWord = failure.k === "seq" ? "sequential" : failure.k === "fault" ? "fault injection" : "interleaved";
   const head = {
@@ -153,5 +150,5 @@ export function scenarioOf(failure: Failure, r: Replay | InterReplay, specPath: 
   if (b.mayAbort) outcomes.push({ name: "A alone (B did not run)", ...outcome(r, world, f.a, f.b, ["A", null]) });
   if (a.mayAbort) outcomes.push({ name: "B alone (A did not run)", ...outcome(r, world, f.a, f.b, [null, "B"]) });
   if (a.mayAbort && b.mayAbort) outcomes.push({ name: "neither (both did not run)", ...outcome(r, world, f.a, f.b, [null, null]) });
-  return { ...head, kind: "inter", steps, pair: { a, b, now: world.now, park: f.callNo, label: f.parkedAt, causal, hangMs: HANG_MS, outcomes } };
+  return { ...head, kind: "inter", steps, pair: { a, b, now: world.now, park: f.callNo, label: f.parkedAt, causal, hangMs, outcomes } };
 }

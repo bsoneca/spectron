@@ -28,8 +28,9 @@ class Exported:
     def __init__(self, case, served_list, adapter, mutant=None, exclude=None):
         self.case = case
         self.exclude = {m: set(fs) for m, fs in (exclude or {}).items()}
-        served = self._registry(case, served_list, adapter)
-        self.inst = served.factory(mutant)
+        served, substituted = self._registry(case, served_list, adapter)
+        # a substituted build is the fixed code, whole: the mutant of the build the test was exported from is not applied to it
+        self.inst = served.factory(None if substituted else mutant)
         self.inst.reset()
 
     def _world(self):
@@ -37,7 +38,7 @@ class Exported:
 
     @staticmethod
     def _registry(case, served_list, adapter):
-        """The adapter a test runs on: the name itself, or the one SPECTRON_TEST_ADAPTERS substitutes for it (`from=to`)."""
+        """The adapter a test runs on, and whether it is a substitute: the name itself, or the one SPECTRON_TEST_ADAPTERS substitutes for the bare adapter name (`from=to`)."""
         name = adapter
         for entry in os.environ.get("SPECTRON_TEST_ADAPTERS", "").split(","):
             src, _, dst = entry.strip().partition("=")
@@ -45,7 +46,7 @@ class Exported:
                 name = dst.strip()
         for s in served_list:
             if s.name == name:
-                return s
+                return s, name != adapter
         case.fail("no adapter %s in the registry" % name)
 
     # ---- one command

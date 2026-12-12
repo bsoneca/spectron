@@ -181,7 +181,7 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
     if (req.test === true) {
       if (failure === null) test = { none: "the code conforms" };
       else {
-        const scenario = scenarioOf(failure, row, req.specPath, req.programSha, text);
+        const scenario = scenarioOf(failure, row, req.specPath, req.programSha, text, client.hangMs);
         if ("unsupported" in scenario) test = { none: scenario.unsupported };
         else {
           const t = await client.test(req.adapter, req.mutant, scenario as unknown as Record<string, unknown>, "the failing test");

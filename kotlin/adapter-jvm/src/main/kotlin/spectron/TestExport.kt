@@ -13,6 +13,9 @@ class TestExport(private val factory: String) {
     /** A scenario of a kind (or a fault) this generator exports no test of. */
     class Unsupported(message: String) : RuntimeException(message)
 
+    /** A scenario that is not what the protocol says one is (a key missing, a value of another shape): the host answers it `bad-request`. */
+    class Malformed(message: String) : RuntimeException(message)
+
     companion object {
         private val WORDS = mapOf("seq" to "a sequential", "fault" to "a fault injection", "inter" to "an interleaved")
         private val FAULTS = mapOf(
@@ -31,7 +34,7 @@ class TestExport(private val factory: String) {
             n.has("send") -> "Cmd.Send(${str(n["send"]["machine"])}, ${int(n["send"]["key"])}, ${str(n["send"]["event"])}, ${map(n["send"]["payload"])})"
             n.has("env") -> "Cmd.Env(${str(n["env"]["machine"])}, ${int(n["env"]["key"])}, ${str(n["env"]["event"])})"
             n.has("advance") -> "Cmd.Advance(${n["advance"].asLong()}L)"
-            else -> error("the scenario holds ${n}, which is not a command")
+            else -> throw Malformed("the scenario holds ${n}, which is not a command")
         }
 
         private fun map(n: JsonNode?): String {
@@ -44,13 +47,13 @@ class TestExport(private val factory: String) {
             n.isBoolean -> n.asBoolean().toString()
             n.isIntegralNumber -> "${n.asLong()}L"
             n.isTextual -> lit(n.asText())
-            else -> error("a command value is an integer or a boolean, not $n")
+            else -> throw Malformed("a command value is an integer or a boolean, not $n")
         }
 
         /** A string as a Kotlin literal, always the same: `$` is escaped so no template reads it. A null is the empty string. */
         private fun str(n: JsonNode?): String {
             if (n == null || n.isNull) return "\"\""
-            if (!n.isTextual) error("the scenario holds $n, which is not text")
+            if (!n.isTextual) throw Malformed("the scenario holds $n, which is not text")
             return lit(n.asText())
         }
 
@@ -65,10 +68,12 @@ class TestExport(private val factory: String) {
             return sb.append('"').toString()
         }
 
-        private fun int(n: JsonNode?): Int = n?.takeIf { it.isIntegralNumber }?.asInt() ?: error("the scenario holds $n, which is not an integer")
+        private fun int(n: JsonNode?): Int = n?.takeIf { it.isIntegralNumber }?.asInt() ?: throw Malformed("the scenario holds $n, which is not an integer")
 
-        /** A string on one comment line: a newline becomes a space. */
-        private fun oneline(text: String): String = text.replace(Regex("\\s*\n\\s*"), " ")
+        private val lineEnd = Regex("\\s*[\r\n\u2028\u2029\u000B\u000C\u0085]\\s*")
+
+        /** A string on one comment line: every line terminator (\r, \n, U+2028, U+2029, U+000B, U+000C, U+0085 end a line comment) becomes one space. */
+        private fun oneline(text: String): String = text.replace(lineEnd, " ")
 
         /** The name of a class, as the slugs give it: `cancel-v1~guardTransient` becomes `CancelV1GuardTransient`. */
         private fun camel(s: String): String = s.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.joinToString("") { it.replaceFirstChar { c -> c.uppercaseChar() } }
@@ -86,7 +91,12 @@ class TestExport(private val factory: String) {
      * The test of one scenario, as `{"file", "text"}`: `Spectron<CamelSlug><Kind>Test.kt`, one class and one test of it. A `TestExport.Unsupported` when this
      * generator exports no test of that kind.
      */
-    fun render(adapter: String, mutant: String?, scenario: JsonNode): Pair<String, String> {
+    fun render(adapter: String, mutant: String?, scenario: JsonNode): Pair<String, String> =
+        try { renderChecked(adapter, mutant, scenario) }
+        catch (e: NullPointerException) { throw Malformed("the scenario does not hold what a test of its kind is made of") }
+        catch (e: ClassCastException) { throw Malformed("the scenario does not hold what a test of its kind is made of") }
+
+    private fun renderChecked(adapter: String, mutant: String?, scenario: JsonNode): Pair<String, String> {
         check(scenario)
         val kind = scenario["kind"].asText()
         val slug = (adapter + (if (mutant != null) "~$mutant" else "")).lowercase().map { if (it.isLetterOrDigit()) it else '_' }.joinToString("").trim('_')
@@ -103,9 +113,9 @@ class TestExport(private val factory: String) {
         val found = oneline(scenario["found"].asText(""))
         if (found.isNotEmpty()) out += "//   found: $found"
         out += "// It fails while the code differs from the specification on this path, and passes once it does not."
-        out += "// It drives the code through its adapter ($adapter), as the replay did$extra."
+        out += "// It drives the code through its adapter (${oneline(adapter)}), as the replay did$extra."
         out += "// Run, from the kotlin folder, with this file's folder as <dir>:  ./gradlew -Pspectron.exported=<dir> :adapter-jvm:exportedAsFound"
-        out += "// -Pspectron.exported.builds=$adapter=<another build> :adapter-jvm:exportedFixed runs it on another build of the code."
+        out += "// -Pspectron.exported.builds=${oneline(adapter)}=<another build> :adapter-jvm:exportedFixed runs it on another build of the code: the bare adapter name, whole (the build drops the mutant)."
         out += ""
         out += "package spectron.exported"
         out += ""
@@ -121,8 +131,7 @@ class TestExport(private val factory: String) {
             }.let { "mapOf($it)" }
         else "emptyMap()"
         out += "    @Test fun ${kind}() {"
-        val named = lit(adapter + (if (mutant != null) "~$mutant" else ""))
-        out += "        val t = Exported(${factory}(Exported.build($named)), exclude = $excludeLit)"
+        out += "        val t = Exported(${factory}(Exported.build(${lit(adapter)}, ${if (mutant != null) lit(mutant) else "null"})), exclude = $excludeLit)"
         out += body(kind, scenario)
         out += "    }"
         out += "}"
@@ -130,22 +139,31 @@ class TestExport(private val factory: String) {
     }
 
     /** Enough of the scenario to render it: a key that is not there is a bad request, not a test of nothing. */
-    private fun check(scenario: JsonNode) {
-        if (scenario == null || !scenario.isObject) error("a scenario is an object")
+    private fun check(scenario: JsonNode?) {
+        if (scenario == null || !scenario.isObject) throw Malformed("a scenario is an object")
         val kind = scenario["kind"]?.asText()
         if (kind !in WORDS) throw Unsupported("this generator exports no test of that kind")
         for (name in listOf("kind", "title", "found", "program", "exclude", "steps"))
-            if (!scenario.has(name)) error("the scenario has no $name")
+            if (!scenario.has(name)) throw Malformed("the scenario has no $name")
+        val obj = { v: JsonNode? -> v != null && v.isObject }
         val steps = scenario["steps"]
-        if (steps == null || !steps.isArray || steps.any { !it.isObject || !it["cmd"].isObject })
-            error("the scenario's steps are commands, each with its instant and the reply of the specification")
-        if (!scenario["program"].isObject) error("the scenario's program is a path and a sha-256")
-        val has = { v: JsonNode?, names: List<String> -> v != null && v.isObject && names.all { v.has(it) } }
-        if (kind == "seq" && !scenario["world"].isObject) error("a sequential scenario holds the specification's world after its last step")
-        if (kind == "fault" && !has(scenario["fault"], listOf("cmd", "how", "label", "occurrence", "rule", "spec", "before")))
-            error("a fault scenario holds the fault: its command, how the call was made to fail, the label and its occurrence, the rule, and the worlds")
-        if (kind == "inter" && !has(scenario["pair"], listOf("a", "b", "park", "label", "causal", "hangMs", "outcomes")))
-            error("an interleaved scenario holds the pair: its two sides, the call A is held before, and the outcomes")
+        if (steps == null || !steps.isArray || steps.any { !obj(it) || !obj(it["cmd"]) })
+            throw Malformed("the scenario's steps are commands, each with its instant and the reply of the specification")
+        if (!obj(scenario["program"])) throw Malformed("the scenario's program is a path and a sha-256")
+        if (!obj(scenario["exclude"])) throw Malformed("the scenario's exclude is an object")
+        val has = { v: JsonNode?, names: List<String> -> obj(v) && names.all { v!!.has(it) } }
+        if (kind == "seq" && !obj(scenario["world"])) throw Malformed("a sequential scenario holds the specification's world after its last step")
+        if (kind == "fault") {
+            val f = scenario["fault"]
+            if (!has(f, listOf("cmd", "how", "label", "occurrence", "rule", "spec", "before")) || !obj(f!!["cmd"]) || !obj(f["spec"]) || !obj(f["before"]))
+                throw Malformed("a fault scenario holds the fault: its command, how the call was made to fail, the label and its occurrence, the rule, and the worlds")
+        }
+        if (kind == "inter") {
+            val p = scenario["pair"]
+            if (!has(p, listOf("a", "b", "park", "label", "causal", "hangMs", "outcomes")) || !p!!["outcomes"].isArray || !has(p["a"], listOf("cmd")) || !has(p["b"], listOf("cmd"))
+                || p["outcomes"].any { !obj(it) })
+                throw Malformed("an interleaved scenario holds the pair: its two sides, the call A is held before, and the outcomes")
+        }
     }
 
     private fun body(kind: String, scenario: JsonNode): List<String> = when (kind) {
@@ -167,7 +185,7 @@ class TestExport(private val factory: String) {
         val how = f["how"].asText()
         if (how !in FAULTS) throw Unsupported("this generator exports no test of that kind of fault")
         val out = steps(scenario).toMutableList()
-        out += "        // ${oneline(f["text"].asText(""))}: its ${f["label"].asText()} call ${FAULTS[how]}."
+        out += "        // ${oneline(f["text"].asText(""))}: its ${oneline(f["label"].asText())} call ${FAULTS[how]}."
         out += "        t.fault(${cmdLit(f["cmd"])}, ${f["now"]?.asInt() ?: 0}, ${str(f["variant"]?.asText("") ?: "")}, ${str(how)}, ${str(f["label"].asText())}, ${f["occurrence"].asInt()}, ${str(f["rule"].asText())},"
         out += "               ${str(f["spec"]["reply"].asText("applied") ?: "applied")}, ${worldLit(f["spec"]["world"])}, ${worldLit(f["before"])})"
         return out

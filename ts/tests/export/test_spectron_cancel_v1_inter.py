@@ -4,7 +4,7 @@
 # It fails while the code differs from the specification on this path, and passes once it does not.
 # It drives the code through its adapter (standin_cancel), as the replay did, and holds A before its outside call with the adapter library's own pause.
 # Run, from the directory the adapter runs in:  PYTHONPATH=adapters/python python3 -B test_spectron_cancel_v1_inter.py
-# SPECTRON_TEST_ADAPTERS="cancel-v1=<another build>" runs it on another build of the code.
+# SPECTRON_TEST_ADAPTERS="cancel-v1=<another build>" runs it on another build of the code: the bare adapter name, whole (the build drops the mutant).
 import unittest
 
 from spectron_adapter.testing import Exported

@@ -41,9 +41,12 @@ def pylit(v):
     raise ProtocolError("internal", "the scenario holds %r, which is not a value a test can hold" % (v,))
 
 
+_LINE_END = re.compile(r"\s*[\r\n\u2028\u2029\x0b\x0c\x85]\s*")
+
+
 def _oneline(text):
-    """A string of the scenario on one comment line: a newline becomes a space."""
-    return re.sub(r"\s*\n\s*", " ", str(text))
+    """A string of the scenario on one comment line: every line terminator (\\r, \\n, U+2028, U+2029, \\x0b, \\x0c, U+0085 end a line comment) becomes one space."""
+    return _LINE_END.sub(" ", str(text))
 
 
 def _slug(adapter, mutant):
@@ -61,7 +64,14 @@ def _registry(test_import):
         raise ProtocolError("internal", "test_import %r is a module:function" % (test_import,))
     module = importlib.import_module(name)
     file = getattr(module, "__file__", None)
-    path = os.path.relpath(os.path.dirname(os.path.dirname(os.path.abspath(file)))) if file else os.curdir
+    if file:
+        root = os.path.dirname(os.path.abspath(file))
+        # the directory above the top package: one level up per dotted component of the module's name, and one more for a package's __init__.py
+        for _ in range(name.count(".") + (1 if os.path.splitext(os.path.basename(file))[0] == "__init__" else 0)):
+            root = os.path.dirname(root)
+        path = os.path.relpath(root)
+    else:
+        path = os.curdir
     return name, function, path.replace(os.sep, "/")
 
 
@@ -81,10 +91,18 @@ def _check(scenario):
         raise bad("the scenario's program is a path and a sha-256")
     if kind == "seq" and not isinstance(scenario.get("world"), dict):
         raise bad("a sequential scenario holds the specification's world after its last step")
-    if kind == "fault" and not _has(scenario.get("fault"), ("cmd", "how", "label", "occurrence", "rule", "spec", "before")):
-        raise bad("a fault scenario holds the fault: its command, how the call was made to fail, the label and its occurrence, the rule, and the worlds")
-    if kind == "inter" and not _has(scenario.get("pair"), ("a", "b", "park", "label", "causal", "hangMs", "outcomes")):
-        raise bad("an interleaved scenario holds the pair: its two sides, the call A is held before, and the outcomes")
+    if not isinstance(scenario["exclude"], dict):
+        raise bad("the scenario's exclude is an object")
+    if kind == "fault":
+        f = scenario.get("fault")
+        if not _has(f, ("cmd", "how", "label", "occurrence", "rule", "spec", "before")) or not isinstance(f["cmd"], dict) or not isinstance(f["spec"], dict) or not isinstance(f["before"], dict):
+            raise bad("a fault scenario holds the fault: its command, how the call was made to fail, the label and its occurrence, the rule, and the worlds")
+    if kind == "inter":
+        p = scenario.get("pair")
+        if (not _has(p, ("a", "b", "park", "label", "causal", "hangMs", "outcomes")) or not isinstance(p["outcomes"], list)
+                or not all(_has(p[x], ("cmd",)) and isinstance(p[x]["cmd"], dict) for x in ("a", "b"))
+                or not all(isinstance(o, dict) for o in p["outcomes"])):
+            raise bad("an interleaved scenario holds the pair: its two sides, the call A is held before, and the outcomes")
 
 
 def _has(value, names):
@@ -94,6 +112,7 @@ def _has(value, names):
 def _head(scenario, module, adapter, path, file, extra):
     """The comment a test opens with: what was found, what the test does, and how it is run."""
     kind = scenario["kind"]
+    module, adapter, path, file = _oneline(module), _oneline(adapter), _oneline(path), _oneline(file)
     out = ["# A failing test exported by spectron (spectron replay --test) from %s difference:" % WORDS[kind],
            "#   %s; program sha256 %s" % (_oneline(scenario["title"]), _oneline(scenario["program"].get("sha256", "")))]
     found = _oneline(scenario.get("found", ""))
@@ -102,7 +121,7 @@ def _head(scenario, module, adapter, path, file, extra):
     out.append("# It fails while the code differs from the specification on this path, and passes once it does not.")
     out.append("# It drives the code through its adapter (%s), as the replay did%s." % (module, extra))
     out.append("# Run, from the directory the adapter runs in:  PYTHONPATH=%s python3 -B %s" % (path, file))
-    out.append('# SPECTRON_TEST_ADAPTERS="%s=<another build>" runs it on another build of the code.' % adapter)
+    out.append('# SPECTRON_TEST_ADAPTERS="%s=<another build>" runs it on another build of the code: the bare adapter name, whole (the build drops the mutant).' % adapter)
     return out
 
 
@@ -125,7 +144,7 @@ def _fault(scenario):
     if f.get("how") not in FAULTS:
         raise ProtocolError("unsupported", "this generator exports no test of that kind of fault")
     out = _steps(scenario)
-    out.append("        # %s: its %s call %s." % (_oneline(f.get("text", "")), f["label"], FAULTS[f["how"]]))
+    out.append("        # %s: its %s call %s." % (_oneline(f.get("text", "")), _oneline(f["label"]), FAULTS[f["how"]]))
     out.append("        t.fault(%s, now=%s, variant=%s, how=%s, label=%s, occurrence=%s, rule=%s," % (
         pylit(f["cmd"]), pylit(f.get("now", 0)), pylit(f.get("variant", "")), pylit(f["how"]), pylit(f["label"]), pylit(f["occurrence"]), pylit(f["rule"])))
     out.append("               spec_reply=%s, spec_world=%s, before=%s)" % (
@@ -138,7 +157,7 @@ def _inter(scenario):
     out = _steps(scenario)
     out.append("        # A: %s" % _oneline(p["a"].get("text", "")))
     out.append("        # B: %s" % _oneline(p["b"].get("text", "")))
-    out.append("        # A is held before its outside call %s (%s when exported), B runs, then A resumes." % (pylit(p["park"]), _oneline(p["label"])))
+    out.append("        # A is held before its outside call %s (%s when exported), B runs, then A resumes." % (_oneline(p["park"]), _oneline(p["label"])))
     out.append("        t.pair(a=%s, a_variant=%s, a_may_abort=%s, b=%s, b_variant=%s, b_may_abort=%s, now=%s, park=%s, causal=%s, hang_ms=%s," % (
         pylit(p["a"]["cmd"]), pylit(p["a"].get("variant", "")), pylit(p["a"].get("mayAbort", False)),
         pylit(p["b"]["cmd"]), pylit(p["b"].get("variant", "")), pylit(p["b"].get("mayAbort", False)),
@@ -161,6 +180,13 @@ def render(scenario, adapter, mutant, test_import):
     """The test of one scenario, as `{"file", "text"}`: `test_spectron_<slug>_<kind>.py`, one class and one test of it.
     ProtocolError `unsupported` when this generator exports no test of that kind."""
     _check(scenario)
+    try:
+        return _render(scenario, adapter, mutant, test_import)
+    except (KeyError, TypeError, AttributeError, IndexError):
+        raise bad("the scenario does not hold what a test of its kind is made of")
+
+
+def _render(scenario, adapter, mutant, test_import):
     kind = scenario["kind"]
     module, function, path = _registry(test_import)
     slug = _slug(adapter, mutant)

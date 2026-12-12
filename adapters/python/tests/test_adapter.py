@@ -720,6 +720,28 @@ class TestExport(unittest.TestCase):
             export.render(scenario("hang"), "cancel-v1", None, TEST_IMPORT)
         self.assertEqual(caught.exception.kind, "unsupported")
 
+    def test_a_line_terminator_in_a_title_a_found_a_label_or_a_step_cannot_leave_a_comment(self):
+        evil = "x\r__import__('os').system('true')\u2028y\x0bz\x0c\x85w\nv"
+        s = scenario("fault", fault={
+            "cmd": E_TRANSIENT, "variant": "", "now": 0, "text": evil, "how": "lose", "label": evil, "occurrence": 1, "call": 2, "rule": "retryable",
+            "spec": {"reply": "applied", "world": E_CANCELED}, "before": E_PENDING}, title=evil, found=evil)
+        s["steps"][0]["text"] = evil
+        text = export.render(s, "cancel-v1", None, TEST_IMPORT)["text"]
+        compile(text, "<exported test>", "exec")
+        for line in text.splitlines():
+            if "import__" in line and not line.lstrip().startswith("t."):  # the label is a string literal too, escaped
+                self.assertTrue(line.lstrip().startswith("#"), line)
+        for ch in "\r\u2028\x0b\x0c\x85":
+            self.assertNotIn(ch, text)  # every value is a literal or a one-line comment: no terminator is left in the source
+        self.assertEqual(len([l for l in text.splitlines() if "__import__" in l and l.lstrip().startswith("#")]), 4)  # title, found, the step, the fault: one comment line each
+
+    def test_a_malformed_scenario_is_a_bad_request(self):
+        for bad in ({"fault": {"cmd": E_TRANSIENT, "how": "lose", "label": "l", "occurrence": 1, "rule": "retryable", "spec": 5, "before": {}}},
+                    {"exclude": 5}, {"program": []}):
+            with self.assertRaises(ProtocolError) as caught:
+                export.render(scenario("fault", **bad) if "fault" in bad else scenario("seq", world=E_PENDING, **bad), "cancel-v1", None, TEST_IMPORT)
+            self.assertEqual(caught.exception.kind, "bad-request", bad)
+
     def test_two_renders_of_one_scenario_are_the_same_bytes(self):
         first = scenario("seq", world=E_PENDING)
         same = {"kind": first["kind"], "steps": first["steps"], "exclude": first["exclude"], "found": first["found"],

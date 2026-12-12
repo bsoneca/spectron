@@ -408,7 +408,7 @@ on that path. `replay` opens the file with its report files, before it gives up 
   Not exported: a command that made no progress (`HANG`), a stalled call, a difference in the sequential suffix after a pair (`SUFFIX`), a row that left a stays state while A was held (`STAYS`); the file is empty and stderr says which.
 - **The test calls the adapter library** (`spectron_adapter.testing` in Python, `spectron.Exported` on the JVM): it drives the code through the adapter as the replay did, so it needs the adapter's code on its path. The comparison is the replay's.
 - **A fault test fails, not skips, when the call is gone:** if the code no longer makes call `<n>` to `<label>`, the test fails with `this test no longer applies; delete it`.
-- `SPECTRON_TEST_ADAPTERS` (Python) and `-Dspectron.test.adapters` (JVM), `from=to[,from=to]`, run a test exported from `from` on another build of the code: a project fixes its code under the same name, and `run.sh` uses this to show that each exported test fails as found and passes fixed.
+- `SPECTRON_TEST_ADAPTERS` (Python) and `-Dspectron.test.adapters` (JVM), `from=to[,from=to]`, run a test exported from the bare adapter name `from` on another build of the code (the build is whole: the mutant is dropped): a project fixes its code under the same name, and `run.sh` uses this to show that each exported test fails as found and passes fixed.
 
 ## The specification format
 

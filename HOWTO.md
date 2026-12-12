@@ -116,7 +116,7 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
 ### 3b. Exporting a failing test (optional)
 
 A difference the replay found can become a test in your own harness: add `--test <file>` to the `replay` and the adapter writes into `<file>` the test of that path (an adapter that declares the capability `test`; the Python library does with
-`serve(..., test_import="module:function")`, the JVM host always does). The file is the adapter's text, named by the adapter (stderr says the name it wants: `test_spectron_cancel_v1_inter.py`); put it where your test runner reads. It fails while the code differs on that path
+`serve(..., test_import="module:function")`, `main()` in `Host.kt` declares it; a `Host` you build yourself declares it only when given `exporter = TestExport(...)`). The file is the adapter's text, named by the adapter (stderr says the name it wants: `test_spectron_cancel_v1_inter.py`); put it where your test runner reads. It fails while the code differs on that path
 and passes once it does not; a test of a call that the code no longer makes fails, saying to delete it. Run it on a fixed build to see it pass: `SPECTRON_TEST_ADAPTERS="cancel-v1=cancel-fixed"` (Python) or `-Dspectron.test.adapters=cancel-v1=cancel-fixed` (JVM).
 `./run.sh` does that for four differences. Not every difference has a test yet (a hang, a stalled call); the file is then empty and stderr says why.
 

@@ -69,16 +69,17 @@ class Exported(private val adapter: Adapter, private val exclude: Map<String, Se
         }
 
         /**
-         * The name of the adapter a test exported from `name` runs on: `-Dspectron.test.adapters=<from>=<to>[,<from>=<to>]` substitutes another build of the code (a project
-         * fixes its code under the same name, and the acceptance uses this to show the fix); the name itself when the property names none.
+         * The name of the adapter a test exported from `name` (with the mutant `mutant`, when it names one) runs on: `-Dspectron.test.adapters=<from>=<to>[,<from>=<to>]` substitutes
+         * another build of the code for the bare adapter name `from` (a project fixes its code under the same name, and the acceptance uses this to show the fix), and the build
+         * is whole: the mutant is dropped. Without a substitute it is the name the test was exported from, `name~mutant` for a mutant.
          */
-        fun build(name: String): String {
+        fun build(name: String, mutant: String? = null): String {
             for (entry in System.getProperty("spectron.test.adapters", "").split(",")) {
                 val from = entry.substringBefore('=').trim()
                 val to = entry.substringAfter('=', "").trim()
                 if (from == name && to.isNotEmpty()) return to
             }
-            return name
+            return if (mutant != null) "$name~$mutant" else name
         }
     }
 
