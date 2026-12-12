@@ -34,7 +34,7 @@ import { ProgramError, loadProgram } from "./program.ts";
 import { giveUp, permissionLine } from "./permissions.ts";
 import { checkEvidence, evidenceOf, fileEvidence } from "./evidence.ts";
 import type { FileEvidence } from "./evidence.ts";
-import { renderHtml } from "./html.ts";
+import { failPage, renderHtml } from "./html.ts";
 import { makeParent, removeStale, ReportFiles, ReportSink, specJson, specText } from "./report.ts";
 import { RulesError, withRules } from "./rules.ts";
 import { buildTable, toJsonLines } from "./table.ts";
@@ -114,7 +114,7 @@ function writeHtml(file: Deno.FsFile, e: ReturnType<typeof evidenceOf>) {
 
 /** The run failed: the page says so (it was opened before the process gave up writing, and cannot be removed now). */
 function failHtml(file: Deno.FsFile, e: unknown) {
-  try { file.writeSync(new TextEncoder().encode(`error: ${e instanceof Error ? e.message : String(e)}\n`)); } catch { /* closed already */ }
+  try { file.writeSync(new TextEncoder().encode(failPage(e instanceof Error ? e.message : String(e)))); } catch { /* closed already */ }
   try { file.close(); } catch { /* closed already */ }
 }
 

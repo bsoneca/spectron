@@ -27,7 +27,7 @@ import { CheckError, parseCheck } from "../flowcheck.ts";
 import { replayRow } from "../replaycmd.ts";
 import { checkEvidence, evidenceOf, fileEvidence } from "../evidence.ts";
 import type { Evidence } from "../evidence.ts";
-import { renderHtml } from "../html.ts";
+import { failPage, renderHtml } from "../html.ts";
 import { canonText, digestOf } from "../canon.ts";
 import { ReplayError } from "../replay.ts";
 import { adapterTest, BUILT_IN_PROGRAM } from "../adaptertest.ts";
@@ -305,6 +305,16 @@ const kinds: Record<string, Run> = {
         assert.deepEqual(got.calls.map((x) => [x.label, x.file ?? null, x.line ?? null]), s.calls, `the calls of ${s.label}`);
       }
     }
+  },
+
+  /** The page of `--html` for a failed run: the message is escaped, the CSP is there, nothing is loaded from outside. */
+  failPage(c) {
+    const page = failPage(c.message ?? "");
+    assert.ok(page.startsWith("<!DOCTYPE html>"), "a doctype");
+    assert.ok(page.includes(`http-equiv="Content-Security-Policy"`), "the CSP");
+    assert.ok(!page.includes("<script"), `a raw script element: ${page}`);
+    assert.ok(!/(src|href)=/.test(page), "nothing loaded from outside");
+    for (const want of c.contains ?? []) assert.ok(page.includes(want), `the page lacks ${want}: ${page}`);
   },
 
   /** A fake in place of the rules: what the kernel asks of it, and what it does with the answers. */
