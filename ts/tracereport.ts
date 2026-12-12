@@ -78,7 +78,7 @@ export function whereBlock(r: TraceSummary, pos: Positions): string {
     }
   } else for (const b of p.broken) lines.push(property(b.property));
   if (lines.length === 0) return "";
-  return "  Where the specification decides this (--where):\n" + lines.map((l) => `    ${l}\n`).join("");
+  return "  @spec where the specification decides this:\n" + lines.map((l) => `    ${l}\n`).join("");
 }
 
 export function traceTail(r: TraceSummary, pos: Positions | null = null): string {
