@@ -1,7 +1,7 @@
 // `spectron replay`: one row of check 2 (sequential or under faults) against the code behind an adapter. It starts the adapter (or serves the process that started
 // the tool), negotiates what it can do, runs the replay and returns the exit status and the report. What the adapter cannot do is said, never passed over.
 import { createHash } from "node:crypto";
-import { AdapterClient, AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ParentTransport, splitCommand } from "./adapter.ts";
+import { AdapterClient, AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, hangTooLong, ParentTransport, splitCommand } from "./adapter.ts";
 import type { AdapterInfo, Channel, Hello, Transport } from "./adapter.ts";
 import type { FlowCheck } from "./flowcheck.ts";
 import { Replay, ReplayError, replayText } from "./replay.ts";
@@ -121,9 +121,10 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
       await client.abandon();
       throw new ReplayError(`the time a stalled call is held (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a stalled call waits that long and is then unwound, and the adapter may wait that long again for the code's thread to leave, so twice the first and ${STALL_COMMAND_MS} ms for the command itself must be less than the second`);
     }
-    if (req.mode === "inter" && client.hangMs * 2 >= client.timeoutMs) {
+    const tooLong = req.mode === "inter" ? hangTooLong(client.hangMs, client.timeoutMs) : null;
+    if (tooLong !== null) {
       await client.abandon();
-      throw new ReplayError(`the time a command may make no progress (${client.hangMs} ms, --hang-ms) is too long for the time the adapter has for a request (${client.timeoutMs} ms): a resume may wait for A and for B, so twice the first must be less than the second`);
+      throw new ReplayError(tooLong);
     }
     await client.open(req.adapter, req.mutant, `opening ${req.adapter}${req.mutant === null ? "" : `~${req.mutant}`}`);
     if (!info.capabilities.has("fingerprint")) warnings.push("the adapter declares no fingerprint: what it observes stands for its state, and state it hides is not checked");

@@ -123,7 +123,7 @@ CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "stall", "pause",
 
 
 # The deadline of the stand-in that has one: short, so a stalled call costs a replay little.
-DEADLINE = 0.02
+DEADLINE = 0.1
 
 
 def _cancel(guard_transient, env_writer=ATOMIC, suspend=False, deadline=None):

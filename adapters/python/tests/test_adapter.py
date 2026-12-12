@@ -481,5 +481,48 @@ class HeldRuns(unittest.IsolatedAsyncioTestCase):
         await self.ok({"op": "abort", "run": 1})
 
 
+class ParentWatch(unittest.TestCase):
+    """A Channel watches the pid the tool named in SPECTRON_ADAPTER_PARENT, and ends at once when that is not its parent."""
+
+    def _ends(self, parent_pid):
+        import subprocess
+        code = "import time; from spectron_adapter.channel import Channel; c = Channel(); c.watch_parent(); time.sleep(30)"
+        env = dict(os.environ, SPECTRON_ADAPTER_PARENT=str(parent_pid), PYTHONPATH=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        child = subprocess.Popen([sys.executable, "-B", "-c", code], env=env)
+        try:
+            return child.wait(timeout=10) == 0
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+    def test_a_dead_parent_ends_it(self):
+        import subprocess
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        self.assertTrue(self._ends(gone.pid))
+
+    def test_a_live_pid_that_is_not_its_parent_keeps_it_running_until_it_ends(self):
+        import subprocess, time
+        # the hint names a sleeper that is not the child's parent (the child runs under `sh -c`, which does not exec it)
+        sleeper = subprocess.Popen(["sleep", "30"])
+        code = "import time; from spectron_adapter.channel import Channel; c = Channel(); c.watch_parent(); time.sleep(30)"
+        env = dict(os.environ, SPECTRON_ADAPTER_PARENT=str(sleeper.pid), PYTHONPATH=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        child = subprocess.Popen(["sh", "-c", '"$0" -B -c "$1"; exit $?', sys.executable, code], env=env)
+        try:
+            time.sleep(1)
+            self.assertIsNone(child.poll())
+            sleeper.kill()
+            sleeper.wait()
+            self.assertEqual(child.wait(timeout=10), 0)
+        finally:
+            for p in (sleeper, child):
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+
+
 if __name__ == "__main__":
     unittest.main()

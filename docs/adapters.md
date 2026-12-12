@@ -79,7 +79,7 @@ fails when it lands is swallowed (nothing landed). The calls and `injected` are 
 With the capability `stall` (declare it, and answer `hello` with `spectron-adapter/1.1`) the item may say `{"stall": k, "hangMs": t}`: the k-th call never answers. The wrapper holds it (asyncio: `async` methods only; a
 synchronous port cannot be stalled, and the host answers `unsupported`) until the code's own deadline cancels it (`asyncio.wait_for` or a timeout that cancels the task: `stall: "cancelled"`), or the command returns
 with the call left waiting (`"abandoned"`: `await run.end_stall()` ends it), or `t` milliseconds pass (`"hung"`: the code has no deadline within the time it is given). The host answers `stall`, and `leaked: true` when
-a task of the command did not leave. The calls and `injected` are those of `fail`. A fault row whose check declares a call `stall` also needs this. `cancel-fixed-deadline` is the stand-in that gives each call 20 ms.
+a task of the command did not leave. The calls and `injected` are those of `fail`. A fault row whose check declares a call `stall` also needs this. `cancel-fixed-deadline` is the stand-in that gives each call 100 ms.
 
 **8. Errors.** A request that cannot be served is `{"id": n, "error": {"kind": ..., "message": ...}}`: `bad-request` (unreadable, out of range, out of order), `unsupported` (an op or a capability not declared), `not-found`
 (a name or a handle not held). A line that is not a request is answered with `id: null`. The adapter goes on after each.

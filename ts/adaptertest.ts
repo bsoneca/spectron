@@ -7,7 +7,7 @@
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
-import { AdapterError, ChildTransport, splitCommand } from "./adapter.ts";
+import { AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ENV_PARENT, hangTooLong, splitCommand } from "./adapter.ts";
 import { applyChanges, canonText, digestOf, outLine } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
@@ -83,7 +83,7 @@ class Wire {
   async call(op: string, fields: Rec = {}, opts: { id?: number; ms?: number } = {}): Promise<Rec> {
     const id = opts.id ?? this.nextId();
     await this.raw(JSON.stringify({ id, op, ...fields }), op);
-    const r = await this.read(op, opts.ms ?? this.timeoutMs);
+    const r = await this.read(op, opts.ms ?? (op === "hello" ? Math.max(this.timeoutMs, DEFAULT_TIMEOUT_MS) : this.timeoutMs));
     if (r.id !== id) throw this.lose(`the adapter answered ${op} (request ${id}) with the id ${JSON.stringify(r.id)}: a reply echoes the id of its request`);
     return r;
   }
@@ -188,6 +188,9 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
   if (tree.length === 0) throw new AdapterError(`${opt.programName}: the program has no command the kit can derive (no machine an outside create can start)`);
   const timeoutMs = opt.timeoutMs;
   const hangMs = opt.hangMs;
+  // the kit starts and resumes commands as a row does, so it refuses the same hang wait a row refuses, before any adapter is started
+  const tooLong = hangTooLong(hangMs, timeoutMs);
+  if (tooLong !== null) throw new AdapterError(tooLong);
   const tally = { ok: 0, FAIL: 0, "n/a": 0, warn: 0 };
   const lines: Line[] = [];
   const emit = async (l: Line) => {
@@ -877,7 +880,8 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const dir = Deno.makeTempDirSync({ prefix: "spectron-kit-" });
     try {
       const quoted = splitCommand(opt.adapterCmd).map((a) => `'${a.replaceAll("'", `'\\''`)}'`).join(" ");
-      const script = `${quoted} & echo $! > '${dir}/pid'; wait`;
+      // sh stands in for the tool, so it names itself as the adapter's parent (the tool does the same with its own pid); else the adapter would watch this kit's pid, which stays alive
+      const script = `${ENV_PARENT}=$$; export ${ENV_PARENT}; ${quoted} & echo $! > '${dir}/pid'; wait`;
       if (opt.channel === "stdio") throw new Na("on stdio the adapter ends with its input: the check is for the pipes channel");
       const w = keepWire(await Wire.start("sh", opt.channel, timeoutMs, () => ["sh", "-c", script]));
       await hello(w);

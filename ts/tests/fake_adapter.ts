@@ -32,6 +32,7 @@
 //  --abort-log f      each `abort` received is written to the file f (a case proves the tool sent it)
 //  --caps a,b         the capabilities declared (default: snapshot points fault fingerprint batch variants)
 //  --max-items n      the most items the adapter says it takes in one steps    --item-timeout ms   the time it says an item takes      --slow-item ms   what an item really takes
+//  --slow-hello ms    how long it takes to answer hello (a start-up that is slow)
 //  --mode m,m         how it misbehaves; the default is none:
 //    handshake:  bad-version, not-protocol, truncated-hello, junk-before, other-name, bad-program-echo, minor (speaks 1.2), extras (unknown fields, capabilities, error kinds), sources
 //    framing:    garbage, truncated, wrong-id, no-id (a JSON log line, no id), log-stdout (log lines on stdout before each reply), bad-utf8, huge-line, noisy-stderr
@@ -236,6 +237,7 @@ const wire = (o: World["outbox"][number]) => ({ ref: o.ref.name, effect: o.effec
 // ---- the messages
 
 function hello(id: number, req: Record<string, unknown>) {
+  if (opt("--slow-hello")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(opt("--slow-hello")));
   if (mode("junk-before")) say("starting up...");
   if (mode("bad-version")) return say({ id, protocol: "spectron-adapter/2", adapters: {} });
   if (mode("not-protocol")) return say({ id, protocol: "http/1.1", adapters: {} });
