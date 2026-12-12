@@ -631,7 +631,7 @@ class Sites(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         except asyncio.CancelledError:
             pass
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(5)  # longer than the unwind time (max(hang, 1 s)), so the task is still running when the unwind gives up
 
 
 class _HeldLike:
