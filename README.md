@@ -46,15 +46,18 @@ Difference: outbox contact_check/1 send_code: specification 1, code 2
 
 ## Quick start
 
-You need [CUE](https://cuelang.org) v0.18.0 exactly, a JDK 21, `jq` and Python 3.9 or newer. Then:
+You need a JDK 21, `jq` and Python 3.9 or newer. Then:
 
 ```bash
 git clone https://github.com/bsoneca/spectron && cd spectron
 ./run.sh
 ```
 
-You don't need Deno: when no Deno 2.9.7 is on your `PATH` and none is cached, `run.sh` downloads it and checks
-it against a pinned hash (this needs `curl`, `unzip`, and `shasum` or `sha256sum`). Set `DENO` to use your own.
+You don't need [CUE](https://cuelang.org) or Deno: when no `cue` v0.18.0 or Deno 2.9.7 is on your `PATH` and none is cached,
+`run.sh` downloads whichever is missing (CUE v0.18.0, Deno 2.9.7) and checks it against a pinned hash (this needs `curl`, `tar` for CUE,
+`unzip` for Deno, and `shasum` or `sha256sum`). To use your own, set `CUE` to a cue v0.18.0 binary (it must be exactly
+v0.18.0) and `DENO` to a Deno 2.9.7 binary; `run.sh` checks both versions either way. The CUE module cache (pronto, from
+the CUE registry) is still downloaded on the first run, as before.
 
 `run.sh` builds the `spectron` binary into `dist/`, runs every example and every test, and exits 0 only when all
 of them pass. The first run downloads the pinned dependencies (CUE modules, Deno packages, and Gradle with the Kotlin
@@ -109,7 +112,7 @@ decide (a bad input, or an adapter that misbehaves). The same input always gives
 3. **Check the rules** with `spectron spec`. Fix the rules until the properties hold.
 4. **Write an adapter**: a small program that runs your code's commands and reports the resulting state.
    Adapters talk to spectron over a simple JSON protocol, so they can be written in any language. There are
-   reference adapters for the JVM (`kotlin/adapter-jvm`) and Python (`adapters/python`).
+   reference adapters for the JVM (`kotlin/adapter-jvm`, and `kotlin/adapter-jvm-lines` for the lines the code ran, with JaCoCo) and Python (`adapters/python`).
    [docs/adapters.md](docs/adapters.md) shows how to write one, and `spectron adapter-test` checks that your
    adapter speaks the protocol correctly.
 5. **Check the code** with `spectron replay`: `seq` (one command at a time), `inter` (two at once, one paused)

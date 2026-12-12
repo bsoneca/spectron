@@ -35,6 +35,8 @@ class Host(
     private val stalls: (String) -> Boolean = { true },
     /** The files of the code under test (`-Dspectron.code`): with them the host declares `code` and `sites`, and names where each outside call was made. */
     private val code: Code? = null,
+    /** The probe of which lines of the code under test ran (capability `lines`): with it and `code` the host declares `lines` and reports each part's lines. */
+    private val probe: LineProbe? = null,
     /** The failing-test writer: with it the host declares `test` and serves the op `test` (protocol 1.3). */
     private val exporter: TestExport? = null,
 ) {
@@ -80,6 +82,8 @@ class Host(
     private var heldWait = HANG_MS
     /** The handle the held run was started from: it is not released while the run is held. */
     private var heldFrom: Long? = null
+    /** Whether the held run was started with lines: B's item and the resume report lines only for such a run. */
+    private var heldLines = false
     /** The world the code showed after the last item (null when it is not known), and the world each kept handle showed: what an observation of changes is relative to. */
     private var lastObs: World? = null
     private var handleObs = HashMap<Long, World>()
@@ -150,6 +154,7 @@ class Host(
     }
 
     private val hasSites: Boolean get() = code != null && code.files.isNotEmpty()
+    val hasLines: Boolean get() = hasSites && probe != null
 
     /** Where the call being made now was made from, when the request asks for it and the host declares sites. */
     private fun siteWanted(req: JsonNode): (() -> Site?)? = if (hasSites && req["sites"]?.asBoolean() == true) ({ code!!.here() }) else null
@@ -167,7 +172,7 @@ class Host(
         g.writeObjectFieldStart("adapters")
         for ((name, mutants) in adapters) {
             g.writeObjectFieldStart(name)
-            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); if (hasSites) g.writeString("sites"); if (exporter != null) g.writeString("test"); g.writeEndArray()
+            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); if (hasSites) g.writeString("sites"); if (hasLines) g.writeString("lines"); if (exporter != null) g.writeString("test"); g.writeEndArray()
             g.writeArrayFieldStart("mutants"); mutants.forEach { g.writeString(it) }; g.writeEndArray()
             if (sources.isNotEmpty()) { g.writeObjectFieldStart("sources"); for ((f, sha) in sources) g.writeStringField(f, sha); g.writeEndObject() }
             g.writeNumberField("maxItems", MAX_ITEMS)
@@ -253,6 +258,8 @@ class Host(
         if (from.isIntegralNumber) { a.restore(handles[from.asLong()] ?: throw BadRequest("no snapshot ${from.asLong()}", "not-found")); base = handleObs[from.asLong()] }
         else if (!from.isTextual || from.asText() != "current") throw BadRequest("from is a snapshot handle or \"current\"")
         else base = lastObs
+        val lines = hasLines && item["lines"]?.asBoolean() == true
+        if (lines) probe!!.begin()
         val command = cmd(item["cmd"] ?: throw BadRequest("an item has cmd"))
         val now = nowOf(item)
         val variant = item["variant"]?.asText() ?: ""
@@ -265,7 +272,7 @@ class Host(
         val wantWorlds = item["observeCalls"]?.asBoolean() == true
         val site = siteWanted(item)
         /** A call is recorded: its label, the world before it when asked, and where it was made from when asked. */
-        fun record(l: String) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe(); if (site != null) calls.sites += site() }
+        fun record(l: String) { calls.labels += l; if (wantWorlds) calls.worlds += if (lines) probe!!.aside { a.observe() } else a.observe(); if (site != null) calls.sites += site() }
         var failAt = 0
         var injected: String? = null
         val pts: Points = when {
@@ -287,7 +294,7 @@ class Host(
                 if (!stalls(openName)) throw BadRequest("points stall: this adapter does not declare stall", "unsupported")
                 val stallAt = points["stall"].asLong().takeIf { it in 1..INT_MAX }?.toInt() ?: throw BadRequest("points stall is a whole number of 1 or more")
                 val bound = points["hangMs"]?.takeIf { it.isIntegralNumber }?.asLong()?.takeIf { it >= 1 } ?: throw BadRequest("points stall carries hangMs, a whole number of 1 or more")
-                StallAt(stallAt, bound) { l -> if (calls.labels.size < stallAt) { calls.labels += l; if (wantWorlds) calls.worlds += a.observe() } }
+                StallAt(stallAt, bound) { l -> if (calls.labels.size < stallAt) { calls.labels += l; if (wantWorlds) calls.worlds += if (lines) probe!!.aside { a.observe() } else a.observe() } }
             }
             else -> throw BadRequest("points is \"none\", \"record\", {\"fail\":k}, {\"lose\":k}, {\"late\":k} or {\"stall\":k,\"hangMs\":t}")
         }
@@ -296,10 +303,12 @@ class Host(
         (pts as? LateAt)?.land()
         // a stalled call still held is ended now (the command returned without cancelling it), and its thread waited for
         (pts as? StallAt)?.end()
+        val ranLines = if (lines) probe!!.end() else null
         (pts as? StallAt)?.takeIf { it.refused }?.let { throw BadRequest("${it.stalled}: a suspend call cannot be stalled by this adapter (it cannot see a coroutine's cancellation)", "unsupported") }
         g.writeStartObject()
         g.writeFieldName("reply"); reply(g, reply)
         if (!(points == null || (points.isTextual && points.asText() == "none"))) calls(g, calls)
+        ranLines?.let { writeLines(g, it) }
         (pts as? LoseAt)?.lost?.let { injected = it }
         (pts as? LateAt)?.late?.let { injected = it }
         (pts as? StallAt)?.stalled?.let { injected = it }
@@ -355,6 +364,17 @@ class Host(
         g.writeObjectFieldStart("site"); g.writeStringField("file", s.file); g.writeNumberField("line", s.line); g.writeStringField("function", s.function); g.writeEndObject()
     }
 
+    /** The lines a part ran: files sorted, each with its inclusive `[from, to]` ranges, as the probe gave them. */
+    private fun writeLines(g: JsonGenerator, ran: Map<String, List<IntArray>>) {
+        g.writeObjectFieldStart("lines")
+        for ((f, ranges) in ran.toSortedMap()) {
+            g.writeArrayFieldStart(f)
+            for (r in ranges) { g.writeStartArray(); g.writeNumber(r[0].toLong()); g.writeNumber(r[1].toLong()); g.writeEndArray() }
+            g.writeEndArray()
+        }
+        g.writeEndObject()
+    }
+
     private fun nowOf(item: JsonNode): Int {
         val nowNode = item["now"]?.takeIf { it.isIntegralNumber } ?: throw BadRequest("an item has now, an integer")
         return nowNode.asLong().takeIf { it in 0..INT_MAX }?.toInt() ?: throw BadRequest("now is $nowNode: out of range (an instant from 0 to $INT_MAX)")
@@ -367,7 +387,7 @@ class Host(
     /** The run is over, by the tool's word or because the host ends: a held A leaves its port, and no thread is left. */
     private fun endRun() {
         val r = held ?: return
-        held = null
+        held = null; heldLines = false
         r.abort()
     }
 
@@ -396,18 +416,23 @@ class Host(
         val command = cmd(req["cmd"] ?: throw BadRequest("start has cmd"))
         val now = nowOf(req)
         val variant = req["variant"]?.asText() ?: ""
-        val run = HeldRun(wait, { a.observe() }, if (hasSites) ({ code!!.here() }) else null)
+        val lines = hasLines && req["lines"]?.asBoolean() == true
+        val observeA: () -> World = if (lines) ({ probe!!.aside { a.observe() } }) else ({ a.observe() })
+        val run = HeldRun(wait, observeA, if (hasSites) ({ code!!.here() }) else null)
         heldWait = wait
         lastObs = null
         g.writeNumberField("run", id)
+        if (lines) probe!!.begin()
         when (val s = run.start(park) { p -> a.apply(command, now, variant, p) }) {
             is HeldRun.Started.Parked -> {
-                held = run; heldId = id; heldFrom = fromHandle
-                g.writeObjectFieldStart("parked"); g.writeStringField("label", s.label); g.writeNumberField("call", park.toLong()); g.writeEndObject()
+                held = run; heldId = id; heldFrom = fromHandle; heldLines = lines
+                val ran = if (lines) probe!!.end() else null
+                g.writeObjectFieldStart("parked"); g.writeStringField("label", s.label); g.writeNumberField("call", park.toLong()); ran?.let { writeLines(g, it) }; g.writeEndObject()
                 g.writeFieldName("observe"); observe(g, s.world)
             }
             is HeldRun.Started.Finished -> {
-                g.writeObjectFieldStart("finished"); reaction(g, replyOf(s.result)); g.writeNumberField("calls", s.calls.toLong()); g.writeEndObject()
+                val ran = if (lines) probe!!.end() else null
+                g.writeObjectFieldStart("finished"); reaction(g, replyOf(s.result)); g.writeNumberField("calls", s.calls.toLong()); ran?.let { writeLines(g, it) }; g.writeEndObject()
             }
             is HeldRun.Started.Hung -> hung(g, "A", s.leaked)
         }
@@ -425,12 +450,15 @@ class Host(
         val command = cmd(item["cmd"] ?: throw BadRequest("an item has cmd"))
         val now = nowOf(item)
         val variant = item["variant"]?.asText() ?: ""
+        val lines = heldLines && item["lines"]?.asBoolean() == true
+        if (lines) probe!!.begin()
         when (val r = run.side { a.apply(command, now, variant, Points.NONE) }) {
             is HeldRun.Side.Blocked -> { g.writeObjectFieldStart("blocked"); g.writeNumberField("afterMs", heldWait); g.writeEndObject(); return }
             is HeldRun.Side.Done -> {
                 g.writeArrayFieldStart("results")
                 g.writeStartObject()
                 reaction(g, replyOf(r.result))
+                if (lines) writeLines(g, probe!!.end())
                 if (item["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, a.observe()) }
                 if (item["fingerprint"]?.asBoolean() == true) g.writeStringField("fingerprint", a.fingerprint())
                 g.writeEndObject()
@@ -452,12 +480,16 @@ class Host(
         val run = theRun(req)
         req["observe"]?.let { if (!it.isBoolean) throw BadRequest("resume's observe is false or absent: the world after a held run is observed in full") }
         g.writeNumberField("run", heldId)
-        held = null; heldFrom = null
+        val lines = heldLines && req["lines"]?.asBoolean() == true
+        if (lines) probe!!.begin()
+        held = null; heldFrom = null; heldLines = false
         when (val e = run.resume()) {
             is HeldRun.Ended.Hung -> hung(g, e.who, e.leaked)
             is HeldRun.Ended.Finished -> {
                 g.writeObjectFieldStart("finished")
                 reaction(g, replyOf(e.result))
+                // a blocked B ends with A, the two running at once: the lines of this part cannot be told apart and are left out
+                if (lines) { if (e.b == null) writeLines(g, probe!!.end()) else probe!!.begin() }
                 val w = a.observe()
                 if (req["observe"]?.asBoolean() != false) { g.writeFieldName("observe"); observe(g, w) }
                 if (req["fingerprint"]?.asBoolean() == true) g.writeStringField("fingerprint", a.fingerprint())
@@ -483,7 +515,7 @@ class Host(
         current()
         val run = theRun(req)
         g.writeNumberField("run", heldId)
-        held = null; heldFrom = null
+        held = null; heldFrom = null; heldLines = false
         val clean = run.abort()
         g.writeBooleanField("ok", true)
         if (!clean) g.writeBooleanField("leaked", true)
@@ -561,7 +593,10 @@ class Host(
  * The JVM adapter host: `java -jar spectron-host.jar`. It talks on the two named pipes the tool names in SPECTRON_ADAPTER_REQUESTS and SPECTRON_ADAPTER_REPLIES, or, where those are
  * not set, on stdin and stdout. Nothing but protocol lines goes on the channel: System.out is redirected to stderr.
  */
-fun main() {
+fun main() = hostMain(null)
+
+/** The host's start; the lines host (kotlin/adapter-jvm-lines) passes how to make a probe for the declared code. */
+fun hostMain(lines: ((Code) -> LineProbe?)?) {
     val requests = System.getenv("SPECTRON_ADAPTER_REQUESTS")
     val replies = System.getenv("SPECTRON_ADAPTER_REPLIES")
     val input: InputStream = if (requests != null) FileInputStream(requests) else System.`in`
@@ -569,7 +604,8 @@ fun main() {
     System.setOut(System.err)
     Host.exitWithParent()
     val names = adapterNames().associateWith { flagsOf(it) }
-    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf, ownCode(), TestExport("spectron.adapterByName"))
+    val code = ownCode()
+    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf, code, code?.let { lines?.invoke(it) }, TestExport("spectron.adapterByName"))
     exitProcess(host.serve())
 }
 

@@ -57,8 +57,8 @@ function marks(step){
   for(const l of step.lines)for(const[r0,r1]of l.ranges)for(let n=r0;n<=r1;n++){const k=l.file+':'+n;(code[k]=code[k]||[]);if(!code[k].some(m=>m.cls==='ran'))code[k].push({cls:'ran',text:''});}
   return{spec,code};
 }
-function pane(id,role,m){
-  const box=$(id);box.textContent='';box.appendChild(el('h2',0,role==='code'?'Code':'Specification'));
+function pane(id,role,m,note){
+  const box=$(id);box.textContent='';box.appendChild(el('h2',0,role==='code'?'Code':'Specification'));if(note)box.appendChild(el('div','note',note));
   let first=null;
   for(const f of E.files.filter(f=>role==='code'?f.role==='code':f.role!=='code')){
     const used=Object.keys(m).some(k=>k.startsWith(f.path+':'));
@@ -79,7 +79,7 @@ function stepsTouch(path){return E.steps.some(s=>s.calls.some(c=>c.file===path)|
 function show(i){
   sel=i;[...document.querySelectorAll('.step')].forEach((e,j)=>e.classList.toggle('sel',j===i));
   const s=E.steps[i];if(!s){pane('spec','spec',{});pane('code','code',{});return}
-  const m=marks(s);pane('spec','spec',m.spec);pane('code','code',m.code);
+  const m=marks(s);pane('spec','spec',m.spec);pane('code','code',m.code,s.note);
 }
 function init(){
   $('title').textContent=E.title;$('verdict').textContent=E.verdict;

@@ -47,7 +47,7 @@
 //                blocked and still is after A ended: hung B), kept-running (with --lock: the hung reply says a thread was leaked), deadlock-silent (B never answers),
 //                start-hung (start replies hung, with its run), start-hung-no-run (the same without the run), resume-wrong-label (the calls after resume begin with another call),
 //                noise-held (the world a held run shows differs from the dry run's in the field id), resume-stale-world (the world before the first call after resume is the world before B ran), no-abort-echo (abort's reply names no run)
-//    code:       bad-site (a call's site names a file the adapter did not declare in code), bad-lines (the ranges of lines are not merged)
+//    code:       bad-site (a call's site names a file the adapter did not declare in code), bad-lines (the ranges of lines are not merged), lines-unattributed (resume leaves the lines out of `finished` and `b`: a part the adapter could not tell from the other command's)
 //    test:       bad-test-file (the test it names is not a name: "../x")
 //    changes:    wrong-changes (with the capability `changes`: the outbox entries added are left out of the changes, and the rows are right), wrong-digest (the digest is of another world)
 //    lose:       lose-skip-call (on {lose:k} it behaves as a failure before the call: the effect never lands), lose-twice (the lost call's effect lands twice)
@@ -256,7 +256,7 @@ function hello(id: number, req: Record<string, unknown>) {
   if (hasCode) entry.code = { [CODE]: "c".repeat(64) };
   if (mode("sources")) entry.sources = { "fake_adapter.ts": "a".repeat(64), "kernel.ts": "b".repeat(64) };
   const reply: Record<string, unknown> = {
-    id, protocol: mode("minor") ? "spectron-adapter/1.2" : hasCode ? "spectron-adapter/1.2" : caps.includes("test") ? "spectron-adapter/1.3" : caps.includes("lose") || caps.includes("late") || caps.includes("stall") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
+    id, protocol: mode("minor") ? "spectron-adapter/1.2" : caps.includes("test") ? "spectron-adapter/1.3" : hasCode ? "spectron-adapter/1.2" : caps.includes("lose") || caps.includes("late") || caps.includes("stall") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
     adapters: { [mode("other-name") ? "something-else" : name]: entry }, program: mode("bad-program-echo") ? "f".repeat(64) : req.program,
   };
   if (mode("extras")) { reply.futureField = { anything: [1, 2, 3] }; reply.tool = "echo"; }
@@ -407,8 +407,8 @@ function resume(id: number, req: { run: number; observe?: boolean; fingerprint?:
   } else reply = apply(h.cmd, h.variant, null, 0).reply;
   const res: Record<string, unknown> = { reply };
   // a command that was blocked ends after A
-  if (h.b !== null) res.b = { reply: apply(h.b.cmd, h.b.variant, null, 0).reply, ...(h.b.lines && caps.includes("lines") ? { lines: linesFor(0) } : {}) };
-  if (req.lines === true && caps.includes("lines")) res.lines = linesFor(h.labels.length - h.k + 1);
+  if (h.b !== null) res.b = { reply: apply(h.b.cmd, h.b.variant, null, 0).reply, ...(h.b.lines && caps.includes("lines") && !mode("lines-unattributed") ? { lines: linesFor(0) } : {}) };
+  if (req.lines === true && caps.includes("lines") && !mode("lines-unattributed")) res.lines = linesFor(h.labels.length - h.k + 1);
   const seen = observeWorld(mode("same-observation") ? mid : world) as Observed;
   if (req.observe !== false) res.observe = seen;
   lastObs = req.observe !== false ? seen : null;

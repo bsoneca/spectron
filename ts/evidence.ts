@@ -10,6 +10,8 @@ export type StepEvidence = {
   spec: { order?: string; decisions: Decision[] }[];
   calls: CallSite[];
   lines: { file: string; ranges: [number, number][] }[];
+  /** Set when the adapter did not report this part's lines: what the report says of why. */
+  note?: string;
 };
 export type FileEvidence = { path: string; role: "spec" | "rules" | "code"; text: string | null; note?: string };
 export type Evidence = {
@@ -149,7 +151,9 @@ export function evidenceOf(kind: Evidence["kind"], title: string, verdict: strin
           const p = /^([^\s:]+):([0-9]+) (\S+)$/.exec(m[2].trim());
           (seenParked ? A2 : A).calls.push({ label: m[1], ...(p ? { file: p[1], line: Number(p[2]), function: p[3] } : {}) });
         } else if (rest.startsWith("A ran to the park: ")) A.lines = ranges(rest.slice("A ran to the park: ".length));
+        else if (rest.startsWith("B ran: not reported")) B.note = rest.slice("B ran: ".length);
         else if (rest.startsWith("B ran: ")) B.lines = ranges(rest.slice("B ran: ".length));
+        else if (rest.startsWith("A ran after resuming: not reported")) A2.note = rest.slice("A ran after resuming: ".length);
         else if (rest.startsWith("A ran after resuming: ")) A2.lines = ranges(rest.slice("A ran after resuming: ".length));
       } else {
         const s = stepFor(header);
@@ -162,7 +166,7 @@ export function evidenceOf(kind: Evidence["kind"], title: string, verdict: strin
     } else if (line !== "" && !/^[!|]/.test(line) && !/^(predicted|code:|specification)/.test(line)) header = line;
   }
   if (inter) {
-    for (const s of [A, B, A2]) if (s.spec.length > 0 || s.calls.length > 0 || s.lines.length > 0 || s.who === "A") steps.push(s);
+    for (const s of [A, B, A2]) if (s.spec.length > 0 || s.calls.length > 0 || s.lines.length > 0 || s.note !== undefined || s.who === "A") steps.push(s);
     // A's decisions belong to its part after the park too: the move is one command
     A2.spec = A.spec;
   }

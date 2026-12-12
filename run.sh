@@ -10,7 +10,7 @@
 #      text and JSON are the same on both, and the binary gives the same report on two more runs;
 #   4. the table `row | expected | got | seconds`.
 # One Gradle start builds the tests and the run classpath; every row is then a `java -cp`. Run from anywhere.
-# Needs: cue v0.18.0 exactly (the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (fetched by tools/deno.sh when absent, or DENO=<the binary>; it builds
+# Needs: cue v0.18.0 exactly (fetched by tools/cue.sh when absent, or CUE=<the binary>; the first run fetches the pinned pronto release from the CUE registry), deno 2.9.7 exactly (fetched by tools/deno.sh when absent, or DENO=<the binary>; it builds
 # and tests the binary, and the first run fetches pronto's and omnishell's released sources by tag, and a few npm packages, into Deno's cache; the binary needs no Deno),
 # python3 3.9 or newer (the Python adapter, adapters/python; standard library only), jq, a JDK 21 (JAVA_HOME, or `java` on PATH), nothing else (jq also does the timing and the rows' regular expressions).
 set -euo pipefail
@@ -32,7 +32,10 @@ trap 'rm -rf "$work"' EXIT
 # ---- 1
 echo "== 1. programs and checks satisfy the schema; committed exports are what cue exports"
 # the committed JSON is byte-compared with an export, and the export's key order is a property of the CUE evaluator
-cue_wanted="v0.18.0"
+cue_wanted="v0.18.0"   # keep in sync with the `version` of tools/cue.sh
+cue_bin="$(tools/cue.sh)" || { echo "FAIL: could not get cue $cue_wanted (tools/cue.sh)"; exit 1; }
+# every `cue` below runs the pinned binary
+cue() { "$cue_bin" "$@"; }
 [[ "$(cue version | sed -n 1p)" == "cue version $cue_wanted" ]] || { echo "FAIL: cue $cue_wanted is required (the committed exports were made with it); got: $(cue version | sed -n 1p)"; exit 1; }
 # Deno builds the binary that holds pronto's released runtime (ts/): the version pronto pins (its .mise.toml), and the tags ts/deno.json imports are the versions the CUE pins resolve
 deno_wanted="2.9.7"   # keep in sync with the `version` of tools/deno.sh
@@ -442,7 +445,7 @@ done
 echo "ok   schema/adapter.cue refuses an item with no command, an unknown op, another protocol, an unknown reply kind and a field that is not a value"
 echo
 echo "== 2. unit tests of every Kotlin module, and the run classpath (one Gradle start)"
-(cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath :adapter-jvm:hostJar 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
+(cd kotlin && ./gradlew --max-workers=2 --console=plain cleanTest test printClasspath :adapter-jvm:hostJar :adapter-jvm-lines:linesHostJar 2>&1 | tee "$work/gradle.log" | grep -E "PASSED|FAILED|BUILD|tests completed" || true)
 grep -q "^BUILD SUCCESSFUL" "$work/gradle.log" || { echo "FAIL: gradle build or tests"; exit 1; }
 # the tests that ran on this run (cleanTest forces them): the count is the XML reports' own
 unit_tests="$(cat kotlin/*/build/test-results/test/*.xml | grep -o '<testsuite [^>]*tests="[0-9]*"' | sed 's/.*tests="\([0-9]*\)"/\1/' | paste -sd+ - | bc)"
@@ -453,6 +456,9 @@ mkdir -p out
 host_jar="$here/kotlin/adapter-jvm/build/libs/spectron-host.jar"
 [[ -f "$host_jar" ]] || { echo "FAIL: the JVM adapter host was not built ($host_jar)"; exit 1; }
 adapter_cmd="$java -Xmx2g -Dspectron.code=kotlin/standin-cancel/src/main/kotlin:kotlin/standin-signup/src/main/kotlin -jar $host_jar"   # the code under test is the stand-ins' source: the host declares it, and a report with --where names its lines
+lines_jar="$here/kotlin/adapter-jvm-lines/build/libs/spectron-host-lines.jar"; jacoco_agent="$here/kotlin/adapter-jvm-lines/build/libs/jacocoagent.jar"
+[[ -f "$lines_jar" && -f "$jacoco_agent" ]] || { echo "FAIL: the JVM lines host was not built ($lines_jar, $jacoco_agent)"; exit 1; }
+lines_cmd="$java -Xmx2g -javaagent:$jacoco_agent=includes=standin.*,output=none -Dspectron.code=kotlin/standin-cancel/src/main/kotlin:kotlin/standin-signup/src/main/kotlin -jar $lines_jar"   # the host with lines (JaCoCo's agent, opt-in)
 # the lines in which the binary's report may differ from the JVM kernel's, and why: every other byte of every report, text and JSON, is the same.
 #   spec-cancel-rules and spec-cancel-app, the "Guards:" line, and the "Actions:" line of the second: they say where a rule's questions go. The JVM kernel puts them to a sidecar process ("put to its sidecar"); the binary runs
 #     pronto's runtime in its own process ("put to the runtime"). Same counts, one phrase.
@@ -881,6 +887,11 @@ for a in cancel-v1 cancel-fixed-env-cas cancel-fixed-suspend; do
   kit "the JVM adapter, $a" 0 --adapter-cmd "$adapter_cmd" --adapter "$a" --program flows/cancel/cancel.json
   kit "the Python adapter, $a (pipes)" 0 --adapter-cmd "$py_cmd" --adapter "$a" --program flows/cancel/cancel.json
 done
+# the JVM host with lines (JaCoCo, opt-in): the kit's lines check runs on it, A's three parts and the suspend adapter's thread hop included
+for a in cancel-v1 cancel-fixed-suspend; do
+  kit "the JVM lines host, $a" 0 --adapter-cmd "$lines_cmd" --adapter "$a" --program flows/cancel/cancel.json
+  grep -q '^ok   lines ' "$work/kit.txt" || { echo "FAIL: the kit does not pass lines on the JVM lines host, $a"; grep lines "$work/kit.txt"; exit 1; }
+done
 kit "the Python adapter, cancel-fixed (stdio)" 0 --adapter-cmd "$py_cmd" --adapter cancel-fixed --program flows/cancel/cancel.json --adapter-channel stdio
 # the kit's other exits: a failure is 1 (the scripted adapter with a lie it can tell), what it cannot run is 2
 fake_cmd="$deno run --frozen --config ts/deno.json --allow-read --allow-write --allow-env --allow-import=raw.githubusercontent.com ts/tests/fake_adapter.ts ts/tests/programs/chain.json --calls Port.a,Port.b --caps snapshot,points,pause,fault,lose,late,stall,fingerprint,batch,variants,changes"
@@ -981,7 +992,7 @@ grep -q '@spec property cancel_final  flows/cancel/shared.cue:77' "$work/where/t
 # the report with its @spec and @code lines taken out (the line that says which adapter answered is the adapter's own: a golden does not pin it, as the rows loop does not compare it)
 where_replay() { # <name> <host: jvm|py> <adapter> <program> <mode> <check> <wanted exit>
   local name="$1" host="$2" adapter="$3" program="$4" mode="$5" check="$6" want="$7" cmd i rc=0 out="$work/where/$1.$2.txt"
-  if [[ "$host" == jvm ]]; then cmd="$adapter_cmd"; else cmd="$py_cmd"; fi
+  if [[ "$host" == jvm ]]; then cmd="$lines_cmd"; else cmd="$py_cmd"; fi
   "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --where --out "$out" >/dev/null 2>"$work/where/$name.$host.err" || rc=$?
   [[ "$rc" == "$want" ]] || { tail -4 "$work/where/$name.$host.err"; echo "FAIL: $name --where on the $host adapter: exit $rc, wanted $want"; where_fail=$((where_fail + 1)); return; }
   for i in 2 3; do "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --where --out "$work/where/$name.$host.$i.txt" >/dev/null 2>&1 || true
@@ -1005,13 +1016,23 @@ py_update="$(grep -n 'self.repository.update(order.id, CANCELING)' adapters/pyth
 [[ -n "$jvm_update" && -n "$py_update" ]] || { echo "FAIL: the stand-ins' write lines are not found"; where_fail=$((where_fail + 1)); }
 grep -qF "@code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:$jvm_update " "$work/where/inter-cancel-v1.jvm.txt" || { echo "FAIL: inter-cancel-v1 --where on the JVM adapter does not say A was parked at Cancel.kt:$jvm_update"; where_fail=$((where_fail + 1)); }
 grep -qF "@code A parked before OrderRepository.update  adapters/python/standin_cancel/service.py:$py_update _persist" "$work/where/inter-cancel-v1.py.txt" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter does not say A was parked at service.py:$py_update"; where_fail=$((where_fail + 1)); }
-# the Python adapter declares lines: A's part after the resume ran the write, and its part before the park did not run what is after it (the lines are a set per part, and not byte-pinned: line events vary with the Python version)
-covered() { # <report> <label> <line>: the line is inside a range of that @code line
-  awk -v want="$2" -v n="$3" 'index($0, "@code " want ": ") { sub(/^.*service.py /, ""); k = split($0, r, ", "); for (i = 1; i <= k; i++) { split(r[i], ab, "-"); lo = ab[1] + 0; hi = (ab[2] == "" ? lo : ab[2] + 0); if (n >= lo && n <= hi) f = 1 } } END { exit f ? 0 : 1 }' "$1"
+# both hosts declare lines: A's part after the resume ran the write, and its part before the park did not run what is after it (the lines are a set per part; the Python ones are not byte-pinned, line events vary with the Python version)
+covered() { # <report> <label> <file> <line>: the line is inside a range that the @code line gives for that file
+  awk -v want="$2" -v file="$3" -v n="$4" 'index($0, "@code " want ": ") { s = substr($0, index($0, want ": ") + length(want) + 2); k = split(s, parts, "; ")
+    for (p = 1; p <= k; p++) if (index(parts[p], file " ") == 1) { m = split(substr(parts[p], length(file) + 2), r, ", ")
+      for (i = 1; i <= m; i++) { split(r[i], ab, "-"); lo = ab[1] + 0; hi = (ab[2] == "" ? lo : ab[2] + 0); if (n >= lo && n <= hi) f = 1 } } } END { exit f ? 0 : 1 }' "$1"
 }
-covered "$work/where/inter-cancel-v1.py.txt" "A ran after resuming" "$py_update" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter: A's lines after the resume do not include service.py:$py_update"; where_fail=$((where_fail + 1)); }
+cancel_kt=kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt
+covered "$work/where/inter-cancel-v1.py.txt" "A ran after resuming" adapters/python/standin_cancel/service.py "$py_update" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter: A's lines after the resume do not include service.py:$py_update"; where_fail=$((where_fail + 1)); }
 grep -qF "@code B ran: adapters/python/standin_cancel/service.py " "$work/where/inter-cancel-v1.py.txt" || { echo "FAIL: inter-cancel-v1 --where on the Python adapter: no lines for B"; where_fail=$((where_fail + 1)); }
-grep -qF "@code lines not reported (the adapter does not declare lines)" "$work/where/inter-cancel-v1.jvm.txt" || { echo "FAIL: inter-cancel-v1 --where on the JVM adapter does not say it reports no lines"; where_fail=$((where_fail + 1)); }
+covered "$work/where/inter-cancel-v1.jvm.txt" "A ran after resuming" "$cancel_kt" "$jvm_update" || { echo "FAIL: inter-cancel-v1 --where on the JVM lines host: A's lines after the resume do not include Cancel.kt:$jvm_update"; where_fail=$((where_fail + 1)); }
+if covered "$work/where/inter-cancel-v1.jvm.txt" "A ran to the park" "$cancel_kt" "$jvm_update"; then echo "FAIL: inter-cancel-v1 --where on the JVM lines host: A's lines to the park include Cancel.kt:$jvm_update, the write it was parked before"; where_fail=$((where_fail + 1)); fi
+grep -qF "@code B ran: $cancel_kt " "$work/where/inter-cancel-v1.jvm.txt" || { echo "FAIL: inter-cancel-v1 --where on the JVM lines host: no lines for B"; where_fail=$((where_fail + 1)); }
+# the plain host still says it has no lines, and its report is the lines run's less its @code lines
+"$spectron" replay --adapter cancel-v1 --adapter-cmd "$adapter_cmd" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --where --out "$work/where/inter-cancel-v1.nolines.txt" >/dev/null 2>&1 || true
+grep -qF "@code lines not reported (the adapter does not declare lines)" "$work/where/inter-cancel-v1.nolines.txt" || { echo "FAIL: inter-cancel-v1 --where on the JVM host without the agent does not say it reports no lines"; where_fail=$((where_fail + 1)); }
+cmp -s <(grep -v -e '@code ran:' -e '@code A ran' -e '@code B ran' -e '@code lines not reported' -e '^Adapter: ' "$work/where/inter-cancel-v1.nolines.txt") <(grep -v -e '@code ran:' -e '@code A ran' -e '@code B ran' -e '@code lines not reported' -e '^Adapter: ' "$work/where/inter-cancel-v1.jvm.txt") || { echo "FAIL: the JVM host with and without lines differ beyond their lines"; where_fail=$((where_fail + 1)); }
+[[ ! -e jacoco.exec && ! -e kotlin/jacoco.exec ]] || { echo "FAIL: the lines host wrote jacoco.exec"; where_fail=$((where_fail + 1)); }
 # --html: one page, the same bytes each time, nothing loaded from outside, and the evidence it carries is the report's
 mkdir -p "$work/html"
 html_check() { # <name> <program> <replay or trace arguments...>
@@ -1034,7 +1055,7 @@ jq -e '[.steps[].spec[].decisions[] | select(.file == "flows/cancel/shared.cue" 
 cmp -s <(sed -e '/^ *@spec /d' -e '/^ *@code /d' "$work/html/inter-cancel-v1-py.1.txt") <(sed -e '/^ *@spec /d' -e '/^ *@code /d' "$work/where/inter-cancel-v1.py.txt") || { echo "FAIL: --html changes the text report beyond the @spec and @code lines"; where_fail=$((where_fail + 1)); }
 ((where_fail == 0)) || { echo "FAIL: $where_fail check(s) of --where"; exit 1; }
 echo "ok   --where on trace: the violation points at the specification's lines; the report without it is the committed one"
-echo "ok   --where on replay: @spec and @code lines pinned on the JVM adapter, grepped on the Python adapter (A parked at service.py:$py_update, its part after the resume ran it), the same bytes each time; --html: one page, two runs the same, nothing from outside, the evidence points at cancel.cue:14 and shared.cue:30"
+echo "ok   --where on replay: @spec and @code lines pinned on the JVM adapter, grepped on the Python adapter (A parked at service.py:$py_update and, on the JVM lines host, at Cancel.kt:$jvm_update: its part after the resume ran it, its part before did not), the same bytes each time; --html: one page, two runs the same, nothing from outside, the evidence points at cancel.cue:14 and shared.cue:30"
 echo
 echo "== failing tests: replay --test exports a test that fails on the code it was found on and passes on the fixed code"
 exp="$work/export"; mkdir -p "$exp/py" "$exp/jvm"; export_fail=0
