@@ -2,3 +2,5 @@ spectron
 Copyright 2026 the spectron authors
 Licensed under the GNU General Public License, version 3.
 The Gradle wrapper under kotlin/ is Gradle's, licensed under Apache-2.0.
+The opt-in JVM lines host (kotlin/adapter-jvm-lines) is built against JaCoCo 0.8.12 (Eclipse Public License 2.0) and its dependency ASM (BSD-3-Clause), which Gradle fetches when that
+module is built. They are not part of spectron's sources, and the lines host's jar, which bundles them, is a local build artifact, not something spectron distributes.

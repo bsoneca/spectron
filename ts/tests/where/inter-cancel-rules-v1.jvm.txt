@@ -8,7 +8,7 @@ Verdict: DIFFERS (interleaved)
 prefix: 1 commands, each conforming
   1. create order/1 {} in pending
        code: applied; specification: applied
-       @code lines not reported (the adapter does not declare lines)
+       @code ran: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 120
 world after the prefix: t=0  order/1 pending
 
 A: send order/1 cancel {permanent=false}
@@ -16,7 +16,9 @@ B: send order/1 cancel {permanent=true}
 A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
 @code call OrderRepository.findById  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:111 handle
 @code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:100 persist
-@code lines not reported (the adapter does not declare lines)
+@code A ran to the park: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 23, 69-71, 82-83, 85, 88-90, 99, 106-108, 111, 122
+@code B ran: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 23, 27, 69-71, 82-83, 85, 88-92, 99, 102-103, 106-108, 111-112, 122, 130-132
+@code A ran after resuming: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 27, 91-92, 100, 103, 112, 125-126
 code replies: A applied; B applied
 
 serial order A;B predicts: A applied, B applied
@@ -42,7 +44,7 @@ Also, found earlier in the search, a difference in replies alone (the world is s
 prefix: 1 commands, each conforming
   1. create order/1 {} in pending
        code: applied; specification: applied
-       @code lines not reported (the adapter does not declare lines)
+       @code ran: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 120
 world after the prefix: t=0  order/1 pending
 
 A: send order/1 cancel {permanent=false}
@@ -50,7 +52,9 @@ B: send order/1 cancel {permanent=false}
 A was parked before its 2nd outside call (OrderRepository.update); B ran to completion; then A resumed.
 @code call OrderRepository.findById  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:111 handle
 @code A parked before OrderRepository.update  kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt:100 persist
-@code lines not reported (the adapter does not declare lines)
+@code A ran to the park: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 23, 69-71, 82-83, 85, 88-90, 99, 106-108, 111, 122
+@code B ran: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 23, 27, 69-71, 82-83, 85, 88-92, 99-100, 103, 106-108, 111-112, 122, 125-126
+@code A ran after resuming: kotlin/standin-cancel/src/main/kotlin/standin/cancel/Cancel.kt 21, 27, 91-92, 100, 103, 112, 125-126
 code replies: A applied; B applied
 
 serial order A;B predicts: A applied, B refused
