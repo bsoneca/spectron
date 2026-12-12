@@ -48,6 +48,7 @@
 //                start-hung (start replies hung, with its run), start-hung-no-run (the same without the run), resume-wrong-label (the calls after resume begin with another call),
 //                noise-held (the world a held run shows differs from the dry run's in the field id), resume-stale-world (the world before the first call after resume is the world before B ran), no-abort-echo (abort's reply names no run)
 //    code:       bad-site (a call's site names a file the adapter did not declare in code), bad-lines (the ranges of lines are not merged)
+//    test:       bad-test-file (the test it names is not a name: "../x")
 //    changes:    wrong-changes (with the capability `changes`: the outbox entries added are left out of the changes, and the rows are right), wrong-digest (the digest is of another world)
 //    lose:       lose-skip-call (on {lose:k} it behaves as a failure before the call: the effect never lands), lose-twice (the lost call's effect lands twice)
 //    late:       late-skip-call (on {late:k} the call is never made after the command: the effect never lands), late-twice (the late call's effect lands twice)
@@ -67,6 +68,7 @@ import { Kernel, worldKey } from "../kernel.ts";
 import type { Cmd, World } from "../kernel.ts";
 import { loadProgram } from "../program.ts";
 import type { V } from "../fmt.ts";
+import { jsonCompact } from "../fmt.ts";
 import { canonText, digestOf, outLine } from "../canon.ts";
 import type { Observed } from "../canon.ts";
 
@@ -254,7 +256,7 @@ function hello(id: number, req: Record<string, unknown>) {
   if (hasCode) entry.code = { [CODE]: "c".repeat(64) };
   if (mode("sources")) entry.sources = { "fake_adapter.ts": "a".repeat(64), "kernel.ts": "b".repeat(64) };
   const reply: Record<string, unknown> = {
-    id, protocol: mode("minor") ? "spectron-adapter/1.2" : hasCode ? "spectron-adapter/1.2" : caps.includes("lose") || caps.includes("late") || caps.includes("stall") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
+    id, protocol: mode("minor") ? "spectron-adapter/1.2" : hasCode ? "spectron-adapter/1.2" : caps.includes("test") ? "spectron-adapter/1.3" : caps.includes("lose") || caps.includes("late") || caps.includes("stall") ? "spectron-adapter/1.1" : "spectron-adapter/1", implementation: "fake-adapter 1.0",
     adapters: { [mode("other-name") ? "something-else" : name]: entry }, program: mode("bad-program-echo") ? "f".repeat(64) : req.program,
   };
   if (mode("extras")) { reply.futureField = { anything: [1, 2, 3] }; reply.tool = "echo"; }
@@ -431,13 +433,17 @@ async function serve() {
       const line = carry.slice(0, i);
       carry = carry.slice(i + 1);
       if (line.trim() === "") continue;
-      let req: Record<string, unknown> & { id: number; op: string; items: Record<string, unknown>[] };
+      // the fields the ops read, as `id`, `op` and `items` are: each op checks the shape it needs before it uses them
+      let req: Record<string, unknown> & {
+        id: number; op: string; items: Record<string, unknown>[];
+        run: number; from: unknown; cmd: never; variant?: string; park: number; snaps: number[]; cmds: { send?: unknown }[];
+      };
       try { req = JSON.parse(line); } catch { req = null as never; }
       if (req === null || typeof req !== "object" || Array.isArray(req) || !Number.isSafeInteger(req.id)) { say({ id: null, error: { kind: "bad-request", message: "a request is a JSON object with an integer id" } }); continue; }
       const id = req.id as number;
       const refuse = (kind: string, message: string) => { say({ id, error: { kind, message } }); };
       if (req.op === "hello" && typeof req.protocol === "string" && !/^spectron-adapter\/1(\.[0-9]+)?$/.test(req.protocol)) { refuse("bad-request", `this adapter speaks spectron-adapter/1, not ${req.protocol}`); continue; }
-      if (["observe", "reset", "steps", "variants", "start", "resume", "abort"].includes(req.op) && !opened) { refuse("bad-request", `${req.op} before open`); continue; }
+      if (["observe", "reset", "steps", "variants", "start", "resume", "abort", "test"].includes(req.op) && !opened) { refuse("bad-request", `${req.op} before open`); continue; }
       if (held !== null && (req.op === "reset" || req.op === "open")) { refuse("bad-request", `${req.op} while a run is held`); continue; }
       if (held !== null && req.op === "release" && Array.isArray(req.snaps) && req.snaps.includes(held.origin as number)) { refuse("bad-request", "the handle the held run was started from"); continue; }
       if (req.op === "release" && !Array.isArray(req.snaps)) { refuse("bad-request", "snaps is a list"); continue; }
@@ -482,6 +488,16 @@ async function serve() {
         }
         case "observe": { const o = (held !== null ? observeWorld(held.shown) : observe()) as Observed; if (held === null) lastObs = o; say({ id, observe: o }); break; }
         case "steps": steps(id, req); break;
+        // the failing test the tool asked for, as the adapter writes it: the kind it is, and the scenario as it was given
+        case "test": {
+          if (!caps.includes("test") && !args.includes("--lax-caps")) { say({ id, error: { kind: "unsupported", message: "test is not declared" } }); break; }
+          if (req.adapter !== name) { refuse("not-found", `no adapter ${req.adapter}`); break; }
+          if (req.mutant !== undefined && req.mutant !== "m1") { refuse("not-found", `no mutant ${req.mutant}`); break; }
+          const sc = req.scenario as { kind?: string } | undefined;
+          const kind = typeof sc?.kind === "string" ? sc.kind : "?";
+          say({ id, test: { file: mode("bad-test-file") ? "../x" : "fake_test.txt", text: `${kind}\n${jsonCompact(req.scenario ?? {})}\n` } });
+          break;
+        }
         case "start": if (!caps.includes("pause") && !args.includes("--lax-caps")) { say({ id, error: { kind: "unsupported", message: "pause is not declared" } }); break; } start(id, req); break;
         case "resume": resume(id, req); break;
         case "abort": {

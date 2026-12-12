@@ -1,6 +1,7 @@
 // The tool's side of the adapter protocol `spectron-adapter/1` (docs/adapter-protocol.md): the code under test is a process that speaks JSON lines on its stdin and
 // stdout. Every failure of the adapter, or of what it says, is an AdapterError that names the step it happened in: never a verdict, and never a wait for ever.
 import { createHash } from "node:crypto";
+import { jsonCompact } from "./fmt.ts";
 import type { V } from "./fmt.ts";
 import { applyChanges, digestOf } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
@@ -36,10 +37,17 @@ export const ENV_PARENT = "SPECTRON_ADAPTER_PARENT";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 /** The longest line either side writes: 64 MiB. */
 export const MAX_LINE = 64 * 1024 * 1024;
+/** The most text one test may carry: 1 MiB. */
+export const MAX_TEST = 1024 * 1024;
+/** A test's file name: letters, digits, "_", "." and "-", 128 characters at most, never starting with a "-". */
+export const TEST_FILE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 const STDERR_LINES = 40;
 const ENDED_GRACE_MS = 300;
 
-export class AdapterError extends Error {}
+export class AdapterError extends Error {
+  /** The kind an adapter's own error reply gave, when this is one (`unsupported`, `not-found`, ...). */
+  kind?: string;
+}
 
 /** What an adapter can do, as it declares it in `hello`. */
 export type Capability = "snapshot" | "points" | "pause" | "fault" | "lose" | "late" | "stall" | "fingerprint" | "batch" | "variants" | "decide" | "sites" | "lines";
@@ -504,7 +512,7 @@ export class AdapterClient {
   }
 
   /** The text of a request: `fields` is the JSON text of the members after `id` and `op`, without braces. */
-  async callRaw(op: string, fields: string, step: string, items = 0, startUp = false): Promise<Record<string, unknown>> {
+  async callRaw(op: string, fields: string, step: string, items = 0, startUp = false, keepOn?: string): Promise<Record<string, unknown>> {
     if (this.ended) throw new AdapterError(`${step}: the adapter session has ended`);
     const id = ++this.id;
     const line = `{"id":${id},"op":"${op}"${fields === "" ? "" : "," + fields}}`;
@@ -565,8 +573,10 @@ export class AdapterClient {
     }
     if ("error" in reply) {
       const e = reply.error;
-      await this.abandon();
-      if (isObj(e) && typeof e.kind === "string" && typeof e.message === "string") throw new AdapterError(`${step}: the adapter refused ${op}: ${e.kind}: ${e.message}`);
+      const kind = isObj(e) && typeof e.kind === "string" && typeof e.message === "string" ? e.kind : undefined;
+      // an error the caller expects (`keepOn`) leaves the session as it is: the adapter said no to one request, and goes on
+      if (kind === undefined || kind !== keepOn) await this.abandon();
+      if (kind !== undefined && isObj(e)) { const err = new AdapterError(`${step}: the adapter refused ${op}: ${kind}: ${String(e.message)}`); err.kind = kind; throw err; }
       throw new AdapterError(`${step}: the adapter's error reply to ${op} is not {kind, message}: ${got.slice(0, 120)}`);
     }
     return reply;
@@ -635,6 +645,29 @@ export class AdapterClient {
       this.bad(step, `variants is not one non-empty list of different strings for each of the ${cmds.length} commands asked`);
     }
     return v as string[][];
+  }
+
+  /**
+   * The text of a test that fails while the code differs from the specification on `scenario`'s path, in the adapter's own language and harness (capability `test`,
+   * protocol 1.3). The test is the adapter's text: it is handed back as given and never run here. `{unsupported}` when this adapter exports no test of that kind.
+   */
+  async test(adapter: string, mutant: string | null, scenario: Record<string, unknown>, step: string): Promise<{ file: string; text: string } | { unsupported: string }> {
+    let r: Record<string, unknown>;
+    try {
+      r = await this.callRaw("test", `"adapter":${JSON.stringify(adapter)}` + (mutant === null ? "" : `,"mutant":${JSON.stringify(mutant)}`) + `,"scenario":${jsonCompact(scenario)}`, step, 0, false, "unsupported");
+    } catch (e) {
+      // the adapter refuses a kind it exports no test of, and goes on; any other error is an error
+      if (!(e instanceof AdapterError) || e.kind !== "unsupported") throw e;
+      return { unsupported: e.message.slice(e.message.indexOf("unsupported: ") + "unsupported: ".length) };
+    }
+    const t = r.test;
+    const file = isObj(t) && typeof t.file === "string" ? t.file : JSON.stringify(t);
+    const bad = async (what: string): Promise<never> => { await this.abandon(); return this.bad(step, what); };
+    const text = isObj(t) ? t.text : undefined;
+    if (typeof text !== "string" || !TEST_FILE.test(file) || text === "" || new TextEncoder().encode(text).length > MAX_TEST) {
+      return await bad(`the adapter's test names the file ${JSON.stringify(file)}: a file name is letters, digits, "_", "." and "-", at most 128`);
+    }
+    return { file, text };
   }
 
   async reset(step: string): Promise<{ snap: number; fingerprint: string; observe: Observed }> {

@@ -7,7 +7,7 @@
 //
 // WHAT IT CANNOT ESTABLISH is printed with the result: the kit talks to the adapter and compares the adapter with itself; it cannot see the code under test.
 import { createHash } from "node:crypto";
-import { AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ENV_PARENT, goodCodePath, hangTooLong, splitCommand } from "./adapter.ts";
+import { AdapterError, ChildTransport, DEFAULT_TIMEOUT_MS, ENV_PARENT, goodCodePath, hangTooLong, splitCommand, TEST_FILE } from "./adapter.ts";
 import { applyChanges, canonText, digestOf, outLine } from "./canon.ts";
 import type { Changes, Observed } from "./canon.ts";
 import { jsonCompact } from "./fmt.ts";
@@ -25,6 +25,7 @@ export const CANNOT: string[] = [
   "that what it observes is the code's state, or that its outside calls are the code's: the kit compares the adapter with itself (restore, determinism, calls, digests), never with the code",
   "that a held command is really held at an outside call, that B runs beside it, or that a `blocked`, a `hung` or a leak is told when it happens: it checks that the replies are consistent (the label, the world before the call, the calls after resume), and cannot make code hang",
   "that the adapter is what the report's sources digest says it is: the adapter is trusted code, reviewed and pinned like the specification",
+  "that an exported test compiles, runs, or fails where the replay found a difference: run.sh checks that on the stand-ins; a project runs the test in its own build",
 ];
 
 type Rec = Record<string, unknown>;
@@ -990,6 +991,63 @@ export async function adapterTest(opt: Options, say: (line: string) => Promise<v
     const { ended } = await w.t.finish(2000);
     if (!ended) throw new Fail("the adapter did not end within 2000 ms of bye with a run held");
   }, false);
+
+  // ---- the failing test of a path (capability `test`, protocol 1.3)
+  // The scenario the kit asks for is built of what the session already saw: the commands, their real inputs, and the worlds the adapter itself observed (the kit does not judge
+  // them, and never runs the code). One scenario of each kind the row can export.
+  const seqScenario = (expected: Observed): Rec => ({
+    kind: "seq", title: "the kit's path", found: "the kit does not judge", program: { path: "spec.json", sha256: programSha }, exclude: {},
+    steps: [{ cmd: tree[0][0].cmd, variant: variantOf.get(JSON.stringify(tree[0][0].cmd)) ?? "", now: tree[0][0].now, reply: "applied", text: "one command" }], world: expected,
+  });
+  const faultScenario = (expected: Observed, before: Observed): Rec => ({
+    kind: "fault", title: "the kit's path", found: "the kit does not judge", program: { path: "spec.json", sha256: programSha }, exclude: {},
+    steps: [], fault: {
+      cmd: (callsFrom as { act: Act }).act.cmd, variant: variantOf.get(JSON.stringify((callsFrom as { act: Act }).act.cmd)) ?? "", now: (callsFrom as { act: Act }).act.now, text: "one command",
+      how: "fail", label: ((callsFrom as { calls: Rec[] }).calls[0]).label as string, occurrence: 1, call: 1, rule: "unchanged", spec: { reply: "refused", world: expected }, before,
+    },
+  });
+  const interScenario = (expected: Observed): Rec => ({
+    kind: "inter", title: "the kit's path", found: "the kit does not judge", program: { path: "spec.json", sha256: programSha }, exclude: {},
+    steps: [], pair: {
+      a: { cmd: (callsFrom as { act: Act }).act.cmd, variant: variantOf.get(JSON.stringify((callsFrom as { act: Act }).act.cmd)) ?? "", text: "one command", mayAbort: false },
+      b: { cmd: another!.act.cmd, variant: variantOf.get(JSON.stringify(another!.act.cmd)) ?? "", text: "another command", mayAbort: false },
+      now: (callsFrom as { act: Act }).act.now, park: 1, label: ((callsFrom as { calls: Rec[] }).calls[0]).label as string, causal: false, hangMs, outcomes: [],
+    },
+  });
+  const asked = async (w: Wire, scenario: Rec): Promise<Rec> => {
+    const r = await w.ok("test", { adapter: name, mutant: null, scenario });
+    const t = r.test;
+    if (!isRec(t) || typeof t.file !== "string" || typeof t.text !== "string") throw new Fail(`test: the reply's test is not {file, text}: ${JSON.stringify(r).slice(0, 160)}`);
+    if (!TEST_FILE.test(t.file)) throw new Fail(`test: the file ${JSON.stringify(t.file)} is not a name (letters, digits, "_", "." and "-", 128 characters at most, never starting with a "-")`);
+    if (t.text === "") throw new Fail("test: the text is empty");
+    return t;
+  };
+  add("test", "test: a test of each kind it exports, the same text each time, a file name that is a name; an unknown kind is unsupported", ["test"], async () => {
+    await discover();
+    if (callsFrom === null) throw noCalls();
+    const c = callsFrom as { from: number; act: Act; calls: Rec[]; world: Observed };
+    // a session of its own (the checks before it ended the shared one): one command of the program, run and kept, the path a seq test runs, and the world the adapter says it left
+    const w = await fresh();
+    await hello(w);
+    await w.ok("open", { adapter: name });
+    const h = (await w.ok("reset")).snap as number;
+    const [res] = await steps(w, [{ from: h, act: tree[0][0], keep: true }]);
+    const askedKinds: string[] = [];
+    for (const [kind, scenario] of [
+      ["seq", seqScenario(world(res.observe, "the scenario"))],
+      ...(caps.has("fault") ? [["fault", faultScenario(world(res.observe, "the scenario"), c.world)]] : []),
+      ...(caps.has("pause") && another !== null ? [["inter", interScenario(c.world)]] : []),
+    ] as [string, Rec][]) {
+      const first = await asked(w, scenario);
+      const again = await asked(w, scenario);
+      if (first.text !== again.text || first.file !== again.file) throw new Fail(`${kind}: the same scenario was asked twice, and the adapter gave ${JSON.stringify(first.text).slice(0, 80)} and then ${JSON.stringify(again.text).slice(0, 80)}: a test is the same each time`);
+      askedKinds.push(kind);
+    }
+    await w.refused("test", { adapter: name, mutant: null, scenario: { kind: "no-such-kind", steps: [] } }, "unsupported", "test of an unknown kind");
+    await w.refused("test", { adapter: `${name}-no-such-adapter`, mutant: null, scenario: seqScenario(c.world) }, "not-found", "test of an unknown adapter");
+    await w.ok("bye");
+    okNote = ` (${askedKinds.join(", ")})`;
+  });
 
   // ---- run
   // --only names checks by id: one the kit does not have is refused (a misspelt id would otherwise pass for nothing), and the session the others stand on always runs

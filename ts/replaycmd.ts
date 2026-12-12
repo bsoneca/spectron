@@ -6,6 +6,7 @@ import type { AdapterInfo, Channel, Hello, Transport } from "./adapter.ts";
 import type { FlowCheck } from "./flowcheck.ts";
 import { Replay, ReplayError, replayText } from "./replay.ts";
 import { InterReplay, interOptions, interText } from "./interleave.ts";
+import { scenarioOf } from "./testexport.ts";
 import type { ReplayBounds } from "./replay.ts";
 import type { Program } from "./program.ts";
 import type { ReportOptions } from "./reportopts.ts";
@@ -42,9 +43,15 @@ export type ReplayRequest = {
   all?: boolean;
   /** What the report is asked to add (`--where`). */
   report?: ReportOptions;
+  /** `--test`: the failing test of the difference found, as the adapter writes it (capability `test`, protocol 1.3). */
+  test?: boolean;
 };
 
-export type ReplayOutcome = { exit: number; text: string; warnings: string[] };
+export type ReplayOutcome = {
+  exit: number; text: string; warnings: string[];
+  /** With `--test`: the failing test of the difference found (the name of the file the adapter gives it and its text), or `{none}` why none was exported. */
+  test?: { file: string; text: string } | { none: string };
+};
 
 /** What a mode needs of an adapter: capability names. */
 /** What a stalled call's item may take besides the time it is held (twice: held, then waited for to leave): the command's own work. */
@@ -118,6 +125,11 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
         : `${req.mode} rows are not supported by this adapter (it does not declare ${missing.join(", ")})`;
       return await skipped(what);
     }
+    // a test is the adapter's to write, and only an adapter that says it can is asked
+    if (req.test === true && !info.capabilities.has("test")) {
+      await client.abandon();
+      throw new ReplayError(`replay --test needs an adapter that declares the capability test (spectron-adapter/1.3); ${req.adapter} does not`);
+    }
     client.changes = info.capabilities.has("changes");
     client.code = info.code;
     // what a report with --where can ask of the adapter: sites and lines are the adapter's word, and are asked for only when it declares them and the files they name (code)
@@ -141,11 +153,14 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
     const faults = req.check?.faults ?? new Map();
     const identity = { implementation: hello.implementation, sources: sourcesDigest(info.sources) };
     let failure, text;
+    /** The replay that found the difference, whatever its mode: the scenario of a test is made of its paths and its worlds. */
+    let row: Replay | InterReplay;
     if (req.mode === "inter") {
       const inter = new InterReplay(req.program, client, req.adapter + (req.mutant === null ? "" : `~${req.mutant}`), req.check?.exclude ?? new Map(), req.bounds, {
         batch: info.capabilities.has("batch"), variants: info.capabilities.has("variants"), fingerprint: info.capabilities.has("fingerprint"), maxItems: info.maxItems,
       }, interOptions(req.check, req.all ?? false));
       if (report !== undefined) inter.report = report;
+      row = inter;
       failure = await inter.interleaved();
       text = await interText(inter, req.specPath, failure, identity);
     } else {
@@ -156,13 +171,27 @@ export async function runSession(session: Session, req: ReplayRequest): Promise<
         stall: req.mode === "fault" ? req.check?.stall : undefined,
       });
       if (report !== undefined) replay.report = report;
+      row = replay;
       failure = req.mode === "seq" ? await replay.sequential() : await replay.faults();
       text = await replayText(replay, req.mode, req.specPath, failure, identity);
     }
     warnings.push(...client.notes);
+    // the test is asked for while the adapter is still there, once the report of the difference says what it found
+    let test: ReplayOutcome["test"];
+    if (req.test === true) {
+      if (failure === null) test = { none: "the code conforms" };
+      else {
+        const scenario = scenarioOf(failure, row, req.specPath, req.programSha, text);
+        if ("unsupported" in scenario) test = { none: scenario.unsupported };
+        else {
+          const t = await client.test(req.adapter, req.mutant, scenario as unknown as Record<string, unknown>, "the failing test");
+          test = "unsupported" in t ? { none: `the adapter exports no test of this kind: ${t.unsupported}` } : t;
+        }
+      }
+    }
     const w = await client.bye();
     if (w !== null) warnings.push(w);
-    return { exit: failure === null ? 0 : 1, text, warnings };
+    return { exit: failure === null ? 0 : 1, text, warnings, ...(test === undefined ? {} : { test }) };
   } catch (e) {
     await client.abandon();
     throw e;

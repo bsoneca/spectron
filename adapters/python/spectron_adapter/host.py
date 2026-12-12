@@ -9,6 +9,7 @@ import re
 import sys
 import time
 
+from . import export
 from . import lines as codelines
 from . import ports
 from .api import ProtocolError
@@ -150,12 +151,13 @@ class Held:
 
 
 class Session:
-    def __init__(self, channel, served, implementation, sources=None, max_items=None):
+    def __init__(self, channel, served, implementation, sources=None, max_items=None, test_import=None):
         self.channel = channel
         self.served = {s.name: s for s in served}
         self.implementation = implementation
         self.sources = sources
         self.max_items = max_items
+        self.test_import = test_import  # "module:function": the registry an exported test imports, when this adapter exports tests
         self.code = {}  # name -> {absolute path: (the path told to the tool, sha-256)}
         for name, sv in self.served.items():
             self.code[name] = self._code_of(name, sv)
@@ -425,7 +427,8 @@ class Session:
         declared = False
         for name, s in self.served.items():
             code = {rel: d for rel, d in self.code[name].values()}
-            caps = [c for c in s.capabilities if code or c not in ("sites", "lines")]
+            # the capabilities this session can honour: the code's paths for sites and lines, and a registry for the exported test
+            caps = [c for c in s.capabilities if (code or c not in ("sites", "lines")) and (self.test_import or c != "test")]
             entry = {"capabilities": caps, "mutants": s.mutants}
             if code:
                 entry["code"] = code
@@ -435,7 +438,10 @@ class Session:
             if self.max_items:
                 entry["maxItems"] = self.max_items
             adapters[name] = entry
-        reply = {"protocol": "spectron-adapter/1.2" if declared else "spectron-adapter/1.1", "implementation": self.implementation, "adapters": adapters}
+        protocol = "spectron-adapter/1.2" if declared else "spectron-adapter/1.1"
+        if any("test" in a["capabilities"] for a in adapters.values()):
+            protocol = "spectron-adapter/1.3"  # an adapter that declares `test` speaks 1.3, whatever else it declares
+        reply = {"protocol": protocol, "implementation": self.implementation, "adapters": adapters}
         if self.program is not None:
             reply["program"] = self.program
         return reply
@@ -454,6 +460,20 @@ class Session:
         self.snaps = {}
         self.current_world = None
         return {"ok": True}
+
+    async def op_test(self, req):
+        """The text of a test of one difference the tool found, in this adapter's own language and harness."""
+        self._no_held("test")
+        name = req.get("adapter")
+        s = self.served.get(name) if isinstance(name, str) else None
+        if s is None:
+            raise ProtocolError("not-found", "no adapter %r; this process serves %s" % (name, ", ".join(sorted(self.served))))
+        mutant = req.get("mutant")
+        if mutant is not None and mutant not in s.mutants:
+            raise ProtocolError("not-found", "adapter %s has no mutant %r" % (name, mutant))
+        if "test" not in s.capabilities or not self.test_import:
+            raise ProtocolError("unsupported", "adapter %s does not declare test" % name)  # as hello declares it: the capability is there with a registry
+        return {"test": export.render(req.get("scenario"), name, mutant, self.test_import)}
 
     async def op_reset(self, req):
         self._need_open()
@@ -666,14 +686,15 @@ def sources_of(root, paths):
     return out
 
 
-def serve(served, implementation, sources=None, max_items=None):
-    """Serve the protocol on the channel the tool chose, until `bye` or the end of the tool. Does not return."""
+def serve(served, implementation, sources=None, max_items=None, test_import=None):
+    """Serve the protocol on the channel the tool chose, until `bye` or the end of the tool. Does not return. `test_import` is a "module:function": the registry an
+    exported test imports; the adapter declares `test` only with it."""
     # the parent is recorded and watched before the channel is opened: opening a named pipe blocks until the tool opens its end, and a tool that dies before
     # that must not leave the adapter waiting for ever
     channel = Channel()
     channel.watch_parent()
     channel.open()
-    session = Session(channel, served, implementation, sources, max_items)
+    session = Session(channel, served, implementation, sources, max_items, test_import)
     try:
         asyncio.run(session.loop())
     finally:

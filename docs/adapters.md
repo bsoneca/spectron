@@ -130,6 +130,18 @@ A report run with `--where` or `--html` can say where in the code under test eac
 `start`, B's step or `resume` asks with `"lines": true`, and keeps a held run's lines in separate parts (up to the park, after the resume, and B's). It uses nothing but the standard library, and it is off unless asked for.
 The files are read by the tool, which checks them against the hash the adapter declared, so a page never shows code that is not the code that ran.
 
+## Exporting a failing test: `test`
+
+`spectron replay --test <file>` asks the adapter for a test of the difference it found, in the code's own language and harness (the capability `test`, protocol 1.3, [adapter-protocol.md](adapter-protocol.md)): a test that fails while the code differs from the specification on that path, and passes once it does not. The tool writes the text as given and never runs it.
+
+- **Python:** `serve(..., test_import="standin_cancel:served")` names the registry the test imports (`module:function`, a function that returns the `Served` list); with it the library declares `test` and answers the op. The text is made by `spectron_adapter/export.py`
+  and runs on `spectron_adapter/testing.py` (`Exported`: `step`, `world`, `fault`, `pair`), which drives the code through the adapter's own pause and fault points, as the replay did. Failures are `case.fail`, so unittest counts a difference as a failure and not as an error.
+  `SPECTRON_TEST_ADAPTERS="from=to[,from=to]"` runs a test exported from `from` on the adapter `to` of the same registry.
+- **JVM:** `Host(..., exporter = TestExport("spectron.adapterByName"))` (`hostMain` does it): `TestExport(factory)` takes the fully qualified name of a `(String) -> Adapter` and renders a Kotlin test of `spectron.exported`, which runs on `Exported`.
+  `-Dspectron.test.adapters=from=to[,from=to]` substitutes a build; `-Pspectron.exported=<folder>` makes `:adapter-jvm:exportedAsFound` and `:adapter-jvm:exportedFixed` (with `-Pspectron.exported.builds=from=to,...`) compile and run the tests of that folder, as `run.sh` does.
+- **Your own language:** write a generator of the same three kinds (`seq`, `fault`, `inter`) from the scenario of the protocol: the same rules as the two libraries (the comparison on the canonical world, the reply kind only; the dry run that finds the call; the pause at `park`), a file name that is a name,
+  and the same text for the same scenario. A kind you do not export is answered `unsupported`. Run `spectron adapter-test`: its `test` check asks for each kind you export, twice, and checks the file name and that the text is the same.
+
 ## Check it: `spectron adapter-test`
 
 ```

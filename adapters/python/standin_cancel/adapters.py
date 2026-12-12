@@ -120,7 +120,7 @@ class CancelAdapter(Adapter):
         return ";".join(out)
 
 
-CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "stall", "pause", "fingerprint", "batch", "variants", "changes", "sites", "lines"]
+CAPABILITIES = ["snapshot", "points", "fault", "lose", "late", "stall", "pause", "fingerprint", "batch", "variants", "changes", "sites", "lines", "test"]
 # the code under test: the service, not the adapter that drives it
 CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "service.py")]
 

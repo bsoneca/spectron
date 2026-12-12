@@ -419,13 +419,15 @@ tprog=ts/tests/programs/race.json tmode=deadlock transcript inter-hang "$pausing
 transcript seq-changes "--caps snapshot,points,fingerprint,batch,variants,changes" -- --mode seq --depth 2
 # a report with --where asks the code for the place of each call and the lines that ran, in its rerun of the failing path: the 1.2 messages, in a seq difference
 transcript seq-where "--refuse ack --caps snapshot,points,fingerprint,batch,variants,sites,lines --calls Port.a" -- --mode seq --depth 4 --where
+# a test asked for: the 1.3 messages (op test and its reply), in a seq difference
+transcript seq-test "--refuse ack --caps snapshot,points,fingerprint,batch,variants,test --calls Port.a" -- --mode seq --depth 4 --test "$work/seq-test.test.txt"
 echo "ok   docs/transcripts/*.txt are current"
-for f in seq-defect fault-retryable fault-lost fault-late fault-stall inter-park inter-hang seq-changes seq-where; do
+for f in seq-defect fault-retryable fault-lost fault-late fault-stall inter-park inter-hang seq-changes seq-where seq-test; do
   jq -Rrn '[inputs] as $l | range(0; $l | length; 2) | ($l[.][2:] | fromjson | .op) as $op | ($l[. + 1][2:]) as $r
-    | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("blocked")) then "BlockedReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
+    | (if ($r | fromjson | has("error")) then "ErrorReply" elif ($r | fromjson | has("hung")) then "HungReply" elif ($r | fromjson | has("blocked")) then "BlockedReply" elif ($r | fromjson | has("parked")) then "StartParkedReply" elif ($r | fromjson | has("finished") and $op == "start") then "StartFinishedReply" else ({hello: "HelloReply", open: "OkReply", variants: "VariantsReply", reset: "ResetReply", observe: "ObserveReply", steps: "StepsReply", release: "OkReply", bye: "OkReply", resume: "ResumeReply", abort: "AbortReply", test: "TestReply"}[$op]) end) + "\t" + $r' "docs/transcripts/$f.txt" >"$work/$f.replies.tsv"
   sed -n 's/^> //p' "docs/transcripts/$f.txt" >"$work/$f.requests.jsonl"
   cue vet -c -d '#Request' schema/adapter.cue "$work/$f.requests.jsonl"
-  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply BlockedReply HungReply StartParkedReply StartFinishedReply ResumeReply AbortReply ErrorReply; do
+  for def in HelloReply OkReply VariantsReply ResetReply ObserveReply StepsReply BlockedReply HungReply StartParkedReply StartFinishedReply ResumeReply AbortReply TestReply ErrorReply; do
     awk -F'\t' -v d="$def" '$1 == d { print $2 }' "$work/$f.replies.tsv" >"$work/$f.$def.jsonl"
     [[ -s "$work/$f.$def.jsonl" ]] && cue vet -c -d "#$def" schema/adapter.cue "$work/$f.$def.jsonl"
   done
@@ -1033,6 +1035,44 @@ cmp -s <(sed -e '/^ *@spec /d' -e '/^ *@code /d' "$work/html/inter-cancel-v1-py.
 ((where_fail == 0)) || { echo "FAIL: $where_fail check(s) of --where"; exit 1; }
 echo "ok   --where on trace: the violation points at the specification's lines; the report without it is the committed one"
 echo "ok   --where on replay: @spec and @code lines pinned on the JVM adapter, grepped on the Python adapter (A parked at service.py:$py_update, its part after the resume ran it), the same bytes each time; --html: one page, two runs the same, nothing from outside, the evidence points at cancel.cue:14 and shared.cue:30"
+echo
+echo "== failing tests: replay --test exports a test that fails on the code it was found on and passes on the fixed code"
+exp="$work/export"; mkdir -p "$exp/py" "$exp/jvm"; export_fail=0
+export_one() { # <host> <adapter> <program> <mode> <check> <file the adapter names>
+  local host="$1" adapter="$2" program="$3" mode="$4" check="$5" file="$6" cmd rc=0
+  if [[ "$host" == jvm ]]; then cmd="$adapter_cmd"; else cmd="$py_cmd"; fi
+  "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --test "$exp/$host/$file" --out "$exp/$host/$file.txt" >/dev/null 2>"$exp/$host/$file.err" || rc=$?
+  [[ "$rc" == 1 ]] || { tail -3 "$exp/$host/$file.err"; echo "FAIL: $adapter $mode --test: exit $rc, wanted 1"; export_fail=$((export_fail + 1)); return; }
+  grep -qF "wrote a failing test to $exp/$host/$file (the adapter names it $file)" "$exp/$host/$file.err" || { echo "FAIL: $adapter $mode --test: the adapter does not name its test $file"; export_fail=$((export_fail + 1)); }
+  "$spectron" replay --adapter "$adapter" --adapter-cmd "$cmd" --spec "$program" --mode "$mode" --check "$check" --out "$exp/$host/$file.plain.txt" >/dev/null 2>&1 || true
+  cmp -s "$exp/$host/$file.txt" "$exp/$host/$file.plain.txt" || { echo "FAIL: $adapter $mode: --test changes the report"; export_fail=$((export_fail + 1)); }
+  cmp -s "$exp/$host/$file" "ts/tests/export/$file" || { diff "ts/tests/export/$file" "$exp/$host/$file" | head -8; echo "FAIL: the exported $file differs from ts/tests/export/$file"; export_fail=$((export_fail + 1)); }
+}
+export_one py  cancel-v1     flows/cancel/cancel.json inter flows/cancel/check.json test_spectron_cancel_v1_inter.py
+export_one jvm cancel-v1     flows/cancel/cancel.json inter flows/cancel/check.json SpectronCancelV1InterTest.kt
+export_one jvm signup-v1     flows/signup/v2.json     seq   flows/signup/check.json SpectronSignupV1SeqTest.kt
+export_one jvm signup-fixed2 flows/signup/v2.json     fault flows/signup/check.json SpectronSignupFixed2FaultTest.kt
+# the same scenario gives the same bytes
+"$spectron" replay --adapter cancel-v1 --adapter-cmd "$py_cmd" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --test "$exp/py/again.py" >/dev/null 2>&1 || true
+cmp -s "$exp/py/again.py" "$exp/py/test_spectron_cancel_v1_inter.py" || { echo "FAIL: two exports of one difference are not the same bytes"; export_fail=$((export_fail + 1)); }
+# the Python test, as found: it fails by assertion (a failure, not an error: it found a difference, it did not break); on the fixed build it passes
+PYTHONPATH=adapters/python python3 -B "$exp/py/test_spectron_cancel_v1_inter.py" >"$exp/py/found.log" 2>&1 && { echo "FAIL: the exported Python test passes on the code it was found on"; export_fail=$((export_fail + 1)); }
+grep -q '^FAILED (failures=1)$' "$exp/py/found.log" || { tail -8 "$exp/py/found.log"; echo "FAIL: the exported Python test does not fail by assertion on the code it was found on"; export_fail=$((export_fail + 1)); }
+SPECTRON_TEST_ADAPTERS="cancel-v1=cancel-fixed" PYTHONPATH=adapters/python python3 -B "$exp/py/test_spectron_cancel_v1_inter.py" >"$exp/py/fixed.log" 2>&1 || { tail -8 "$exp/py/fixed.log"; echo "FAIL: the exported Python test fails on the fixed build"; export_fail=$((export_fail + 1)); }
+grep -q '^OK$' "$exp/py/fixed.log" || { tail -8 "$exp/py/fixed.log"; echo "FAIL: the exported Python test does not pass on the fixed build"; export_fail=$((export_fail + 1)); }
+# the JVM tests: compiled once, run as found and on the builds that fix the code (one more Gradle start)
+(cd kotlin && ./gradlew --max-workers=2 --console=plain -Pspectron.exported="$exp/jvm" -Pspectron.exported.builds="cancel-v1=cancel-fixed,signup-v1=signup-fixed,signup-fixed2=signup-fixed4" :adapter-jvm:exportedAsFound :adapter-jvm:exportedFixed) >"$exp/gradle.log" 2>&1 \
+  || { grep -E '^e: |FAILED|BUILD|What went wrong' -A2 "$exp/gradle.log" | head -20; echo "FAIL: the exported JVM tests did not compile or run"; export_fail=$((export_fail + 1)); }
+for c in SpectronCancelV1InterTest SpectronSignupV1SeqTest SpectronSignupFixed2FaultTest; do
+  as_found="kotlin/adapter-jvm/build/exported/exportedAsFound/TEST-spectron.exported.$c.xml"; fixed="kotlin/adapter-jvm/build/exported/exportedFixed/TEST-spectron.exported.$c.xml"
+  grep -q '<testsuite [^>]*tests="1"[^>]*failures="1"[^>]*errors="0"' "$as_found" 2>/dev/null || { echo "FAIL: $c does not fail by assertion on the code it was found on"; head -c 600 "$as_found" 2>/dev/null; export_fail=$((export_fail + 1)); }
+  grep -q '<testsuite [^>]*tests="1"[^>]*skipped="0"[^>]*failures="0"[^>]*errors="0"' "$fixed" 2>/dev/null || { echo "FAIL: $c does not pass on the fixed build"; head -c 600 "$fixed" 2>/dev/null; export_fail=$((export_fail + 1)); }
+done
+# a row that conforms writes nothing
+rc=0; "$spectron" replay --adapter cancel-fixed --adapter-cmd "$py_cmd" --spec flows/cancel/cancel.json --mode inter --check flows/cancel/check.json --test "$exp/none.py" >/dev/null 2>"$exp/none.err" || rc=$?
+{ [[ "$rc" == 0 && -f "$exp/none.py" && ! -s "$exp/none.py" ]] && grep -qF "the code conforms" "$exp/none.err"; } || { echo "FAIL: a conforming row: exit $rc, the file is not empty or stderr does not say the code conforms"; export_fail=$((export_fail + 1)); }
+((export_fail == 0)) || { echo "FAIL: $export_fail check(s) of --test"; exit 1; }
+echo "ok   replay --test: 4 tests exported (inter on both hosts, seq and fault on the JVM), each fails on the code it was found on and passes on the fixed build"
 echo "== 4. the table"
 row_total="$(printf '%s\n' "${table[@]}" | wc -l | tr -d ' ')"
 printf '%-30s | %-22s | %s | %s | %s | %s\n' "row" "expected" "got" "seconds (JVM)" "seconds (binary, JVM adapter)" "seconds (binary, Python adapter)"

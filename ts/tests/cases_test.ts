@@ -540,8 +540,9 @@ const kinds: Record<string, Run> = {
   /**
    * The replay of a program against the scripted adapter (ts/tests/fake_adapter.ts, started as its own process), with the defects and misbehaviours `adapter` asks for.
    * `expect` is the outcome: an exit and what the report has and lacks, or an error (its class and words). `cwd` is the directory the row runs in (the code files the
-   * page shows are read from it, as `--html` does). The adapter process is gone afterwards: no process of this case's tag is left (pgrep on a tag that only this case's
-   * command line carries).
+   * page shows are read from it, as `--html` does). `"test": true` asks for the failing test, as `--test <file>` does: `expect.testFile.contains` are words the test's
+   * text must hold, `expect.testFile.empty` that no test was exported (the file stays empty), and `expect.stderr` the words the line about it says. The adapter process
+   * is gone afterwards: no process of this case's tag is left (pgrep on a tag that only this case's command line carries).
    */
   async replay(c) {
     const program = await loadWithRules(c.program);
@@ -554,7 +555,9 @@ const kinds: Record<string, Run> = {
     ].join(" ");
     const check = c.check === undefined ? null : parseCheck(JSON.stringify(c.check), "case");
     const bounds = { depth: c.depth ?? 9, prefix: c.prefix ?? 3, suffix: 2 };
-    let outcome: { exit: number; text: string; warnings: string[] } | null = null;
+    // a case that says `test` asks for the failing test, as --test does: it goes in this file, and `expect.testFile` says what it holds
+    const testFile = c.test === true ? Deno.makeTempFileSync({ prefix: "spectron-test-" }) : null;
+    let outcome: { exit: number; text: string; warnings: string[]; test?: { file: string; text: string } | { none: string } } | null = null;
     let failed: unknown = null;
     const cwd = Deno.cwd();
     try {
@@ -564,11 +567,16 @@ const kinds: Record<string, Run> = {
         connect: { cmd, channel: c.channel ?? "pipes" }, timeoutMs: c.timeout === 0 ? undefined : c.timeout ?? 8000, skipUnsupported: c.skip ?? false, all: c.all ?? false,
         hangMs: c.hangMs ?? 100,
         ...(c.report ? { report: { where: true, pos: emptyPositions(), sites: false, lines: false } } : {}),
+        ...(testFile !== null ? { test: true } : {}),
       });
     } catch (e) {
       failed = e;
     } finally {
       if (c.cwd !== undefined) Deno.chdir(cwd);
+    }
+    // what the binary writes into the file --test named, as it does from the outcome (the file stays empty when no test was exported)
+    if (testFile !== null) {
+      if (outcome !== null && outcome.test !== undefined && "file" in outcome.test) Deno.writeFileSync(testFile, new TextEncoder().encode(outcome.test.text));
     }
     const e = c.expect;
     if (e.error !== undefined) {
@@ -583,6 +591,22 @@ const kinds: Record<string, Run> = {
       for (const w of e.contains ?? []) assert.ok(text.includes(w), `the report lacks "${w}":\n${text}`);
       for (const w of e.lacks ?? []) assert.ok(!text.includes(w), `the report has "${w}":\n${text}`);
       for (const w of e.warnings ?? []) assert.ok(outcome!.warnings.some((x) => x.includes(w)), `no warning has "${w}": ${outcome!.warnings}`);
+    }
+    // the test --test asked for: the text it holds, or that it is empty (an exported test, or the reason none was, both said on stderr)
+    if (testFile !== null) {
+      const got = Deno.readTextFileSync(testFile);
+      Deno.removeSync(testFile);
+      if (e.testFile !== undefined) {
+        if (e.testFile.empty === true) assert.equal(got, "", `a test was written and the case says the file is empty:\n${got.slice(0, 400)}`);
+        for (const w of e.testFile.contains ?? []) assert.ok(got.includes(w), `the test lacks "${w}":\n${got.slice(0, 800)}`);
+      }
+      for (const w of e.stderr ?? []) {
+        const t = outcome === null ? null : outcome.test;
+        // the line the binary says on stderr, made the same way it makes it
+        const said = t === null || t === undefined ? null : "file" in t ? `wrote a failing test to <path> (the adapter names it ${t.file}): it fails on this code, and passes once the code does what the specification says on this path`
+          : "none" in t ? `no test written to <path> (it is empty): ${t.none}` : null;
+        assert.ok(said !== null && said.includes(w), `stderr said ${JSON.stringify(said)}, and the case wants "${w}"`);
+      }
     }
     if (abortLog !== null) {
       const sent = Deno.readTextFileSync(abortLog);

@@ -8,10 +8,12 @@
 //   spectron oracle <program.json> [--table <t.jsonl>] [--out <file>]
 //                                                               pronto's runtime asked every question of the table; exit 0 agree, 1 differ
 //   spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
-//                   [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--where] [--html <file>] [--permissions]
+//                   [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--where] [--html <file>] [--test <file>] [--permissions]
 //                                                               check 2, sequential, interleaved (one preemption) or under faults, against the code behind an adapter (spectron-adapter/1, docs/adapter-protocol.md);
 //                                                               exit 0 conforms, 1 differs, 2 an error (a bad adapter included) or a row the adapter cannot run, 3 a row
 //                                                               the adapter cannot run and --skip-unsupported said to skip
+//                                                               --test <file> writes there, after the report, the failing test the adapter writes for the difference it found
+//                                                               (capability test, protocol 1.3); the file is empty when none was exported
 //   spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
 //                                                               the conformance kit: a scripted session checks the adapter's protocol behaviour, one line a check; exit 0 all pass, 1 a failure, 2 not run
 //                                                               (--only runs the checks named, by the ids it prints, and hello, open, reset and steps always; an id it does not have is exit 2)
@@ -24,6 +26,7 @@
 // `--permissions` (on spec, table, trace, oracle and replay) prints to stderr what the process may still do while the checks run: the rules of the author run with no right to read, write or start a process.
 //
 // With --out, a text report goes to <file> and, for `spec` and `trace`, a machine-readable <file>.json beside it: the only files this command writes.
+// With --test, `replay` opens that file with its report files, before it gives up writing, and writes into it the test the adapter returns; an empty file means none was exported.
 // Exit codes: 0 holds (or agrees), 1 a violation or a difference, 2 an error (a bad input, a rule that fails, a flag it does not know), 3 a replay row skipped on request.
 // What it may do shrinks as it goes: a verb opens its report files, then gives up writing, and gives up reading once the program and its rules files are loaded; the
 // rules of the author then run in a process that cannot write and cannot read. Only `replay` may start a process (the adapter, once); every other verb gives that up first.
@@ -57,7 +60,7 @@ const USAGE = `usage: spectron spec <program.json> [--out <file>] [--permissions
        spectron trace <trace.jsonl> [--spec <program.json>] [--out <file>] [--strict] [--max-not-covered <n>] [--allow-empty] [--verbose] [--where] [--html <file>] [--permissions]
        spectron oracle <program.json> [--table <table.jsonl>] [--out <file>] [--permissions]
        spectron replay --spec <program.json> --mode seq|inter|fault --adapter <name> (--adapter-cmd "<command>" [--adapter-channel pipes|stdio] | --adapter-parent) [--check <check.json>] [--out <file>]
-                       [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--where] [--html <file>] [--permissions]
+                       [--depth n] [--prefix n] [--suffix n] [--all] [--adapter-timeout <ms>] [--hang-ms <ms>] [--skip-unsupported] [--where] [--html <file>] [--test <file>] [--permissions]
        spectron adapter-test --adapter-cmd "<command>" [--adapter <name>] [--program <program.json>] [--adapter-channel pipes|stdio] [--adapter-timeout <ms>] [--hang-ms <ms>] [--only <check>,<check>]
        spectron where --program <program.json> --out <program.pos.json> [--complete] <file.cue>...
        spectron --version
@@ -198,7 +201,7 @@ async function adapterTestVerb(args: string[]): Promise<number> {
 
 /** Check 2, one row: the code behind an adapter, run on every command sequence (or with each declared outside call failing). The adapter is the only process this one starts. */
 async function replay(args: string[]): Promise<number> {
-  const { options } = parse(args, ["--adapter", "--adapter-cmd", "--adapter-channel", "--spec", "--mode", "--check", "--out", "--depth", "--prefix", "--suffix", "--adapter-timeout", "--hang-ms", "--html"], ["--adapter-parent", "--all", "--skip-unsupported", "--permissions", "--where"], 0);
+  const { options } = parse(args, ["--adapter", "--adapter-cmd", "--adapter-channel", "--spec", "--mode", "--check", "--out", "--depth", "--prefix", "--suffix", "--adapter-timeout", "--hang-ms", "--html", "--test"], ["--adapter-parent", "--all", "--skip-unsupported", "--permissions", "--where"], 0);
   const need = (name: string): string => {
     const v = options.get(name);
     if (v === undefined) throw new UsageError(`replay needs ${name}`);
@@ -249,6 +252,10 @@ async function replay(args: string[]): Promise<number> {
   }
   const files = out ? ReportFiles.open(out, false) : null;
   const htmlFile = htmlPath ? Deno.openSync(htmlPath, { write: true, create: true, truncate: true }) : null;
+  // with --test the test file is opened here too, with the reports: the process gives up writing once the adapter has started, and then writes into it what it has open
+  const testPath = options.get("--test");
+  if (testPath) { removeStale(testPath); makeParent(testPath); }
+  const testFile = testPath ? Deno.openSync(testPath, { write: true, create: true, truncate: true }) : null;
   const programSha = sha256Hex(bytes);
   const base = adapter.split("~")[0];
   const mutant = adapter.includes("~") ? adapter.slice(adapter.indexOf("~") + 1) : null;
@@ -278,7 +285,22 @@ async function replay(args: string[]): Promise<number> {
     if (options.has("--permissions")) console.error(permissionLine());
     const result = await runSession(session, {
       program, programSha, specPath, mode: mode as Mode, adapter: base, mutant, check, bounds, connect: { transport }, timeoutMs, hangMs, skipUnsupported: options.has("--skip-unsupported"), all: options.has("--all"), report,
+      ...(testFile !== null ? { test: true } : {}),
     });
+    // the failing test: the adapter names the file it goes in; the file the user asked for is the one written
+    if (testFile !== null && result.test === undefined) testFile.close(); // the run ended before any verdict: the file stays empty
+    if (testFile !== null && result.test !== undefined) {
+      const t = result.test;
+      if ("file" in t) {
+        const bytes = new TextEncoder().encode(t.text);
+        for (let off = 0; off < bytes.length;) off += testFile.writeSync(bytes.subarray(off));
+        testFile.close();
+        console.error(`wrote a failing test to ${testPath} (the adapter names it ${t.file}): it fails on this code, and passes once the code does what the specification says on this path`);
+      } else {
+        testFile.close();
+        console.error(`no test written to ${testPath} (it is empty): ${t.none}`);
+      }
+    }
     for (const w of result.warnings) console.error(`warning: ${w}`);
     if (htmlFile !== null && result.exit !== 2) {
       const first = result.text.split("\n")[0];
@@ -292,6 +314,8 @@ async function replay(args: string[]): Promise<number> {
     await session?.client.abandon();
     files?.fail(e instanceof Error ? e.message : String(e));
     if (htmlFile !== null) failHtml(htmlFile, e);
+    // the test file stays empty: a failed run exported no test
+    try { testFile?.close(); } catch { /* closed already */ }
     throw e;
   }
 }

@@ -1,9 +1,10 @@
-"""Unit tests of the adapter library: the digest vectors of docs/adapter-protocol.md, the typing of a world, the changes between two worlds, the ports wrapper and
-the answers to single requests (before open, a blank line, a held run).
+"""Unit tests of the adapter library: the digest vectors of docs/adapter-protocol.md, the typing of a world, the changes between two worlds, the ports wrapper,
+the answers to single requests (before open, a blank line, a held run) and the failing test op `test` renders and runs.
 
 Run: python3 -B -m unittest discover -s adapters/python/tests
 """
 import asyncio
+import io
 import json
 import os
 import sys
@@ -11,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from spectron_adapter import canon, ports  # noqa: E402
+from spectron_adapter import canon, export, ports  # noqa: E402
 from spectron_adapter.api import Adapter, ProtocolError, Served  # noqa: E402
 from spectron_adapter.host import Session, changes_between, normalize  # noqa: E402
 
@@ -646,6 +647,84 @@ class _HeldLike:
         self.run = None
         self.number = 1
         self.origin = "current"
+
+
+E_CREATE = {"create": {"machine": "order", "key": 1, "input": {}, "state": "pending"}}
+E_CANCEL = {"send": {"machine": "order", "key": 1, "event": "cancel", "payload": {"permanent": True}}}
+E_TRANSIENT = {"send": {"machine": "order", "key": 1, "event": "cancel", "payload": {"permanent": False}}}
+E_PENDING = {"rows": {"order/1": {"state": "pending", "fields": {"id": 1}}}, "outbox": []}
+E_CANCELED = {"rows": {"order/1": {"state": "canceled", "fields": {"id": 1}}}, "outbox": []}
+TEST_IMPORT = "standin_cancel:served"
+
+
+def scenario(kind, **more):
+    """A scenario as the tool sends one: an order in pending, and the difference the report says."""
+    s = {"kind": kind, "title": "cancel-v1 against cancel-fixed, rules v1 (flows/cancel/cancel.json), %s" % kind,
+         "found": "order/1.state: specification canceled, code canceling", "program": {"path": "flows/cancel/cancel.json", "sha256": "0" * 64},
+         "exclude": {}, "steps": [{"cmd": E_CREATE, "variant": "", "now": 0, "reply": "applied", "text": "create order/1 {} in pending"}]}
+    s.update(more)
+    return s
+
+
+class TestExport(unittest.TestCase):
+    """The op `test` (capability `test`, protocol 1.3) and the text it renders: an exported test, run as the tool writes it and runs it."""
+
+    def setUp(self):
+        self.cwd = os.getcwd()
+        os.chdir(ROOT)  # the code files are declared by their paths from here, as the adapter's host is run
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+
+    def hello(self, **more):
+        from standin_cancel import served
+        reply, _ = asyncio.run(Session(None, served(), "test 0", **more).handle(b'{"id":1,"op":"hello","protocol":"spectron-adapter/1"}\n'))
+        return reply
+
+    @staticmethod
+    def run_text(text):
+        """Runs a test's text as its file would be run: a fresh namespace, under the runner."""
+        ns = {"__name__": "exported"}
+        exec(compile(text, "<exported test>", "exec"), ns)
+        klass = next(v for v in ns.values() if isinstance(v, type) and issubclass(v, unittest.TestCase))
+        return unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(unittest.defaultTestLoader.loadTestsFromTestCase(klass))
+
+    def test_hello_declares_test_and_speaks_1_3(self):
+        hello = self.hello(test_import=TEST_IMPORT)
+        self.assertEqual(hello["protocol"], "spectron-adapter/1.3")
+        for name, a in hello["adapters"].items():
+            self.assertIn("test", a["capabilities"], name)
+        self.assertNotIn("test", self.hello()["adapters"]["cancel-v1"]["capabilities"])  # no registry: the capability is not declared
+
+    def test_a_seq_test_of_a_cancel_the_code_applies_fails_when_it_expects_a_refusal(self):
+        def seq(reply):
+            return export.render(scenario("seq", steps=[
+                {"cmd": E_CREATE, "variant": "", "now": 0, "reply": "applied", "text": "create order/1 {} in pending"},
+                {"cmd": E_CANCEL, "variant": "", "now": 0, "reply": reply, "text": "send order/1 cancel {permanent=true}"}], world=E_CANCELED),
+                "cancel-fixed", None, TEST_IMPORT)
+        wrong = self.run_text(seq("refused")["text"])
+        self.assertEqual((len(wrong.errors), len(wrong.failures)), (0, 1))  # cancel-fixed applies the cancel, and the test says it is refused: one failure
+        self.assertTrue(self.run_text(seq("applied")["text"]).wasSuccessful())
+
+    def test_a_fault_test_makes_the_call_the_replay_made_to_fail(self):
+        text = export.render(scenario("fault", fault={
+            "cmd": E_TRANSIENT, "variant": "", "now": 0, "text": "send order/1 cancel {permanent=false}", "how": "lose",
+            "label": "OrderRepository.update", "occurrence": 1, "call": 2, "rule": "retryable",
+            "spec": {"reply": "applied", "world": E_CANCELED}, "before": E_PENDING}), "cancel-v1", None, TEST_IMPORT)
+        self.assertEqual(text["file"], "test_spectron_cancel_v1_fault.py")
+        result = self.run_text(text["text"])
+        self.assertEqual((len(result.errors), len(result.failures)), (0, 1))  # it runs, and fails: cancel-v1 is the build the difference was found on
+
+    def test_a_kind_no_test_is_exported_of_is_unsupported(self):
+        with self.assertRaises(ProtocolError) as caught:
+            export.render(scenario("hang"), "cancel-v1", None, TEST_IMPORT)
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_two_renders_of_one_scenario_are_the_same_bytes(self):
+        first = scenario("seq", world=E_PENDING)
+        same = {"kind": first["kind"], "steps": first["steps"], "exclude": first["exclude"], "found": first["found"],
+                "program": first["program"], "title": first["title"], "world": first["world"]}
+        self.assertEqual(export.render(first, "cancel-v1", None, TEST_IMPORT), export.render(same, "cancel-v1", None, TEST_IMPORT))
 
 
 class ParentWatch(unittest.TestCase):

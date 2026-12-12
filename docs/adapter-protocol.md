@@ -23,6 +23,7 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   a `site` names a file of `code`, that a `lines` names only files of `code`, that ranges are sorted and merged, that the same request gives the same answer, and (where `--html` reads the files, and a site or range names a
   line past the end of the code file it names) drops that place from the page and says so with a note line, `@code <file>:<n> is past the end of the file (<m> lines); not shown`; it cannot
   tell that the lines ran.
+- **The test is the adapter's text.** The tool writes it as given, into the file `--test` names, and never runs it. It drives the code through the adapter, as the replay did.
 - The checks the tool can make, it makes, and they are what an adapter must pass: a failed run reports the outside calls its dry run made up to the failed one (see `steps`), the same command
   from the same state gives the same answer, the code starts in the specification's initial world, every value is of the right type, and a lost answer leaves a trace (below). They catch the careless
   adapter, not the dishonest one.
@@ -84,6 +85,7 @@ as though it had. An adapter that skips a command, replays a recording, or repor
   `{lose:k}` with `unsupported` (and `{late:k}`, `{stall:k,hangMs:t}` likewise without `late`, `stall`), a 1.0 adapter would answer `bad-request`, so the tool never sends them without the capability.
   `spectron-adapter/1.2` adds the `hello` field `code`, the capabilities `sites` and `lines`, the request fields `sites` and `lines`, and the result fields `site` and `lines`; an adapter that declares any of them replies
   `spectron-adapter/1.2`. The tool still sends `/1`, gates on the capability only, and never sends `sites` or `lines` to an adapter that does not declare them (an adapter ignores a field it does not know in any case).
+  `spectron-adapter/1.3` adds the op `test` and the capability `test`. An adapter that declares it replies `spectron-adapter/1.3`. The tool sends `test` only to an adapter that declares it, after the replay, before `bye`, and never while a run is held.
 - **Values.** Every number in a message is an integer in ±2^53 − 1 written without a fraction or an exponent (`7`, never `7.0`, `7e0`, `"7"`). A field's or a payload's value is an integer or a boolean,
   and nothing else: a string where an integer is observed is not equal to it, and is an error. An absent value (`int?`, `bool?`) is **left out** of `fields` and `payload`, never written as `null`; a `null` there
   is an error. Names (a row's `m/1`, a state, an effect, a label) are strings, compared exactly.
@@ -167,6 +169,7 @@ An adapter declares what it can do; a row is run only when the adapter declares 
 | `fingerprint` | the code's own state, as a text, can be asked for: it keeps two states apart that look alike from outside | optional |
 | `batch` | an adapter that serves `steps` with several items | optional; an adapter without it is sent one item at a time |
 | `variants` | the `variants` op: the real inputs behind one command | optional |
+| `test` | answers `test`: the text of a test, in the code's own language and harness, that fails while the code differs from the specification on the path the tool sends, and passes once it does not | optional; `replay --test` |
 | `decide` | reserved | |
 
 An adapter without `changes` is asked for the whole world each time. An adapter without `fingerprint` is run with the world as its only state, and the report says what that hides. An adapter without `variants` is run with each command alone.
@@ -443,6 +446,42 @@ and named in the report, and a difference found elsewhere is a difference all th
 **What the tool checks** of a held run: see Trust. **What the tool then does** with the two ends and the midpoint is its own: serial orders, replies, `stays`, the sequential search from the state the pair left, and the declared
 give-ups (`aborts`) of a command that lost the race (an env writer, or a `send`), which it counts and names; a command that gives up where `aborts` does not name its event is a difference.
 
+### `test`: a failing test of the difference (capability `test`, protocol 1.3)
+
+```
+> {"id":9,"op":"test","adapter":"cancel-v1","mutant":null,"scenario":{...}}
+< {"id":9,"test":{"file":"test_spectron_cancel_v1_inter.py","text":"..."}}
+```
+
+`replay --test <file>` asks for this once the replay found a difference, after the report is made and before `bye`. The tool sends it only to an adapter that declares `test`, and never while a run is held (an adapter answers
+`bad-request` then, and for a scenario that is malformed). The adapter writes a test in the code's own language and harness that **fails while the code differs from the specification on the path the scenario names, and passes once it does not**. `schema/adapter.cue`
+has `#TestScenario`, `#Test` and `#TestReply`.
+
+The scenario (every key is always there, unless marked optional; every world is canonical: excluded fields and nulls left out, the rows by reference, the outbox one entry per copy, ordered):
+
+| field | meaning |
+| --- | --- |
+| `kind` | `seq`, `fault` or `inter` |
+| `title` | one line: `cancel-v1 against cancel, rules v1 (flows/cancel/cancel.json), interleaved` |
+| `found` | the report's first `Difference: ` line, without the prefix |
+| `program` | `{path, sha256}` of the specification |
+| `exclude` | `{"<machine>": ["<field>", ...]}`: the fields the comparison leaves out (`check.cue` `observe.exclude`), sorted |
+| `steps` | `[{cmd, variant, now, reply, text}]`: for `seq` the whole path, for `fault` and `inter` the prefix. `now` is the specification's clock before the step, `reply` what the specification answered (`applied` or `refused`), `text` the command as the reports write it |
+| `world` | `seq` only: the specification's world after the last step |
+| `fault` | `fault` only: `{cmd, variant, now, text, how, label, occurrence, call, rule, spec, before}`. `how` is `fail`, `lose` or `late`; `label` and `occurrence` name the call (the occurrence-th call to `label` of the command's dry run), `call` its position among all calls; `rule` is `unchanged` or `retryable` (a lost answer and a late effect are `retryable`); `spec` is `{reply, world}`, what the specification answers the command from `before` and the world it leaves (`before` itself when it refuses) |
+| `pair` | `inter` only: `{a, b, now, park, label, causal, hangMs, outcomes}`. A side is `{cmd, variant, text, mayAbort}` (`mayAbort`: its event is one the check declares may be given up on); A is held before its `park`-th outside call (`label`); `causal` says B answers an effect of A, so only the order A;B is serial; `hangMs` is the time a command may make no progress (2000); an outcome is `{name, a, b, world}` with `a` and `b` one of `applied`, `refused`, `aborted`, for each case of which commands ran (`A;B`, `B;A` unless causal, `A alone (B did not run)`, `B alone (A did not run)`, `neither (both did not run)`) |
+
+What a test does is the same in every adapter library. A world is compared on the canonical JSON of the observation (excluded and null fields dropped, rows as a map, the outbox a multiset); a reply is compared on its kind only.
+
+- **seq:** each step runs with its `now`; its reply must equal `reply`, else the test fails naming the step. After the last step the world must equal `world`.
+- **fault:** the prefix runs as in `seq`. Then the test takes a snapshot, runs the command with the points recorded, and restores. `k` is the index of the `occurrence`-th call to `label`; if there is none, the test fails: `the code no longer makes call <occurrence> to <label>: this test no longer applies; delete it`. The command runs with `fail`, `lose` or `late` at `k` (for `late`, the call is made after the command). If the reply is `applied`, `spec.reply` must be `applied` and the world must equal `spec.world`. Otherwise, with `rule` `unchanged` the world must equal `before`; with `retryable` the command runs again with no injection, its reply must equal `spec.reply` and the world must equal `spec.world`.
+- **inter:** the prefix runs as in `seq`. A starts with the library's pause at `park` (if A finishes first, B runs after it); B runs and A resumes. A command that makes no progress for `hangMs` is a failure (`A made no progress for 2000 ms`). The outcomes kept are those whose `aborted` replies match the commands that did not run; an `aborted` reply from a side without `mayAbort` is a failure. If B was blocked, `B;A` is dropped. The test passes when an outcome has both reply kinds and the world; otherwise it fails, listing what the code did and each allowed outcome.
+
+The reply is `{"test":{"file":"...","text":"..."}}`: `file` matches `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` and `text` is a non-empty string of at most 1 MiB; a reply that is not that is an adapter error (exit 2). Errors: `unsupported` (this generator exports
+no test of that kind: the tool writes no test and says why), `not-found` (no such adapter or mutant), `bad-request` (a run is held, or the scenario is malformed). Which build a test runs on is the library's own: `SPECTRON_TEST_ADAPTERS` (Python) or
+`-Dspectron.test.adapters` (JVM) is `from=to[,from=to]`, and a test exported from `from` runs on `to`; a project fixes its code under the same name, and `run.sh` uses this to show the fix. Not exported yet: a command that made no progress
+(`HANG`), a stalled call, a difference in the sequential suffix after a pair (`SUFFIX`) and a row that left a stays state while A was held (`STAYS`).
+
 ### Reserved: `decide`
 
 An op of decisions about outside calls is reserved for a later version. This version of the tool does not send it, and an adapter answers it, and any op it does not know, with an error of kind `unsupported`.
@@ -470,7 +509,7 @@ Exit status 2 is the tool's: the adapter broke the protocol, died, hung, was not
 1. Open the files named by `SPECTRON_ADAPTER_REQUESTS` (read) and `SPECTRON_ADAPTER_REPLIES` (write) if they are set, else use stdin and stdout. Read a line, answer it with one line, flush after each.
    Print nothing else on the channel; the code under test may log to stderr, and to stdout on pipes (on stdio, point the process's stdout at stderr once the protocol has its own copy of the descriptor).
    End when the tool does (watch your parent: a thread that polls it works even while the code under test blocks the rest of the process), and within two seconds of `bye`.
-2. Answer `hello` with `protocol: "spectron-adapter/1"` (`"spectron-adapter/1.1"` if you declare `lose`, `late` or `stall`, `"spectron-adapter/1.2"` if you declare `sites` or `lines`) and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
+2. Answer `hello` with `protocol: "spectron-adapter/1"` (`"spectron-adapter/1.1"` if you declare `lose`, `late` or `stall`, `"spectron-adapter/1.2"` if you declare `sites` or `lines`, `"spectron-adapter/1.3"` if you declare `test`) and the names, capabilities and mutants you serve, `program` as you were given it, `sources` for the files you are made of, and `maxItems` and
    `itemTimeoutMs` if you have limits. Declare only what you do: `snapshot` and `points` and `fault` for sequential and fault rows, `lose` for fault rows whose check declares `lost`, `late` for those that declare `late`, and `stall` for those that declare `stall` (only if your code's calls yield, so a deadline can give them up).
 3. Keep one instance of the code under test. `reset` rebuilds it. A snapshot is any value from which the state can be restored (a copy, an id into a store, a database savepoint): hand out integers.
 4. For each item: restore `from` unless it is `"current"`; set the clock to `now`; run the command through the code's real entry point (the one a service's request would reach), with its outside ports wrapped so that
@@ -514,3 +553,4 @@ made and takes its effect, then the code sees it fail) from the same handle, and
 [docs/transcripts/fault-stall.txt](transcripts/fault-stall.txt) is the same for a check that declares `stall`: the `{"stall":1,"hangMs":100}` item alone in its request (the call never answers; the code's deadline gives it up, and the result says how), and its retry in the next.
 [docs/transcripts/inter-park.txt](transcripts/inter-park.txt) is an interleaved replay of a one-state program: the dry run of A with the worlds before its calls, `start` with A held before its first call, B's `steps` beside it, `resume`, and `bye`;
 [docs/transcripts/inter-hang.txt](transcripts/inter-hang.txt) is the same pair against an adapter whose B blocks on what A holds: the `hung` reply, and the run ended.
+[docs/transcripts/seq-test.txt](transcripts/seq-test.txt) is a sequential replay asked for its failing test (`--test`): the same session as seq-defect, then the `test` request with its scenario and the `test` reply, before `bye`.

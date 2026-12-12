@@ -113,6 +113,13 @@ An `Adapter` (`spectron/Api.kt`) is the only code that touches the real use case
 - Other writers (`env` events) are the adapter's too: write them atomically, or as read-then-write through a wrapped repository so they can be
   parked and preempt (see `EnvWriter`).
 
+### 3b. Exporting a failing test (optional)
+
+A difference the replay found can become a test in your own harness: add `--test <file>` to the `replay` and the adapter writes into `<file>` the test of that path (an adapter that declares the capability `test`; the Python library does with
+`serve(..., test_import="module:function")`, the JVM host always does). The file is the adapter's text, named by the adapter (stderr says the name it wants: `test_spectron_cancel_v1_inter.py`); put it where your test runner reads. It fails while the code differs on that path
+and passes once it does not; a test of a call that the code no longer makes fails, saying to delete it. Run it on a fixed build to see it pass: `SPECTRON_TEST_ADAPTERS="cancel-v1=cancel-fixed"` (Python) or `-Dspectron.test.adapters=cancel-v1=cancel-fixed` (JVM).
+`./run.sh` does that for four differences. Not every difference has a test yet (a hang, a stalled call); the file is then empty and stderr says why.
+
 ### 4. Traces (optional)
 
 A trace is what a system did, as a JSON-lines file (`flows/<flow>/traces/*.jsonl`). It can come from a program in any language: nothing in the file is specific to the JVM, and `dist/spectron trace <file> [--spec <program.json>] [--out <report>]` checks it. `schema/trace.cue` says what a line is (`#TraceHeader`, `#TraceRow`). The file is a regular file (the check reads it once, by line, and a pipe such as `/dev/stdin` is refused: write the export to a file first).

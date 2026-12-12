@@ -119,6 +119,10 @@ decide (a bad input, or an adapter that misbehaves). The same input always gives
    (HOWTO.md, "Traces").
 7. **Gate on it.** Run it in CI when the code or the rules change; a non-zero exit fails the build.
 
+A difference can be exported as a test: `spectron replay ... --test <file>` writes into `<file>` the failing test the adapter writes for it (in the code's own language and harness: Python's unittest, a Kotlin test), which fails on the
+code it was found on and passes once the code does what the specification says on that path. It is the adapter's text; the tool never runs it. Sequential, fault and interleaved differences are exported; a hang, a stalled call and two others are
+not yet, and the file is then empty. See [docs/reference.md](docs/reference.md).
+
 ## With an AI coding agent
 
 [skills/spectron/SKILL.md](skills/spectron/SKILL.md) is an agent skill: instructions an AI coding agent (such as
@@ -162,7 +166,9 @@ current code before it changes anything, then re-run the same checks after each 
 
 A rules file's code runs sandboxed, with no access to your files or processes, and the binary itself drops its
 rights to read, write and start processes before it starts checking; `--permissions` shows what it may still
-do. [docs/reference.md](docs/reference.md)
+do. With `--test`, `replay` opens that file with its report files, before it gives up writing, and writes into it
+the test the adapter returns; an empty file means none was exported.
+[docs/reference.md](docs/reference.md)
 lists every limit in detail.
 
 ## Learn more
