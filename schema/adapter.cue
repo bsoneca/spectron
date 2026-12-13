@@ -1,5 +1,5 @@
 // The messages of `spectron-adapter/1` (docs/adapter-protocol.md): JSON lines over the channel the tool and the adapter share. A request is vetted against #Request, and
-// a reply against the definition of the request's op (#HelloReply, #OkReply, #VariantsReply, #ResetReply, #ObserveReply, #StepsReply) or #ErrorReply, e.g.
+// a reply against the definition of the request's op (#HelloReply, #OkReply, #VariantsReply, #ResetReply, #ObserveReply, #StepsReply, #TestReply) or #ErrorReply, e.g.
 //   cue vet -c -d '#StepsReply' schema/adapter.cue replies.jsonl
 // The message definitions are open: a field they do not name is ignored by whoever reads it (a later minor version may add one), and what they do name is exact.
 // The value definitions (#Cmd, #Value, #Observed, #Reply) are closed: they are what the comparison is made of.
@@ -11,7 +11,7 @@ package spectron
 // a value of a field, a payload entry or an input: an integer or a boolean
 #Value: #Int | bool
 
-// the capabilities this version names are: snapshot, points, pause, fault, lose, late, stall, fingerprint, batch, variants, changes, sites, lines, decide; an adapter may declare others, which the tool ignores
+// the capabilities this version names are: snapshot, points, pause, fault, lose, late, stall, fingerprint, batch, variants, changes, sites, lines, decide, test; an adapter may declare others, which the tool ignores
 #Capability: string & !=""
 #Version: =~"^spectron-adapter/1(\\.[0-9]+)?$"
 #Sha256: =~"^[0-9a-f]{64}$"
@@ -81,7 +81,53 @@ package spectron
 // reserved: an adapter answers an error of kind `unsupported`, as it does to an op it does not know
 #Reserved: {id: int, op: "decide", ...}
 
-#Request: #Hello | #Open | #Variants | #Reset | #Observe | #Steps | #Release | #Bye | #Start | #Resume | #Abort | #Reserved
+// one step of a path a test runs: the command as the kernel writes it, its real inputs, the instant the specification's clock was at when it was given, and what the
+// specification answered it with. `text` is the same command as the reports write it (describeCmd and the variant), for the test's own words
+#TestStep: {cmd: #Cmd, variant: string, now: #Int, reply: "applied" | "refused", text: string}
+// one side of a pair: its command and what the specification answered it with from the world the prefix left; `mayAbort`: its event is one check.cue declares the sender may give up on
+#TestSide: {cmd: #Cmd, variant: string, text: string, mayAbort: bool}
+// capability `test` (protocol 1.3): the path a difference was found on, every world canonical (the excluded fields and the nulls left out, the rows in one order, the outbox one entry per copy)
+#TestScenario: {
+	kind: "seq" | "fault" | "inter"
+	title: string
+	// the report's first "Difference: " line, without its prefix
+	found: string
+	program: {path: string, sha256: #Sha256}
+	// the fields the comparison leaves out (check.cue observe.exclude), by machine
+	exclude: [string]: [...string]
+	// seq: the whole path; fault and inter: the prefix before the fault, or before the pair
+	steps: [...#TestStep]
+	// seq only: the specification's world after the last step
+	world?: #Observed
+	// a fault: the command whose call was made to fail, which of the three ways it was made to fail, and which call of it (the occurrence-th of `label`)
+	fault?: {
+		cmd: #Cmd, variant: string, now: #Int, text: string
+		how: "fail" | "lose" | "late"
+		label: string
+		occurrence: int & >=1
+		call: int & >=1
+		rule: "unchanged" | "retryable"
+		// what the specification answers the command, and the world it leaves, from `before`
+		spec: {reply: "applied" | "refused", world: #Observed}
+		before: #Observed
+	}
+	// a pair: A is held before its `park`-th outside call while B runs; each outcome is what the specification allows for one case of which commands ran
+	pair?: {
+		a: #TestSide, b: #TestSide
+		now: #Int
+		park: int & >=1
+		label: string
+		// B answers an effect of A: only the order A;B is serial
+		causal: bool
+		hangMs: int & >=1
+		outcomes: [...{name: string, a: "applied" | "refused" | "aborted", b: "applied" | "refused" | "aborted", world: #Observed}]
+	}
+	...
+}
+// capability `test` (protocol 1.3): the text of a test, in the code's own language and harness, that fails while the code differs from the specification on `scenario`'s path
+#Test: {id: int, op: "test", adapter: string, mutant?: string | null, scenario: #TestScenario, ...}
+
+#Request: #Hello | #Open | #Variants | #Reset | #Observe | #Steps | #Release | #Bye | #Start | #Resume | #Abort | #Reserved | #Test
 
 // ---- replies
 
@@ -147,6 +193,8 @@ package spectron
 #ResetReply: {id: int, snap: int, fingerprint: string, observe: #Observed, ...}
 #ObserveReply: {id: int, observe: #Observed, ...}
 #StepsReply: {id: int, results: [...#Result], ...}
+// the failing test the adapter writes for the scenario: the name of the file it goes in (a name, 128 characters at most) and its text
+#TestReply: {id: int, test: {file: =~"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", text: string & !="", ...}, ...}
 // the reply to B's step while a run is held, when B made no progress for the time the adapter waits: it waits for what A holds, and ends after A (the resume carries its reply)
 #BlockedReply: {id: int, blocked: {afterMs: int & >=0, ...}, ...}
 // a command made no progress for the time the adapter waited: the run is over and the adapter holds no thread of it (`leaked`: one it could not end)

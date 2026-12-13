@@ -37,13 +37,16 @@ class Host(
     private val code: Code? = null,
     /** The probe of which lines of the code under test ran (capability `lines`): with it and `code` the host declares `lines` and reports each part's lines. */
     private val probe: LineProbe? = null,
+    /** The failing-test writer: with it the host declares `test` and serves the op `test` (protocol 1.3). */
+    private val exporter: TestExport? = null,
 ) {
     companion object {
         /** What a hello may ask for (any minor of it: `spectron-adapter/1`, `/1.1`, ...). */
         const val PROTOCOL = "spectron-adapter/1"
-        /** What this host replies: 1.1 adds the capabilities `lose`, `late` and `stall` and the items `{lose:k}`, `{late:k}` and `{stall:k,hangMs:t}`; 1.2 adds `code`, `sites` and the call's `site`. */
+        /** What this host replies: 1.1 adds the capabilities `lose`, `late` and `stall` and the items `{lose:k}`, `{late:k}` and `{stall:k,hangMs:t}`; 1.2 adds `code`, `sites` and the call's `site`; 1.3 adds the capability `test` and the op `test` (and covers 1.2). */
         const val REPLY_PROTOCOL = "spectron-adapter/1.1"
         const val REPLY_PROTOCOL_SITES = "spectron-adapter/1.2"
+        const val REPLY_PROTOCOL_TEST = "spectron-adapter/1.3"
         const val IMPLEMENTATION = "spectron-adapter-jvm 0.5.0"
         /** The most items the host takes in one `steps`. */
         const val MAX_ITEMS = 1024
@@ -117,6 +120,7 @@ class Host(
                     "start" -> start(req, gen)
                     "resume" -> resume(req, gen)
                     "abort" -> abort(req, gen)
+                    "test" -> if (exporter == null) throw BadRequest("this adapter does not declare the capability for $op", "unsupported") else { noRun("test"); test(req, gen) }
                     "decide" -> throw BadRequest("this adapter does not declare the capability for $op", "unsupported")
                     "bye" -> { endRun(); gen.writeBooleanField("ok", true); bye = true }
                     else -> throw BadRequest("unknown op $op", "unsupported")
@@ -161,13 +165,14 @@ class Host(
         val want = req["protocol"]?.asText()
         if (want == null || want.substringBefore('/') != PROTOCOL.substringBefore('/') || want.substringAfter('/').substringBefore('.') != PROTOCOL.substringAfter('/'))
             throw BadRequest("this host speaks $PROTOCOL, the tool asked for $want")
-        g.writeStringField("protocol", if (hasSites) REPLY_PROTOCOL_SITES else REPLY_PROTOCOL)
+        val protocol = if (exporter != null) REPLY_PROTOCOL_TEST else if (hasSites) REPLY_PROTOCOL_SITES else REPLY_PROTOCOL
+        g.writeStringField("protocol", protocol)
         g.writeStringField("implementation", IMPLEMENTATION)
         req["program"]?.takeIf { it.isTextual }?.let { g.writeStringField("program", it.asText()) }
         g.writeObjectFieldStart("adapters")
         for ((name, mutants) in adapters) {
             g.writeObjectFieldStart(name)
-            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); if (hasSites) g.writeString("sites"); if (hasLines) g.writeString("lines"); g.writeEndArray()
+            g.writeArrayFieldStart("capabilities"); CAPABILITIES.forEach { g.writeString(it) }; if (stalls(name)) g.writeString("stall"); if (hasSites) g.writeString("sites"); if (hasLines) g.writeString("lines"); if (exporter != null) g.writeString("test"); g.writeEndArray()
             g.writeArrayFieldStart("mutants"); mutants.forEach { g.writeString(it) }; g.writeEndArray()
             if (sources.isNotEmpty()) { g.writeObjectFieldStart("sources"); for ((f, sha) in sources) g.writeStringField(f, sha); g.writeEndObject() }
             g.writeNumberField("maxItems", MAX_ITEMS)
@@ -175,6 +180,16 @@ class Host(
             g.writeEndObject()
         }
         g.writeEndObject()
+    }
+
+    /** `test`: the text of a failing test of one difference the tool found, in the code's own language and harness (capability `test`, protocol 1.3). */
+    private fun test(req: JsonNode, g: JsonGenerator) {
+        val name = req["adapter"]?.takeIf { it.isTextual }?.asText() ?: throw BadRequest("test names an adapter")
+        val known = adapters[name] ?: throw BadRequest("no adapter $name", "not-found")
+        val mutant = req["mutant"]?.takeIf { !it.isNull }?.asText()
+        if (mutant != null && mutant !in known) throw BadRequest("adapter $name has no mutant $mutant", "not-found")
+        val (file, text) = try { exporter!!.render(name, mutant, req["scenario"] ?: throw BadRequest("test has scenario")) } catch (e: TestExport.Unsupported) { throw BadRequest(e.message ?: "unsupported", "unsupported") } catch (e: TestExport.Malformed) { throw BadRequest(e.message ?: "the scenario is malformed") }
+        g.writeObjectFieldStart("test"); g.writeStringField("file", file); g.writeStringField("text", text); g.writeEndObject()
     }
 
     private fun open(req: JsonNode, g: JsonGenerator) {
@@ -590,7 +605,7 @@ fun hostMain(lines: ((Code) -> LineProbe?)?) {
     Host.exitWithParent()
     val names = adapterNames().associateWith { flagsOf(it) }
     val code = ownCode()
-    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf, code, code?.let { lines?.invoke(it) })
+    val host = Host(names, { name, mutant -> adapterByName(if (mutant == null) name else "$name~$mutant") }, input, protocol, ownSources(), ::stallsOf, code, code?.let { lines?.invoke(it) }, TestExport("spectron.adapterByName"))
     exitProcess(host.serve())
 }
 

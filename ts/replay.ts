@@ -24,6 +24,8 @@ export type ReplayBounds = { depth: number; prefix: number; suffix: number };
 export type SeqFailure = { k: "seq"; path: Act[]; lastReply: Reply; observedKey: string };
 export type FaultFailure = {
   k: "fault"; prefix: Act[]; act: Act; call: number; label: string; after: FaultAfter; reply: Reply; retry: Reply | null; expected: Projection; observed: Projection;
+  /** The outside calls the command made in its dry run, in order: the `call`-th of them is the one that failed, by `label`. */
+  dryCalls: string[];
   /** The difference is in the first reply: the code said applied where the specification does not apply, or the world it left is not the specification's after an applied reply. */
   afterReply: boolean;
   /** The call took effect and its answer was lost (the other kind of fault): `after` is then retryable. */
@@ -620,7 +622,7 @@ export class Replay {
         this.stats.injected.set(p.label, (this.stats.injected.get(p.label) ?? 0) + 1);
         const observed = projectObserved(r.observe!, this.exclude, `${step}, failing call ${p.k}`);
         const failObserved = observed;
-        const f = await this.afterFailure(prefix, act, p, r, observed, out, specAfter, before, async () => res[p.at + 1], step, `failing call ${p.k}`, undefined);
+        const f = await this.afterFailure(prefix, act, p, r, observed, out, specAfter, before, async () => res[p.at + 1], step, `failing call ${p.k}`, undefined, dry[a].calls!);
         if (f !== null) return f;
         if (p.lost) { const f = this.judgeUnreturned("lost", res, p.loseAt, p, act, dry[a].calls!, prefix, out, specAfter, failObserved, step); if (f !== null) return f; }
         if (p.late) { const f = this.judgeUnreturned("late", res, p.lateAt, p, act, dry[a].calls!, prefix, out, specAfter, failObserved, step); if (f !== null) return f; }
@@ -635,19 +637,19 @@ export class Replay {
    */
   private async afterFailure(
     prefix: Act[], act: Act, p: { k: number; label: string; after: FaultAfter }, r: StepResult, observed: Projection, out: Outcome, specAfter: Projection, before: Projection,
-    retry: () => Promise<StepResult>, step: string, what: string, stall: "cancelled" | "abandoned" | undefined,
+    retry: () => Promise<StepResult>, step: string, what: string, stall: "cancelled" | "abandoned" | undefined, dryCalls: string[],
   ): Promise<FaultFailure | null> {
     const extra = stall === undefined ? {} : { stall, bound: this.client.hangMs };
     if (p.after === "unchanged") {
       const want = r.reply.kind === "applied" ? specAfter : before;
       // a reply of applied is the code's claim that the command took effect: the specification must apply it too
       if (!observed.same(want) || (r.reply.kind === "applied" && !out.applied)) {
-        return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: want, observed, afterReply: r.reply.kind === "applied" && !out.applied, ...extra };
+        return { k: "fault", prefix, act, call: p.k, label: p.label, dryCalls, after: p.after, reply: r.reply, retry: null, expected: want, observed, afterReply: r.reply.kind === "applied" && !out.applied, ...extra };
       }
     } else {
       // a caller told "applied" never retries: that reply must already leave the specification's world
       if (r.reply.kind === "applied" && (!out.applied || !observed.same(specAfter))) {
-        return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true, ...extra };
+        return { k: "fault", prefix, act, call: p.k, label: p.label, dryCalls, after: p.after, reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true, ...extra };
       }
       // after a stalled call the code's own deadline may retry the call and succeed: told applied (and the world matches), the caller does not retry either
       if (stall !== undefined && r.reply.kind === "applied") return null;
@@ -656,7 +658,7 @@ export class Replay {
       this.stats.commands++;
       const seen = projectObserved(rr.observe!, this.exclude, `${step}, retry after ${what}`);
       if (!matches(rr.reply, out) || !seen.same(specAfter)) {
-        return { k: "fault", prefix, act, call: p.k, label: p.label, after: p.after, reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false, ...extra };
+        return { k: "fault", prefix, act, call: p.k, label: p.label, dryCalls, after: p.after, reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false, ...extra };
       }
     }
     return null;
@@ -683,10 +685,10 @@ export class Replay {
         if (r.leaked === true) throw new ReplayError(`the code kept running after its stalled call was ended (${describeCmd(act.cmd)}, call ${p.k} ${label}): it wrote, or could write, after the run was given up, so nothing more is run on it`);
         this.stats.stalls++;
         if (r.stall === "hung") {
-          return { k: "fault", prefix, act, call: p.k, label, after, reply: r.reply, retry: null, expected: before, observed: before, afterReply: false, stall: "hung", bound: this.client.hangMs };
+          return { k: "fault", prefix, act, call: p.k, label, dryCalls: dry[a].calls!, after, reply: r.reply, retry: null, expected: before, observed: before, afterReply: false, stall: "hung", bound: this.client.hangMs };
         }
         const observed = projectObserved(r.observe!, this.exclude, `${step}, stalled call ${p.k}`);
-        const f = await this.afterFailure(prefix, act, p, r, observed, out, specAfter, before, async () => (await this.run([this.item("current", wire, act.variant, now, "none", true, false)], `${step}, retry`))[0], step, `stalled call ${p.k}`, r.stall as "cancelled" | "abandoned");
+        const f = await this.afterFailure(prefix, act, p, r, observed, out, specAfter, before, async () => (await this.run([this.item("current", wire, act.variant, now, "none", true, false)], `${step}, retry`))[0], step, `stalled call ${p.k}`, r.stall as "cancelled" | "abandoned", dry[a].calls!);
         if (f !== null) return f;
       }
     }
@@ -707,7 +709,7 @@ export class Replay {
     if (!observed.same(failObserved)) (isLate ? this.stats.lateTold : this.stats.lostTold).add(p.label);
     const flag = isLate ? { late: true } : { lost: true };
     if (r.reply.kind === "applied" && (!out.applied || !observed.same(specAfter))) {
-      return { k: "fault", prefix, act, call: p.k, label: p.label, after: "retryable", reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true, ...flag };
+      return { k: "fault", prefix, act, call: p.k, label: p.label, dryCalls, after: "retryable", reply: r.reply, retry: null, expected: specAfter, observed, afterReply: true, ...flag };
     }
     // a caller told "applied" never retries: that reply already left the specification's world
     if (r.reply.kind === "applied") return null;
@@ -716,7 +718,7 @@ export class Replay {
     this.stats.commands++;
     const seen = projectObserved(rr.observe!, this.exclude, `${step}, retry after the ${what} of call ${p.k}`);
     if (!matches(rr.reply, out) || !seen.same(specAfter)) {
-      return { k: "fault", prefix, act, call: p.k, label: p.label, after: "retryable", reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false, ...flag };
+      return { k: "fault", prefix, act, call: p.k, label: p.label, dryCalls, after: "retryable", reply: r.reply, retry: rr.reply, expected: specAfter, observed: seen, afterReply: false, ...flag };
     }
     return null;
   }

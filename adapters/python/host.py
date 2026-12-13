@@ -19,4 +19,4 @@ from standin_cancel import served  # noqa: E402
 if __name__ == "__main__":
     files = sorted(glob.glob(os.path.join(here, "host.py")) + glob.glob(os.path.join(here, "spectron_adapter", "*.py"))
                    + glob.glob(os.path.join(here, "standin_cancel", "*.py")))
-    serve(served(), "spectron-python-adapter 1.0", sources=sources_of(here, files))
+    serve(served(), "spectron-python-adapter 1.0", sources=sources_of(here, files), test_import="standin_cancel:served")

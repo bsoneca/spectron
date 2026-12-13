@@ -121,6 +121,9 @@ spec's vocabulary. Python: reuse `adapters/python/spectron_adapter/` (docs/adapt
   for a capability you did not declare.
 - Prefer reading the real tables for `observe()`; put state that changes behaviour into `fingerprint()`.
 
+To keep a finding as a regression test, add `--test <file>` to the `replay`: an adapter that declares `test` writes the failing test of the difference into `<file>`, in the project's own harness (empty file: none exported, stderr says why). It fails on the
+code as found and passes once the code is fixed. The tool never runs it; run it in the project's build. Do not hand-write the test of a difference the tool can export.
+
 ## 5. Use it as a gate while coding elsewhere
 
 1. Before touching the code: write the flow and the adapter, run every check on the **current** code and
